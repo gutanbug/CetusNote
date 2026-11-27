@@ -1,6 +1,6 @@
 /* i18n-ignore-file — 한국어 시간 표현 테스트 */
 import { describe, expect, it } from "vitest";
-import { parseReminderText } from "./reminder-parse";
+import { parseReminderText } from "./index";
 
 // 기준 시각: 2026-11-27(금) 10:00, 지역 시간
 const NOW = new Date(2026, 10, 27, 10, 0, 0);
@@ -13,11 +13,7 @@ describe("parseReminderText: 타이머(길이)", () => {
     ["25분", 1500, ""],
     ["30분 뒤 타이머", 1800, ""],
     ["2시간 뒤 타이머", 7200, ""],
-    ["in 30 minutes", 1800, ""],
-    ["in 1h", 3600, ""],
-    ["in 1 hour 30 minutes", 5400, ""],
     ["25 min timer", 1500, ""],
-    ["in 15 mins take a break", 900, "take a break"],
   ])("%s → %i초", (input, sec, label) => {
     const r = parseReminderText(input, NOW);
     expect(r.when).toEqual({ kind: "timer", durationSec: sec });
@@ -28,6 +24,10 @@ describe("parseReminderText: 타이머(길이)", () => {
 
 describe("parseReminderText: 상대 시각 「N분 뒤」는 알람(시계 시각)", () => {
   it.each([
+    ["in 30 minutes", "2026-11-27T10:30", ""],
+    ["in 1h", "2026-11-27T11:00", ""],
+    ["in 1 hour 30 minutes", "2026-11-27T11:30", ""],
+    ["in 15 mins take a break", "2026-11-27T10:15", "take a break"],
     ["1분뒤에 알림줘", "2026-11-27T10:01", ""],
     ["1분 뒤에 알려줘", "2026-11-27T10:01", ""],
     ["1분 뒤에 알려 줘", "2026-11-27T10:01", ""],

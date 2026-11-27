@@ -219,6 +219,13 @@ Tiptap JSON을 직접 바꾸는 순수 함수다(외부 변환 라이브러리 �
 - **분할 화면(SHELL-19, 2026-11-24 제거):** 오른쪽 패널 기능을 없앴다. 예전 `workspaces[<경로>].split` 값은 읽지 않고, 다음 저장 때 사라진다(별도 마이그레이션 없음).
 - **스키마 버전:** `schemaVersion`을 두고, 버전이 바뀌면 읽을 때 마이그레이션한다.
 
+### 알림 시각 해석 (`lib/reminder-parse/`, SYS-16·QN-03, 2026-11-27)
+
+- `core.ts`: 시각 계산(지역 시간·월요일 시작 요일), 규칙 실행, 여러 언어 결과 고르기(입력에서 가장 앞 표현, 같으면 더 긴 것, 같으면 목록 앞 언어), 이름 정리 반복.
+- `ko.ts`·`en.ts`: 언어별 `ReminderLanguage`(`findWhen`·`stripFiller`·`quotative`). 규칙 순서가 그 언어 안의 우선순위다. `ko.ts`는 `i18n-ignore-file`로 표시한다.
+- `index.ts`: 공개 API(`parseReminderText`·`stripFiller`·`unquote`)와 `LANGUAGES = [ko, en]`. 화면 언어와 무관하게 모든 언어를 쓴다.
+- 새 언어: `<locale>.ts`에 `ReminderLanguage`를 만들고 `LANGUAGES`에 넣는다. 화면 문구는 건드리지 않는다.
+
 ## 4. Tauri 보안 · 개발 설정
 
 - 파일 접근은 저장 커맨드로만 한다. 프론트엔드에 `plugin-fs`·`plugin-dialog` 권한을 주지 않는다. 앱 커맨드는 `build.rs`의 목록과 `permissions/storage.toml` 묶음으로 메인 창에만 허용한다.

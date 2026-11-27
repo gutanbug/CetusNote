@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Quick input and reminders understand English times as well as Korean: 「remind me to call mom in 10 minutes」, 「tomorrow 9am」, 「every monday at 9」, 「in half an hour」, 「tonight」 and more. The parser now tries every language regardless of the UI language, so mixed input like 「내일 9시 standup」 also works.
+
 - Reminder alerts: when CetusNote is in the background, a due reminder also opens the quick input window as an alert panel (without activating the app), and the menu bar lists up to three upcoming alarms under the timer line. (SYS-16)
 - Collection tables can pin columns: the column header menu has 「Pin up to here」 and 「Unpin」, so the title and the first N property columns stay visible while scrolling sideways. (COLL-02)
 - Reminders view: a 「Reminders」 sidebar item (badge = today's and overdue reminders) opens a list grouped into running timers, overdue, today, tomorrow, this week, later, repeating and recently done. Each row opens its page or quick note and can be snoozed (10 min, 1 hour, tomorrow 9:00), completed, stopped (timers) or deleted. Arrow keys move between rows. The command palette has 「Show reminders」. (SYS-16)
