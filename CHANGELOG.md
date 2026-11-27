@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Reminder entry separates content from time. In the quick input, the content row is saved as typed (no time is pulled out of it), and a separate time row below parses the time: it shows the resolved time on the right, offers quick-time chips and a date and time picker when focused, and Tab moves between the fields. If a time cannot be understood, the note is not saved and a hint appears. The page and quick-note reminder picker has the same split, with the content defaulting to the page title or note text. (QN-03, SYS-16)
+
 ### Added
 
 - Quick input and reminders understand English times as well as Korean: 「remind me to call mom in 10 minutes」, 「tomorrow 9am」, 「every monday at 9」, 「in half an hour」, 「tonight」 and more. The parser now tries every language regardless of the UI language, so mixed input like 「내일 9시 standup」 also works.

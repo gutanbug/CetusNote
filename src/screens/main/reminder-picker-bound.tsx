@@ -3,12 +3,7 @@ import {
   type RepeatChoice,
   type ReminderPickerOption,
 } from "@/components/page/reminder-picker";
-import {
-  addReminderFromText,
-  formatReminderWhen,
-  remindersStore,
-  useReminders,
-} from "@/features/reminders";
+import { formatReminderWhen, remindersStore, useReminders } from "@/features/reminders";
 import { reminderPresets } from "@/features/reminders/presets";
 import { remindersFor } from "@/features/reminders/store";
 import type { Reminder, ReminderTarget } from "@/features/reminders/model";
@@ -18,6 +13,7 @@ import { useMessages } from "@/lib/i18n";
 /**
  * 알림 고르기 패널을 저장 스토어에 묶은 것 (SYS-16). 페이지 상단 종 · 페이지 메뉴 「알림…」 ·
  * 빠른 메모 종이 같은 패널을 쓴다. 대상(`target`)에 걸린 알림만 보여 준다.
+ * 내용 칸은 알림 이름이 되고, 시간 칸은 여기서 해석해 저장한다.
  */
 export function BoundReminderPicker({
   target,
@@ -25,7 +21,7 @@ export function BoundReminderPicker({
   className,
 }: {
   target: ReminderTarget;
-  /** 알림 제목으로 쓸 이름(페이지 제목·메모 첫 줄) */
+  /** 내용 칸의 기본값(페이지 제목·메모 첫 줄). 알림 이름으로 쓴다 */
   title?: string;
   className?: string;
 }) {
@@ -33,7 +29,8 @@ export function BoundReminderPicker({
   const copy = m.screens.reminders;
   const list = useReminders((s) => s.list);
   const active = remindersFor(list, target);
-  const label = title?.trim() || m.features.reminders.untitled;
+  const fallback = m.features.reminders.untitled;
+  const nameOf = (content: string) => content.trim() || fallback;
 
   const presets: ReminderPickerOption[] = [];
   const now = new Date();
@@ -42,13 +39,20 @@ export function BoundReminderPicker({
       id: spec.id,
       label: copy.presets[spec.id],
       when: formatReminderWhen(
-        { id: spec.id, kind: "alarm", target, label, at: spec.at, createdAt: now.toISOString() },
+        {
+          id: spec.id,
+          kind: "alarm",
+          target,
+          label: nameOf(title ?? ""),
+          at: spec.at,
+          createdAt: now.toISOString(),
+        },
         now,
       ),
     });
   }
 
-  const addAlarm = (at: string, repeat?: RepeatChoice) => {
+  const addAlarm = (at: string, label: string, repeat?: RepeatChoice) => {
     remindersStore
       .getState()
       .add(
@@ -60,9 +64,10 @@ export function BoundReminderPicker({
   return (
     <ReminderPicker
       className={className}
+      defaultContent={title?.trim() ?? ""}
       items={active.map((r: Reminder) => ({
         id: r.id,
-        label: r.label || m.features.reminders.untitled,
+        label: r.label || fallback,
         when: formatReminderWhen(r, new Date()),
       }))}
       presets={presets}
@@ -77,24 +82,45 @@ export function BoundReminderPicker({
                   id: "preview",
                   kind: "alarm",
                   target,
-                  label: parsed.label,
+                  label: "",
                   at: parsed.when.at,
                   repeat: parsed.when.repeat,
                   createdAt: new Date().toISOString(),
                 },
                 new Date(),
               );
-        return { label: parsed.label, when };
+        return { label: "", when };
       }}
-      onSubmitText={(text) => addReminderFromText(text, target, new Date()) !== null}
-      onPreset={(id) => {
+      onSubmitTime={(time, content) => {
+        // 시간 칸의 글자를 해석한다. 내용 칸은 알림 이름이 된다
+        const when = parseReminderText(time, new Date()).when;
+        if (!when) return false;
+        const label = nameOf(content);
+        if (when.kind === "timer")
+          remindersStore.getState().add({
+            kind: "timer",
+            target,
+            label,
+            durationSec: when.durationSec,
+          });
+        else addAlarm(when.at, label, when.repeat);
+        return true;
+      }}
+      onPreset={(id, content) => {
         const spec = reminderPresets(new Date()).find((p) => p.id === id);
-        if (spec) addAlarm(spec.at);
+        if (spec) addAlarm(spec.at, nameOf(content));
       }}
-      onTimer={(minutes) =>
-        remindersStore.getState().add({ kind: "timer", target, label, durationSec: minutes * 60 })
+      onTimer={(minutes, content) =>
+        remindersStore.getState().add({
+          kind: "timer",
+          target,
+          label: nameOf(content),
+          durationSec: minutes * 60,
+        })
       }
-      onManual={({ date, time, repeat }) => addAlarm(`${date}T${time}`, repeat)}
+      onManual={({ date, time, repeat, content }) =>
+        addAlarm(`${date}T${time}`, nameOf(content), repeat)
+      }
       onRemove={(id) => remindersStore.getState().remove(id)}
     />
   );

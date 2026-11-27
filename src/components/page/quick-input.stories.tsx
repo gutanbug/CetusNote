@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, fn, userEvent, within } from "storybook/test";
 import { useState } from "react";
-import { QuickInput, type QuickPreview } from "./quick-input";
+import { QuickInput, type QuickInputProps } from "./quick-input";
 
 const PRESETS = [
   { id: "min10", label: "10분 뒤" },
@@ -14,7 +14,6 @@ const PRESETS = [
   { id: "repeatDay", label: "매일 오전 9시" },
   { id: "repeatWeekday", label: "평일 오전 9시" },
   { id: "repeatWeek", label: "매주 오전 9시" },
-  { id: "direct", label: "직접 입력…" },
 ];
 
 const RESULTS = [
@@ -33,25 +32,23 @@ const RESULTS = [
   { id: "p3", title: "배포 체크리스트", path: "개발", highlight: [] },
 ];
 
-const ALARM_PREVIEW: QuickPreview = {
-  kind: "alarm",
-  primary: "오후 3:01에 알림",
-  relative: "1분 뒤",
-};
-
-/** 빠른 입력 바(QN-03). 순수 UI — 앱에서는 빠른 입력 창(screens/quick)이 상태와 저장을 맡는다 */
+/** 내용 줄과 시간 줄을 따로 쓰는 빠른 입력 카드(QN-03 · SYS-16). 순수 UI — 앱에서는 빠른 입력 창(screens/quick)이 상태와 저장을 맡는다 */
 const meta = {
   title: "L5 페이지/PG-QuickInput",
   component: QuickInput,
   args: {
-    value: "",
-    onValueChange: fn(),
-    onSubmit: fn(),
-    onEscape: fn(),
-    preview: null,
-    onClearPreview: fn(),
+    content: "",
+    onContentChange: fn(),
+    timeText: "",
+    onTimeTextChange: fn(),
+    timeResolved: null,
+    timeInvalid: false,
+    onClearTime: fn(),
     presets: PRESETS,
     onPreset: fn(),
+    onPickDateTime: fn(),
+    onSubmit: fn(),
+    onEscape: fn(),
     results: [],
     activeIndex: -1,
     onActiveIndexChange: fn(),
@@ -68,147 +65,154 @@ const meta = {
     onAlertDismiss: fn(),
   },
   decorators: (Story) => (
-    <div className="w-[680px] bg-app p-4">
-      <Story />
+    <div className="bg-app p-4">
+      <div className="mx-auto max-w-2xl">
+        <Story />
+      </div>
     </div>
   ),
+  // 입력 값을 상태로 붙여, 타이핑이 실제로 보이게 한다
+  render: (args) => <Controlled {...args} />,
 } satisfies Meta<typeof QuickInput>;
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-/** 비어 있을 때: 진행 중인 타이머와 다가오는 알림 */
-export const EmptyWithLists: Story = {
+function Controlled(args: QuickInputProps) {
+  const [content, setContent] = useState(args.content);
+  const [timeText, setTimeText] = useState(args.timeText);
+  return (
+    <QuickInput
+      {...args}
+      content={content}
+      onContentChange={(v) => {
+        setContent(v);
+        args.onContentChange(v);
+      }}
+      timeText={timeText}
+      onTimeTextChange={(v) => {
+        setTimeText(v);
+        args.onTimeTextChange(v);
+      }}
+      onClearTime={() => {
+        setTimeText("");
+        args.onClearTime();
+      }}
+    />
+  );
+}
+
+export const Empty: Story = {};
+
+export const TypingContent: Story = {
+  args: { content: "회의", results: RESULTS, activeIndex: 0 },
+};
+
+export const TimeTyped: Story = {
   args: {
-    timers: [{ id: "t1", label: "차 우리기", left: "03:12" }],
-    upcoming: [
-      { id: "a1", label: "회의 준비", when: "오후 3:00", relative: "1시간 뒤" },
-      { id: "a2", label: "약 먹기", when: "매일 오전 9:00", relative: "내일 오전 9:00" },
-    ],
+    timeText: "10분 뒤",
+    timeResolved: { kind: "alarm", text: "오후 3:01 · 1분 뒤" },
+  },
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement);
+    await expect(c.getByText("오후 3:01 · 1분 뒤")).toBeVisible();
   },
 };
 
-/** 예정된 알림이 없을 때: 빈 상태 한 줄 */
-export const EmptyNoReminders: Story = {
-  args: { upcoming: [] },
+export const TimerResolved: Story = {
+  args: { timeText: "25분 타이머", timeResolved: { kind: "timer", text: "25분 타이머" } },
 };
 
-/** 시각을 알아들으면 입력 아래 행에 보여 준다: 알림·타이머·반복 */
-export const Preview: Story = {
-  render: (args) => (
-    <div className="flex flex-col gap-3">
-      <QuickInput {...args} value="회의 준비" preview={ALARM_PREVIEW} />
-      <QuickInput
-        {...args}
-        value="스트레칭"
-        preview={{ kind: "timer", primary: "25분 타이머", relative: null }}
-      />
-      <QuickInput
-        {...args}
-        value="물 마시기"
-        preview={{ kind: "repeat", primary: "매일 오전 9:00", relative: "내일 오전 9:00" }}
-      />
-    </div>
-  ),
+export const RepeatResolved: Story = {
+  args: {
+    timeText: "매일 9시",
+    timeResolved: { kind: "repeat", text: "매일 오전 9:00" },
+  },
+};
+
+export const TimeUnparsed: Story = {
+  args: { timeText: "나중에 어느 때", timeInvalid: true },
+};
+
+export const PresetsOpen: Story = {
   play: async ({ canvasElement, args }) => {
     const c = within(canvasElement);
-    // 시각이 있으면 Enter 힌트가 보인다
-    await expect(c.getAllByText("알림 만들기")[0]).toBeVisible();
-    // × 는 시각을 무시한다
-    await userEvent.click(c.getAllByRole("button", { name: "알림 시각 무시" })[0]);
-    await expect(args.onClearPreview).toHaveBeenCalled();
-  },
-};
-
-/** 저장 뒤 확인: 입력 아래 카드가 확인 행으로 바뀐다 */
-export const Success: Story = {
-  args: {
-    value: "",
-    success: { title: "알림을 만들었어요", detail: "오후 3:01 · 1분 뒤" },
-  },
-};
-
-/** 저장 실패: 입력은 그대로, 위험 색 문구 */
-export const SaveError: Story = {
-  args: {
-    value: "회의 준비",
-    preview: ALARM_PREVIEW,
-    error: "저장하지 못했어요. 입력은 그대로 두었으니 다시 시도해 주세요",
-  },
-};
-
-/** 울린 알림: 미루기·완료·열기. 첫 행동 버튼이 포커스를 받는다 */
-export const Alert: Story = {
-  args: {
-    alert: [
-      { id: "r1", label: "회의 준비", when: "오후 3:01", canOpen: true },
-      { id: "r2", label: "약 먹기", when: "오후 3:00", canOpen: false },
-    ],
-  },
-  play: async ({ canvasElement, args }) => {
-    const c = within(canvasElement);
-    await userEvent.click(c.getAllByRole("button", { name: "10분 뒤" })[0]);
-    await expect(args.onAlertAction).toHaveBeenCalledWith("r1", "snooze10");
-    await userEvent.click(c.getAllByRole("button", { name: "완료" })[1]);
-    await expect(args.onAlertAction).toHaveBeenCalledWith("r2", "done");
-    await userEvent.click(c.getByRole("button", { name: "열기" }));
-    await expect(args.onAlertAction).toHaveBeenCalledWith("r1", "open");
-  },
-};
-
-/** 페이지 검색 결과 6개 이하, 선택 행은 ↑/↓로 옮긴다 */
-export const Results: Story = {
-  args: { value: "회의", results: RESULTS, activeIndex: 0 },
-};
-
-/** 시각이 있으면 결과 행마다 알림 붙이기 버튼이 보인다 */
-export const ResultsWithPreview: Story = {
-  args: {
-    value: "회의",
-    results: RESULTS,
-    activeIndex: 1,
-    preview: { kind: "alarm", primary: "오후 3:31에 알림", relative: "30분 뒤" },
-  },
-};
-
-/** 입력 상태 전환: 입력 → 알림 메뉴 → 항목 선택 */
-export const Interactive: Story = {
-  render: (args) => {
-    const [value, setValue] = useState("");
-    const [preview, setPreview] = useState<QuickPreview | null>(null);
-    return (
-      <QuickInput
-        {...args}
-        value={value}
-        onValueChange={setValue}
-        preview={preview}
-        onClearPreview={() => setPreview(null)}
-        onPreset={(id) => {
-          args.onPreset(id);
-          setPreview({ kind: "alarm", primary: "10분 뒤에 알림", relative: "10분 뒤" });
-        }}
-      />
-    );
-  },
-  play: async ({ canvasElement, args }) => {
-    const c = within(canvasElement);
-    const input = c.getByRole("combobox", { name: "빠른 입력" });
-    await userEvent.type(input, "우유 사기");
-    await userEvent.click(c.getByRole("button", { name: "알림 설정" }));
-    await userEvent.click(await c.findByRole("menuitem", { name: "10분 뒤" }));
+    await userEvent.click(c.getByRole("textbox", { name: "시간" }));
+    await userEvent.click(c.getByRole("button", { name: "10분 뒤" }));
     await expect(args.onPreset).toHaveBeenCalledWith("min10");
   },
 };
 
-/** 키보드: Escape는 메뉴가 열려 있으면 메뉴만 닫고, 닫혀 있으면 창을 숨긴다 */
-export const Keyboard: Story = {
-  args: { results: RESULTS, activeIndex: -1 },
+export const DateTimePicker: Story = {
   play: async ({ canvasElement, args }) => {
     const c = within(canvasElement);
-    const input = c.getByRole("combobox", { name: "빠른 입력" });
-    await userEvent.click(input);
-    await userEvent.keyboard("{ArrowDown}");
-    await expect(args.onActiveIndexChange).toHaveBeenCalledWith(0);
+    await userEvent.click(c.getByRole("textbox", { name: "시간" }));
+    await userEvent.click(c.getByRole("button", { name: "날짜·시각…" }));
+    await userEvent.click(c.getByRole("button", { name: "이 시각으로" }));
+    await expect(args.onPickDateTime).toHaveBeenCalledWith(expect.any(String), "09:00");
+  },
+};
+
+export const Success: Story = {
+  args: {
+    success: { title: "알림을 만들었어요", detail: "「회의」 · 오후 3:01 · 1분 뒤" },
+  },
+};
+
+export const SaveFailed: Story = {
+  args: {
+    content: "배포 메모",
+    error: "저장하지 못했어요. 입력은 그대로 두었으니 다시 시도해 주세요",
+  },
+};
+
+export const Notice: Story = {
+  args: {
+    timeText: "나중에",
+    timeInvalid: true,
+    notice: "시간을 알아듣지 못했어요. 예: 10분 뒤, 내일 9시 (시간을 지우면 메모로 저장해요)",
+  },
+};
+
+export const Alert: Story = {
+  args: {
+    alert: [
+      { id: "a1", label: "회의 자료 보내기", when: "오후 3:00", canOpen: true },
+      { id: "a2", label: "물 마시기", when: "오전 9:00 · 매일", canOpen: false },
+    ],
+  },
+};
+
+export const Timers: Story = {
+  args: {
+    timers: [{ id: "t1", label: "차 식기 전에", left: "12:04" }],
+    upcoming: [{ id: "u1", label: "회의", when: "오후 3:00", relative: "2시간 뒤" }],
+  },
+};
+
+/** 키보드: 내용 입력 → Tab으로 시간 칸 → 시각 입력 → Esc는 칩을 먼저 접고, 한 번 더 누르면 닫힌다 */
+export const Keyboard: Story = {
+  play: async ({ canvasElement, args }) => {
+    const c = within(canvasElement);
+    const content = c.getByRole("combobox", { name: "내용" });
+    await userEvent.click(content);
+    await userEvent.keyboard("회의 준비");
+    await expect(args.onContentChange).toHaveBeenLastCalledWith("회의 준비");
+    // 내용 입력은 시각을 뽑지 않는다
+    await expect(args.onTimeTextChange).not.toHaveBeenCalled();
+
+    await userEvent.tab();
+    const time = c.getByRole("textbox", { name: "시간" });
+    await expect(time).toHaveFocus();
+    await expect(c.getByRole("group", { name: "시간 빠른 선택" })).toBeInTheDocument();
+
+    await userEvent.keyboard("10분 뒤");
+    await expect(time).toHaveValue("10분 뒤");
+
     await userEvent.keyboard("{Escape}");
-    await expect(args.onEscape).toHaveBeenCalled();
+    await expect(c.queryByRole("group", { name: "시간 빠른 선택" })).not.toBeInTheDocument();
+    await expect(args.onEscape).not.toHaveBeenCalled();
+
+    await userEvent.keyboard("{Enter}");
+    await expect(args.onSubmit).toHaveBeenCalledWith("note");
   },
 };

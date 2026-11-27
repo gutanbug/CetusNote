@@ -4,9 +4,9 @@ import {
   QuickInput,
   type QuickAlertAction,
   type QuickAlertItem,
-  type QuickPreview,
   type QuickResult,
   type QuickSuccess,
+  type QuickTimeResolved,
   type QuickUpcoming,
 } from "@/components/page/quick-input";
 import {
@@ -43,6 +43,12 @@ type TimeSpec =
   { kind: "alarm"; at: string; repeat?: RepeatRule } | { kind: "timer"; durationSec: number };
 
 type QM = ReturnType<typeof useMessages>["screens"]["quickInput"];
+/** 시각 표시용 요약: 「오후 3:01에 알림」 「25분 타이머」 「매일 오전 9:00」 */
+type QuickPreview = {
+  kind: "alarm" | "timer" | "repeat";
+  primary: string;
+  relative: string | null;
+};
 
 const RESULT_LIMIT = 6;
 /** 저장 확인 행을 보여 주는 시간. 그 뒤 창이 숨는다 */
@@ -169,10 +175,11 @@ function clock(sec: number): string {
 export function QuickScreen() {
   const m = useMessages().screens.quickInput;
   const reminders = useReminders((s) => s.list);
-  const [value, setValue] = useState("");
+  const [content, setContent] = useState("");
+  const [timeText, setTimeText] = useState("");
   const [now, setNow] = useState(() => new Date());
-  const [picked, setPicked] = useState<TimeSpec | null>(null);
-  const [dismissedKey, setDismissedKey] = useState<string | null>(null);
+  // 칩·날짜 선택으로 고른 시각 (글자를 직접 치면 비운다)
+  const [picked, setPicked] = useState<{ spec: TimeSpec } | null>(null);
   const [activeIndex, setActiveIndex] = useState(-1);
   const [success, setSuccess] = useState<QuickSuccess | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -182,18 +189,28 @@ export function QuickScreen() {
   const rootRef = useRef<HTMLDivElement>(null);
   const busy = useRef(false);
 
-  // 파싱: 입력 문장에서 시각을 알아들었으면 미리보기로 보여 준다 (무시하면 같은 시각은 다시 붙지 않는다)
-  const parsed = useMemo(() => parseReminderText(value, now), [value, now]);
-  const parsedKey = parsed.when ? JSON.stringify(parsed.when) : null;
-  const parsedSpec = parsed.when && parsedKey !== dismissedKey ? specFromParsed(parsed.when) : null;
-  const spec = picked ?? parsedSpec;
-  const usingParsed = picked === null && parsedSpec !== null;
-  const label = (usingParsed ? parsed.label : value).trim();
+  // 시간 줄만 해석한다. 내용 줄은 그대로 저장되므로 시각을 뽑지 않는다
+  const parsed = useMemo(() => parseReminderText(timeText, now), [timeText, now]);
+  const parsedSpec = parsed.when ? specFromParsed(parsed.when) : null;
+  const spec = picked ? picked.spec : parsedSpec;
+  const timeInvalid = spec === null && timeText.trim() !== "";
+  const label = content.trim();
 
   const described = spec ? describe(spec, now, m) : null;
-  const preview: QuickPreview | null = described
-    ? { ...described.preview, title: label || null }
-    : null;
+  const timeResolved: QuickTimeResolved | null =
+    spec && described
+      ? {
+          kind:
+            spec.kind === "timer"
+              ? "timer"
+              : spec.kind === "alarm" && spec.repeat
+                ? "repeat"
+                : "alarm",
+          // 일반 알림은 「오후 3:01 · 1분 뒤」, 반복·타이머는 「매일 오전 9:00」 「25분 타이머」
+          text:
+            spec.kind === "alarm" && !spec.repeat ? described.detail : described.preview.primary,
+        }
+      : null;
 
   // 페이지 검색: 시각이 없고 글자가 있을 때만 (저장 의도가 없을 때)
   const index = useMemo<SearchIndex>(() => {
@@ -202,7 +219,7 @@ export function QuickScreen() {
     return idx;
   }, [pages]);
   const results: QuickResult[] = useMemo(() => {
-    const q = value.trim();
+    const q = content.trim();
     if (!q || spec) return [];
     const hits = index.search(q, { limit: RESULT_LIMIT });
     const byId = new Map(pages.map((r) => [r.id, r]));
@@ -212,7 +229,7 @@ export function QuickScreen() {
       const spans = matchHangul(row.title, q) ?? [];
       return [{ id: row.id, title: row.title, path: row.path, highlight: spans }];
     });
-  }, [value, spec, pages, index]);
+  }, [content, spec, pages, index]);
 
   const activeResult = results.length > 0 && activeIndex >= 0 ? activeIndex : -1;
 
@@ -343,9 +360,9 @@ export function QuickScreen() {
   }
 
   function resetInput() {
-    setValue("");
+    setContent("");
+    setTimeText("");
     setPicked(null);
-    setDismissedKey(null);
     setError(null);
     setNotice(null);
   }
@@ -398,6 +415,11 @@ export function QuickScreen() {
 
   async function onSubmit(mode: "note" | "page") {
     const text = label;
+    // 시각을 글자로 적었는데 못 알아들으면 메모로 저장하지 않는다 (시각이 조용히 빠지는 것을 막는다)
+    if (timeInvalid) {
+      setNotice(m.timeUnparsedSubmit);
+      return;
+    }
     if (!text && !spec) return;
     if (busy.current) return;
     busy.current = true;
@@ -422,7 +444,7 @@ export function QuickScreen() {
     // 메인 창이 숨어 있어도 열리도록 먼저 보인 뒤 페이지를 열어 달라고 한다
     await showMainWindow();
     await emit("quick://open-page", { id });
-    setValue("");
+    setContent("");
     hideAll();
   }
 
@@ -442,16 +464,18 @@ export function QuickScreen() {
   }
 
   function onPreset(id: string) {
-    if (id === "direct") {
-      setNotice(m.directHint);
-      document.querySelector<HTMLInputElement>('[role="combobox"]')?.focus();
-      return;
-    }
     const s = presetSpec(id, new Date());
-    if (s) {
-      setPicked(s);
-      setNotice(null);
-    }
+    if (!s) return;
+    // 고른 칩의 이름이 시간 줄에 들어간다
+    setPicked({ spec: s });
+    setTimeText(m.presets[id as (typeof PRESET_IDS)[number]]);
+    setNotice(null);
+  }
+
+  function onPickDateTime(date: string, time: string) {
+    setPicked({ spec: { kind: "alarm", at: `${date}T${time}` } });
+    setTimeText(`${date} ${time}`);
+    setNotice(null);
   }
 
   async function onStopTimer(id: string) {
@@ -482,11 +506,25 @@ export function QuickScreen() {
   return (
     <div ref={rootRef} className="p-4">
       <QuickInput
-        value={value}
-        onValueChange={(v) => {
-          setValue(v);
+        content={content}
+        onContentChange={(v) => {
+          setContent(v);
           setActiveIndex(-1);
           setError(null);
+          setNotice(null);
+        }}
+        timeText={timeText}
+        onTimeTextChange={(v) => {
+          setTimeText(v);
+          setPicked(null);
+          setError(null);
+          setNotice(null);
+        }}
+        timeResolved={timeResolved}
+        timeInvalid={timeInvalid}
+        onClearTime={() => {
+          setTimeText("");
+          setPicked(null);
           setNotice(null);
         }}
         onSubmit={(mode) => void onSubmit(mode)}
@@ -494,25 +532,17 @@ export function QuickScreen() {
           resetInput();
           hideAll();
         }}
-        preview={preview}
-        onClearPreview={() => {
-          // × 는 파싱된 시각과 선택한 시각을 모두 무시한다 (입력이 바뀌어 다른 시각이 되면 다시 붙는다)
-          setPicked(null);
-          setDismissedKey(parsedKey ?? "__picked__");
-        }}
-        presets={[
-          ...PRESET_IDS.map((id) => ({ id, label: m.presets[id] })),
-          { id: "direct", label: m.presets.direct },
-        ]}
+        presets={PRESET_IDS.map((id) => ({ id, label: m.presets[id] }))}
         onPreset={onPreset}
+        onPickDateTime={onPickDateTime}
         results={results}
         activeIndex={activeResult}
         onActiveIndexChange={setActiveIndex}
         onOpenResult={(id) => void onOpenResult(id)}
         onAttachResult={(id) => void onAttachResult(id)}
-        timers={value.trim() ? [] : timers}
+        timers={timers}
         onStopTimer={(id) => void onStopTimer(id)}
-        upcoming={value.trim() ? [] : upcoming}
+        upcoming={upcoming}
         success={success}
         error={error}
         notice={notice}

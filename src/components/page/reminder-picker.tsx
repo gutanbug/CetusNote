@@ -11,7 +11,8 @@ import { cn } from "@/lib/utils";
 
 /**
  * 알림 고르기 패널 (SYS-16). 팝오버 안에 넣어 쓴다. 자연어 해석·저장은 화면 층이 맡고,
- * 이 컴포넌트는 값과 콜백만 받는다. 「parse」는 입력 줄 아래 미리보기에 쓴다.
+ * 이 컴포넌트는 값과 콜백만 받는다. 「내용」 칸과 「시간」 칸은 따로 있다.
+ * 시간 칸은 해석 결과(parse)를 바로 보여 주고, 해석되지 않으면 추가 버튼이 비활성이다.
  */
 
 export type RepeatChoice = "none" | "day" | "weekday" | "week" | "month";
@@ -39,13 +40,15 @@ export type ReminderPickerProps = {
   presets: ReminderPickerOption[];
   /** 타이머 길이(분). 기본 25·50 */
   timerMinutes?: number[];
-  /** 입력 줄의 자연어를 해석한다. 시각을 못 찾으면 null */
+  /** 내용 칸의 기본값 (페이지 제목·메모 첫 줄). 고쳐 쓸 수 있다 */
+  defaultContent?: string;
+  /** 시간 칸의 글자를 해석한다. 시각을 못 찾으면 null */
   parse: (text: string) => ReminderPreview | null;
-  /** Enter로 제출. 만들었으면 true(입력을 비운다) */
-  onSubmitText: (text: string) => boolean;
-  onPreset: (id: string) => void;
-  onTimer: (minutes: number) => void;
-  onManual: (input: { date: IsoDate; time: string; repeat: RepeatChoice }) => void;
+  /** 시간 칸에서 Enter 또는 「이 시각으로 추가」. 만들었으면 true(시간 칸을 비운다) */
+  onSubmitTime: (time: string, content: string) => boolean;
+  onPreset: (id: string, content: string) => void;
+  onTimer: (minutes: number, content: string) => void;
+  onManual: (input: { date: IsoDate; time: string; repeat: RepeatChoice; content: string }) => void;
   onRemove: (id: string) => void;
   /** 오늘 날짜 기준(테스트·스토리용) */
   today?: Date;
@@ -58,8 +61,9 @@ export function ReminderPicker({
   items,
   presets,
   timerMinutes = [25, 50],
+  defaultContent = "",
   parse,
-  onSubmitText,
+  onSubmitTime,
   onPreset,
   onTimer,
   onManual,
@@ -68,14 +72,16 @@ export function ReminderPicker({
   className,
 }: ReminderPickerProps) {
   const m = useMessages();
+  const timeId = React.useId();
   const copy = m.page.reminderPicker;
-  const [text, setText] = React.useState("");
+  const [content, setContent] = React.useState(defaultContent);
+  const [timeText, setTimeText] = React.useState("");
   const [date, setDate] = React.useState<IsoDate>(() => toIsoDate(today ?? new Date()));
   const [time, setTime] = React.useState("09:00");
   const [repeat, setRepeat] = React.useState<RepeatChoice>("none");
 
-  const trimmed = text.trim();
-  const preview = trimmed ? parse(trimmed) : null;
+  const trimmedTime = timeText.trim();
+  const preview = trimmedTime ? parse(trimmedTime) : null;
   const repeatLabel: Record<RepeatChoice, string> = {
     none: copy.repeatNone,
     day: copy.repeatDay,
@@ -83,26 +89,40 @@ export function ReminderPicker({
     week: copy.repeatWeek,
     month: copy.repeatMonth,
   };
+  const contentValue = content.trim();
 
   return (
     <div className={cn("flex w-80 flex-col gap-4 p-3", className)}>
+      <div className="flex flex-col gap-1">
+        <Input
+          aria-label={copy.contentLabel}
+          value={content}
+          onChange={(e) => setContent(e.target.value)}
+          autoFocus
+        />
+      </div>
+
       <form
         className="flex flex-col gap-1"
         onSubmit={(e) => {
           e.preventDefault();
-          if (trimmed && onSubmitText(trimmed)) setText("");
+          if (preview && onSubmitTime(trimmedTime, contentValue)) setTimeText("");
         }}
       >
-        <Input
-          aria-label={copy.inputLabel}
-          placeholder={copy.placeholder}
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-          autoFocus
-        />
-        {trimmed ? (
+        <div className="flex items-center gap-2">
+          <Input
+            aria-label={copy.timeInputLabel}
+            placeholder={copy.timeInputPlaceholder}
+            value={timeText}
+            onChange={(e) => setTimeText(e.target.value)}
+          />
+          <Button type="submit" variant="primary" size="sm" disabled={!preview}>
+            {copy.addTyped}
+          </Button>
+        </div>
+        {trimmedTime ? (
           <p className="text-caption text-secondary">
-            {preview ? `${copy.previewPrefix} ${preview.when}` : copy.noTime}
+            {preview ? preview.when : copy.timeUnparsed}
           </p>
         ) : null}
       </form>
@@ -115,7 +135,7 @@ export function ReminderPicker({
               key={p.id}
               variant="secondary"
               size="sm"
-              onClick={() => onPreset(p.id)}
+              onClick={() => onPreset(p.id, contentValue)}
               title={p.when}
             >
               {p.label}
@@ -128,7 +148,7 @@ export function ReminderPicker({
         <h3 className="text-caption text-secondary">{copy.timer}</h3>
         <div className="flex gap-1">
           {timerMinutes.map((n) => (
-            <Button key={n} variant="secondary" size="sm" onClick={() => onTimer(n)}>
+            <Button key={n} variant="secondary" size="sm" onClick={() => onTimer(n, contentValue)}>
               {copy.timerMinutes(n)}
             </Button>
           ))}
@@ -139,11 +159,11 @@ export function ReminderPicker({
         <h3 className="text-caption text-secondary">{copy.manual}</h3>
         <Calendar value={date} onChange={setDate} label={copy.dateLabel} today={today} />
         <div className="flex items-center gap-2">
-          <label className="text-caption text-secondary" htmlFor="reminder-time">
+          <label className="text-caption text-secondary" htmlFor={timeId}>
             {copy.timeLabel}
           </label>
           <input
-            id="reminder-time"
+            id={timeId}
             type="time"
             value={time}
             onChange={(e) => setTime(e.target.value)}
@@ -170,8 +190,12 @@ export function ReminderPicker({
             </button>
           ))}
         </div>
-        <Button variant="primary" size="sm" onClick={() => onManual({ date, time, repeat })}>
-          {copy.add}
+        <Button
+          variant="primary"
+          size="sm"
+          onClick={() => onManual({ date, time, repeat, content: contentValue })}
+        >
+          {copy.addManual}
         </Button>
       </section>
 
