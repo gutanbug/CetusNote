@@ -55,6 +55,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Quick input: a date and time picked with an empty time no longer saves the note before failing, so retries do not add duplicate notes; the time row shows that it could not be understood instead. (QN-03)
+- Quick input: page results stay visible when a time is set, so ⌥Enter and the bell button attach the reminder to the chosen page as intended. (QN-03, SYS-16)
+- Quick input: with the content row empty, the words left in the time row become the reminder content (「내일 9시 회의 준비」 → 회의 준비) instead of being dropped. (QN-03)
+- Page reminder picker: 「Add by date and time」 is disabled while the time is empty, and the time field is only cleared when a reminder was actually created. (SYS-16)
+- Relative reminders (「10분 뒤」, 「in 10 minutes」, the 10-minute and 1-hour presets) round up to the next whole minute instead of firing up to 59 seconds early. (SYS-16)
 - Quick input (QN-03): the shortcut shows only the quick panel. CetusNote stays in the background, a hidden app stays hidden, and the main window no longer comes forward when the panel closes.
 - Quick input (QN-03): pressing the shortcut no longer crashes the app (the panel plugin was not registered), and the quick window gets its permissions in development builds.
 - Quick notes written from the quick input window are appended by the backend in one step, so they are no longer lost when the main window saves workspace settings at the same time. (QN-03)

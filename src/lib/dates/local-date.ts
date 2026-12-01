@@ -69,3 +69,12 @@ export function nextMonday(today: Date): Date {
   const ahead = (1 - today.getDay() + 7) % 7 || 7;
   return addDays(today, ahead);
 }
+
+/**
+ * 지금부터 ms 뒤의 시각을 다음 정각 분으로 올린다. 알림은 분 단위로 저장되므로,
+ * 버리면 「10분 뒤」가 최대 59초 일찍 울린다 — 늦게 울리는 쪽으로 맞춘다.
+ */
+export function minuteAfter(now: Date, ms: number): Date {
+  const t = now.getTime() + ms;
+  return new Date(Math.ceil(t / 60_000) * 60_000);
+}

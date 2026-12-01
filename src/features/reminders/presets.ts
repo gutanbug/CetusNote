@@ -1,4 +1,5 @@
 import { formatLocal, type RepeatRule } from "./model";
+import { minuteAfter } from "@/lib/dates/local-date";
 
 /**
  * 알림 빠른 시각 (SYS-16). 「10분 뒤」「오늘 저녁 6시」처럼 누르면 바로 정해지는 시각을 계산한다.
@@ -22,8 +23,8 @@ export function reminderPresets(now: Date): ReminderPresetSpec[] {
   // 월=0 … 일=6. 다음 주 월요일은 항상 1~7일 뒤
   const toMonday = (8 - now.getDay()) % 7 || 7;
   return [
-    { id: "min10", at: formatLocal(new Date(now.getTime() + 10 * MINUTE_MS)) },
-    { id: "hour1", at: formatLocal(new Date(now.getTime() + 60 * MINUTE_MS)) },
+    { id: "min10", at: formatLocal(minuteAfter(now, 10 * MINUTE_MS)) },
+    { id: "hour1", at: formatLocal(minuteAfter(now, 60 * MINUTE_MS)) },
     { id: "tonight6", at: day(evening, 18) },
     { id: "tomorrow9", at: day(1, 9) },
     { id: "monday9", at: day(toMonday, 9) },

@@ -52,14 +52,14 @@ export function BoundReminderPicker({
     });
   }
 
-  const addAlarm = (at: string, label: string, repeat?: RepeatChoice) => {
+  /** 알림을 더한다. 시각을 읽을 수 없으면 아무것도 만들지 않고 false */
+  const addAlarm = (at: string, label: string, repeat?: RepeatChoice): boolean =>
     remindersStore
       .getState()
       .add(
         { kind: "alarm", target, label, at, ...(repeat && repeat !== "none" ? { repeat } : {}) },
         new Date(),
-      );
-  };
+      ) !== null;
 
   return (
     <ReminderPicker
@@ -96,15 +96,17 @@ export function BoundReminderPicker({
         const when = parseReminderText(time, new Date()).when;
         if (!when) return false;
         const label = nameOf(content);
+        // 만들어졌을 때만 시간 칸을 비운다
         if (when.kind === "timer")
-          remindersStore.getState().add({
-            kind: "timer",
-            target,
-            label,
-            durationSec: when.durationSec,
-          });
-        else addAlarm(when.at, label, when.repeat);
-        return true;
+          return (
+            remindersStore.getState().add({
+              kind: "timer",
+              target,
+              label,
+              durationSec: when.durationSec,
+            }) !== null
+          );
+        return addAlarm(when.at, label, when.repeat);
       }}
       onPreset={(id, content) => {
         const spec = reminderPresets(new Date()).find((p) => p.id === id);
@@ -118,9 +120,9 @@ export function BoundReminderPicker({
           durationSec: minutes * 60,
         })
       }
-      onManual={({ date, time, repeat, content }) =>
-        addAlarm(`${date}T${time}`, nameOf(content), repeat)
-      }
+      onManual={({ date, time, repeat, content }) => {
+        if (time) addAlarm(`${date}T${time}`, nameOf(content), repeat);
+      }}
       onRemove={(id) => remindersStore.getState().remove(id)}
     />
   );

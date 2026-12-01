@@ -30,6 +30,7 @@ import {
   takeQuickAlert,
 } from "@/lib/storage/window";
 import { matchHangul } from "@/lib/hangul";
+import { minuteAfter } from "@/lib/dates/local-date";
 
 /**
  * 빠른 입력 창(QN-03 + SYS-16). 별도 JS 컨텍스트라 앱 본체의 스토어를 공유하지 않는다.
@@ -125,7 +126,7 @@ function specFromParsed(when: NonNullable<ReturnType<typeof parseReminderText>["
 function presetSpec(id: string, now: Date): TimeSpec | null {
   const min = (n: number) => ({
     kind: "alarm" as const,
-    at: localAt(new Date(now.getTime() + n * 60_000)),
+    at: localAt(minuteAfter(now, n * 60_000)),
   });
   switch (id) {
     case "min10":
@@ -192,9 +193,12 @@ export function QuickScreen() {
   // 시간 줄만 해석한다. 내용 줄은 그대로 저장되므로 시각을 뽑지 않는다
   const parsed = useMemo(() => parseReminderText(timeText, now), [timeText, now]);
   const parsedSpec = parsed.when ? specFromParsed(parsed.when) : null;
-  const spec = picked ? picked.spec : parsedSpec;
+  const rawSpec = picked ? picked.spec : parsedSpec;
+  // 날짜·시각 선택에서 시각을 비우면 「YYYY-MM-DDT」처럼 읽을 수 없는 값이 온다 — 시각이 없는 것으로 본다
+  const spec = rawSpec && rawSpec.kind === "alarm" && !parseLocal(rawSpec.at) ? null : rawSpec;
   const timeInvalid = spec === null && timeText.trim() !== "";
-  const label = content.trim();
+  // 내용 줄이 비었으면 시간 줄에서 시각 표현을 뺀 나머지(「내일 9시 회의 준비」 → 회의 준비)를 내용으로 쓴다
+  const label = content.trim() || (!picked && parsed.when ? parsed.label.trim() : "");
 
   const described = spec ? describe(spec, now, m) : null;
   const timeResolved: QuickTimeResolved | null =
@@ -212,7 +216,7 @@ export function QuickScreen() {
         }
       : null;
 
-  // 페이지 검색: 시각이 없고 글자가 있을 때만 (저장 의도가 없을 때)
+  // 페이지 검색: 내용 줄에 글자가 있을 때. 시각이 있으면 고른 페이지에 그 시각을 붙일 수 있다(⌥Enter·벨)
   const index = useMemo<SearchIndex>(() => {
     const idx = createSearchIndex();
     idx.build(pages.map((r) => r.page));
@@ -220,7 +224,7 @@ export function QuickScreen() {
   }, [pages]);
   const results: QuickResult[] = useMemo(() => {
     const q = content.trim();
-    if (!q || spec) return [];
+    if (!q) return [];
     const hits = index.search(q, { limit: RESULT_LIMIT });
     const byId = new Map(pages.map((r) => [r.id, r]));
     return hits.flatMap((h) => {
@@ -229,7 +233,7 @@ export function QuickScreen() {
       const spans = matchHangul(row.title, q) ?? [];
       return [{ id: row.id, title: row.title, path: row.path, highlight: spans }];
     });
-  }, [content, spec, pages, index]);
+  }, [content, pages, index]);
 
   const activeResult = results.length > 0 && activeIndex >= 0 ? activeIndex : -1;
 
@@ -453,14 +457,33 @@ export function QuickScreen() {
       setNotice(m.needTime);
       return;
     }
-    const base = { target: { type: "page" as const, id }, label: label || m.timerLabel };
-    if (spec.kind === "timer")
-      remindersStore.getState().add({ kind: "timer", durationSec: spec.durationSec, ...base });
-    else
-      remindersStore.getState().add({ kind: "alarm", at: spec.at, repeat: spec.repeat, ...base });
-    await remindersStore.getState().flush();
-    await emit("reminders://changed");
-    finish({ title: m.attached, detail: "" });
+    if (busy.current) return;
+    busy.current = true;
+    try {
+      // 목록을 읽기 전에 쓰면 기존 알림이 덮어써진다 — 아직 안 읽었으면 먼저 읽는다
+      if (!remindersStore.getState().loaded) await remindersStore.getState().load();
+      const base = {
+        target: { type: "page" as const, id },
+        label: label || (spec.kind === "timer" ? m.timerLabel : m.alarmLabel),
+      };
+      const rem =
+        spec.kind === "timer"
+          ? remindersStore.getState().add({ kind: "timer", durationSec: spec.durationSec, ...base })
+          : remindersStore
+              .getState()
+              .add({ kind: "alarm", at: spec.at, repeat: spec.repeat, ...base });
+      if (!rem) throw new Error("reminder-invalid");
+      await remindersStore.getState().flush();
+      const st = remindersStore.getState();
+      if (st.saveError || st.readError) throw new Error("reminders-write");
+      await emit("reminders://changed");
+      finish({ title: m.attached, detail: "" });
+    } catch (e) {
+      console.error("[quick] attach failed", e);
+      setError(m.saveFailed);
+    } finally {
+      busy.current = false;
+    }
   }
 
   function onPreset(id: string) {

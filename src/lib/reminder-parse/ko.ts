@@ -32,6 +32,7 @@ import {
   type ReminderLanguage,
   type Rule,
 } from "./core";
+import { minuteAfter } from "@/lib/dates/local-date";
 
 const KO_PREFIX = "(?:오전|오후|아침|새벽|저녁|밤)";
 /** 한국어 시각 (오전·오후 접두, 「N시 M분」「N시 반」「HH:MM」). 캡처 그룹 하나 안에서 쓴다 */
@@ -151,14 +152,14 @@ const RULES: Rule[] = [
     re: new RegExp(`${KO_HOUR}(?:\\s*(\\d{1,2})\\s*분)?\\s*(?:뒤|후)(?!에?\\s*타이머)(?:에)?`),
     make: (m, now) => {
       const total = koHourMinutes(m[1]) + (m[2] ? Number(m[2]) : 0);
-      return total > 0 ? alarm(new Date(now.getTime() + total * MINUTE_S * 1000)) : null;
+      return total > 0 ? alarm(minuteAfter(now, total * MINUTE_S * 1000)) : null;
     },
   },
   {
     re: /(\d{1,3})\s*분\s*(?:뒤|후)(?!에?\s*타이머)(?:에)?/,
     make: (m, now) => {
       const min = Number(m[1]);
-      return min > 0 ? alarm(new Date(now.getTime() + min * MINUTE_S * 1000)) : null;
+      return min > 0 ? alarm(minuteAfter(now, min * MINUTE_S * 1000)) : null;
     },
   },
   // ── 타이머 (길이)

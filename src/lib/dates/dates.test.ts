@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { formatAbsoluteLabel, formatDateLabel, formatDateTimeLabel } from "./date-label";
-import { addDays, dayDiff, isIsoDate, nextMonday, parseIsoDate, toIsoDate } from "./local-date";
+import {
+  addDays,
+  dayDiff,
+  isIsoDate,
+  minuteAfter,
+  nextMonday,
+  parseIsoDate,
+  toIsoDate,
+} from "./local-date";
 import {
   computeReminderAt,
   customReminderTime,
@@ -190,5 +198,14 @@ describe("기한 지남 판정", () => {
 
   it("미래 날짜는 지나지 않았다", () => {
     expect(isOverdue("2026-11-25", "00:00", false, at(2026, 11, 24, 23))).toBe(false);
+  });
+});
+
+describe("minuteAfter", () => {
+  it("초가 남으면 다음 정각 분으로 올리고, 정각이면 그대로 둔다", () => {
+    const at = (d: Date) => [d.getHours(), d.getMinutes(), d.getSeconds()];
+    expect(at(minuteAfter(new Date(2026, 0, 1, 12, 0, 45), 10 * 60_000))).toEqual([12, 11, 0]);
+    expect(at(minuteAfter(new Date(2026, 0, 1, 12, 0, 0), 10 * 60_000))).toEqual([12, 10, 0]);
+    expect(at(minuteAfter(new Date(2026, 0, 1, 23, 59, 30), 60_000))).toEqual([0, 1, 0]);
   });
 });

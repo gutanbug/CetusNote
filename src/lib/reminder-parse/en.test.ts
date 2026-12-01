@@ -131,3 +131,15 @@ describe("span and label with English", () => {
     expect(input.slice(r.span![0], r.span![1])).toBe("on friday at 2pm");
   });
 });
+
+describe("relative alarms never fire early", () => {
+  const MID = new Date(2026, 10, 27, 12, 0, 45);
+  it("rounds seconds up to the next whole minute", () => {
+    expect(parseReminderText("in 10 minutes", MID).when).toEqual(alarm("2026-11-27T12:11"));
+    expect(parseReminderText("10분 뒤", MID).when).toEqual(alarm("2026-11-27T12:11"));
+    expect(parseReminderText("1시간 뒤", MID).when).toEqual(alarm("2026-11-27T13:01"));
+  });
+  it("keeps an exact minute when there are no seconds", () => {
+    expect(parseReminderText("in 10 minutes", NOW).when).toEqual(alarm("2026-11-27T10:10"));
+  });
+});

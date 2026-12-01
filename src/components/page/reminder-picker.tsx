@@ -193,6 +193,8 @@ export function ReminderPicker({
         <Button
           variant="primary"
           size="sm"
+          // 시각을 비우면 알림을 만들 수 없다 — 눌러도 아무 일 없는 대신 누를 수 없게 둔다
+          disabled={!time}
           onClick={() => onManual({ date, time, repeat, content: contentValue })}
         >
           {copy.addManual}

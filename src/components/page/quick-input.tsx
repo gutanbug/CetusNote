@@ -379,7 +379,7 @@ export function QuickInput(props: QuickInputProps) {
                       onClick={() => props.onAttachResult(r.id)}
                       className="h-11 w-8 justify-center rounded-md text-secondary hover:bg-hover focus-visible:ring-2 focus-visible:ring-accent force-hover:bg-hover"
                     >
-                      <Bell className="size-3.5" strokeWidth={1.5} />
+                      <Bell className="size-4" strokeWidth={1.5} />
                     </IconButton>
                   ))}
                 </div>
@@ -411,7 +411,7 @@ export function QuickInput(props: QuickInputProps) {
               />
               {timeResolved ? (
                 <span className="flex min-w-0 shrink-0 items-center gap-1.5 text-sm text-secondary">
-                  <TimeIcon aria-hidden className="size-3.5" strokeWidth={1.5} />
+                  <TimeIcon aria-hidden className="size-4" strokeWidth={1.5} />
                   <span className="truncate">{timeResolved.text}</span>
                 </span>
               ) : timeInvalid ? (
@@ -426,7 +426,7 @@ export function QuickInput(props: QuickInputProps) {
                   }}
                   className="size-6 shrink-0 rounded-pill text-tertiary hover:bg-hover focus-visible:ring-2 focus-visible:ring-accent force-hover:bg-hover"
                 >
-                  <X className="size-3.5" strokeWidth={1.5} />
+                  <X className="size-4" strokeWidth={1.5} />
                 </IconButton>
               ) : null}
             </div>

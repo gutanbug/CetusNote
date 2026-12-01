@@ -4,7 +4,7 @@
  * 시각 규칙 (기준: 기기 지역 시간)
  * - 「in N min(utes)」「in N hours」「in an hour」「in half an hour」 → 지금부터 그만큼 뒤의 알람(한국어 「N분 뒤」와 같다).
  * - 「for N minutes」「N min timer」「timer 10m」「in 30 seconds」 → 타이머(길이 초).
- *   (한국어 「N분 뒤」는 시계 시각 알람이다. 영어 「in N min」은 기존 동작대로 타이머다.)
+ *   상대 시각 알람은 초를 버리지 않고 다음 정각 분으로 올린다(일찍 울리지 않게).
  * - 날짜 없이 시각만 있으면 오늘 그 시각, 이미 지났으면 내일. 「at 9」「9am」「3:30pm」 모두 같다.
  * - 1~6시를 am·pm 없이 쓰면 오후로 본다(core `resolveHour`). 「at 9」는 9시, 「at 3」은 15시.
  * - 「morning」9:00 · 「noon」12:00 · 「afternoon」15:00 · 「evening」18:00 · 「tonight」20:00 · 「night」21:00 · 「midnight」00:00.
@@ -32,6 +32,7 @@ import {
   type ReminderLanguage,
   type Rule,
 } from "./core";
+import { minuteAfter } from "@/lib/dates/local-date";
 
 /** 영어 시각 본체 (am/pm 선택). 「at」은 바깥에서 붙인다 */
 const TIME = "\\d{1,2}(?::\\d{2})?\\s*(?:[ap]\\.?m\\.?)?(?!\\d)";
@@ -111,7 +112,7 @@ function unitSec(unit: string): number {
 
 /** 지금부터 sec초 뒤의 알람 (시계 시각으로 보인다) */
 const after = (now: Date, sec: number): ParsedWhen | null =>
-  sec > 0 ? alarm(new Date(now.getTime() + Math.round(sec) * 1000)) : null;
+  sec > 0 ? alarm(minuteAfter(now, Math.round(sec) * 1000)) : null;
 
 const timer = (sec: number): ParsedWhen | null =>
   sec > 0 ? { kind: "timer", durationSec: Math.round(sec) } : null;
