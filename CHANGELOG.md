@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Command palette: choosing a search result that matched in the body now opens the page at that spot. The first match (including 초성 and in-progress syllables) is selected and scrolled to the middle of the view, also when the page is already open. Results that matched in the title still open at the top. (SRCH-01)
 - Reminder entry separates content from time. In the quick input, the content row is saved as typed (no time is pulled out of it), and a separate time row below parses the time: it shows the resolved time on the right, offers quick-time chips and a date and time picker when focused, and Tab moves between the fields. If a time cannot be understood, the note is not saved and a hint appears. The page and quick-note reminder picker has the same split, with the content defaulting to the page title or note text. (QN-03, SYS-16)
 
 ### Added

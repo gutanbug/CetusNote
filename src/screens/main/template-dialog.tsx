@@ -69,9 +69,7 @@ export function TemplateDialog() {
         // 채운 뒤 본문 첫 줄로
         setTimeout(
           () =>
-            document
-              .querySelector<HTMLElement>("[data-side=main] [data-slot=page-scroller] .ProseMirror")
-              ?.focus(),
+            document.querySelector<HTMLElement>("[data-slot=page-scroller] .ProseMirror")?.focus(),
           0,
         );
       }}

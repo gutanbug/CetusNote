@@ -115,7 +115,8 @@ export function scrollTopFor(blockContentTop: number, ratio: number, heightPx: n
 
 /**
  * 복원 우선순위 (PAGE-15). 위에서부터 이긴다.
- * 1) 명시적으로 어딘가를 가리키며 연 경우(검색 결과 등) — 맨 위에서 시작한다.
+ * 1) 명시적으로 어딘가를 가리키며 연 경우(검색 결과 등) — 기억한 위치를 쓰지 않는다.
+ *    본문에서 맞은 검색 결과면 화면 쪽이 그 자리로 가고(jumpQueryOf), 아니면 맨 위에서 시작한다.
  * 2) 빈 페이지(방금 만든 새 페이지·템플릿 적용 직후 빈 본문) — 맨 위 + 제목에 포커스(기존 동작).
  * 3) 기억한 위치가 있으면 그대로.
  * 헤딩 목차·찾기 점프는 이미 열린 화면에서 일어나므로 복원 대상이 아니다.
@@ -135,15 +136,25 @@ export function isDefaultPosition(p: { atTop: boolean; anchor: number; head: num
 }
 
 /**
- * 검색 결과처럼 특정 자리를 가리키며 여는 직전에 부른다. 그 열기는 맨 위에서 시작한다.
- * 짧은 시간(2초) 안의 열기에만 효력이 있어, 표시만 남고 열리지 않은 경우가 오래 가지 않는다.
+ * 검색 결과처럼 특정 자리를 가리키며 여는 직전에 부른다. 그 열기는 맨 위(또는 검색어 자리)에서 시작한다.
+ * 그 페이지 화면이 처음 복원할 때 쓰고 지운다(clearJump). 큰 페이지는 에디터가 늦게 뜨므로 넉넉히 기다리되,
+ * 표시만 남고 열리지 않은 경우가 오래 가지 않게 10초가 지나면 효력이 없다.
  */
-const JUMP_TTL_MS = 2000;
-let jump: { id: string; at: number } | null = null;
-export function markJump(pageId: string) {
-  jump = { id: pageId, at: Date.now() };
+const JUMP_TTL_MS = 10_000;
+let jump: { id: string; at: number; query?: string } | null = null;
+/** query를 주면 열린 뒤 본문에서 그 검색어가 처음 맞은 곳으로 간다 (SRCH-01) */
+export function markJump(pageId: string, query?: string) {
+  jump = { id: pageId, at: Date.now(), query: query || undefined };
 }
 /** 방금 이 페이지를 자리 지정으로 열었나. 읽기만 한다(같은 열기 안에서 여러 번 불러도 같다) */
 export function wasJumpedTo(pageId: string): boolean {
   return !!jump && jump.id === pageId && Date.now() - jump.at <= JUMP_TTL_MS;
+}
+/** 복원에서 자리 지정을 썼으면 지운다 — 같은 페이지를 다시 열 때 또 쓰이지 않게 */
+export function clearJump(pageId: string) {
+  if (jump?.id === pageId) jump = null;
+}
+/** 자리 지정으로 열 때 함께 준 검색어 (없으면 undefined) */
+export function jumpQueryOf(pageId: string): string | undefined {
+  return wasJumpedTo(pageId) ? jump!.query : undefined;
 }

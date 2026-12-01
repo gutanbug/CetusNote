@@ -21,6 +21,8 @@ export {
   clampSelection,
   isDefaultPosition,
   markJump,
+  jumpQueryOf,
+  clearJump,
   pickRestore,
   wasJumpedTo,
   ratioOf,

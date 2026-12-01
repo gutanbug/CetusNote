@@ -57,6 +57,8 @@ export type PaletteItem = {
   snippet: string;
   /** snippet 안 강조 범위 */
   highlights: [number, number][];
+  /** 검색어가 제목이 아니라 본문에서 맞았다 — 고르면 본문의 그 자리로 간다 */
+  inBody: boolean;
   /** title 안 강조 범위 */
   titleHighlights: [number, number][];
 };
@@ -92,6 +94,7 @@ export function paletteItems(
         path: pagePath(p, pages),
         snippet: "",
         highlights: [],
+        inBody: false,
         titleHighlights: [],
       }));
   }
@@ -107,6 +110,7 @@ export function paletteItems(
       path: pagePath(pages[r.id]!, pages),
       snippet: r.snippet,
       highlights: r.highlights,
+      inBody: r.matchIn === "body",
       titleHighlights: titleRanges(r.title, q),
     }));
 }

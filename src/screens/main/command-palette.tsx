@@ -61,10 +61,12 @@ import { importDocuments } from "./import-document";
 import { openImportAppPicker } from "./import-app-picker";
 import { exportWorkspaceMarkdown } from "./export-workspace";
 import { isCommandQuery, matchCommands, paletteItems, visibleIds } from "./palette-model";
+import { jumpToSearchMatch } from "./page-position";
 import { closeTabAt, newTab } from "./tabs";
 import { useMainUi } from "./ui-store";
 import { PageIcon } from "@/components/ui/page-icon";
 import type { Page } from "@/lib/storage";
+import type { Editor } from "@tiptap/core";
 import { useMessages } from "@/lib/i18n";
 
 const ic = { strokeWidth: 1.5 } as const;
@@ -372,12 +374,17 @@ function useCommands(): Command[] {
 /** 열고 난 뒤 본문으로 (렌더가 끝난 다음 프레임) */
 function focusBody() {
   setTimeout(
-    () =>
-      document
-        .querySelector<HTMLElement>("[data-side=main] [data-slot=page-scroller] .ProseMirror")
-        ?.focus(),
+    () => document.querySelector<HTMLElement>("[data-slot=page-scroller] .ProseMirror")?.focus(),
     0,
   );
+}
+
+/** 열린 본문에서 검색어가 맞은 곳으로 (SRCH-01). 못 찾으면 본문에 포커스만 */
+function jumpInOpenPage(query: string) {
+  const scroller = document.querySelector<HTMLElement>("[data-slot=page-scroller]");
+  const dom = scroller?.querySelector<HTMLElement & { editor?: Editor }>(".ProseMirror");
+  if (scroller && dom?.editor && jumpToSearchMatch(dom.editor, scroller, query)) return;
+  dom?.focus();
 }
 
 /**
@@ -428,12 +435,15 @@ export function CommandPalette() {
     returnTo.current = null;
     if (restore && el && el !== document.body) setTimeout(() => el.isConnected && el.focus(), 0);
   };
-  const go = (id: string) => {
-    // 검색 결과를 골랐으면 맨 위에서 연다 — 읽던 위치 복원보다 앞선다 (PAGE-15)
-    if (q) markJump(id);
+  const go = (id: string, inBody: boolean) => {
+    // 검색 결과를 골랐으면 읽던 위치 대신 — 본문에서 맞았으면 그 자리로, 제목에서 맞았으면 맨 위로 연다 (PAGE-15)
+    if (q) markJump(id, inBody ? q : undefined);
+    // 이미 열린 페이지면 화면이 다시 만들어지지 않는다 — 열린 본문에서 바로 그 자리로 간다
+    const already = sessionStore.getState().activeId === id;
     close(false);
     openPage(id);
-    focusBody();
+    if (already && q && inBody) setTimeout(() => jumpInOpenPage(q), 0);
+    else focusBody();
   };
   /** 포커스를 원래 자리로 돌린 다음 실행한다 — 설정 같은 대화상자가 그 자리를 기억하도록 */
   const runCommand = (c: Command) => {
@@ -499,7 +509,7 @@ export function CommandPalette() {
               <CommandItem
                 key={it.id}
                 value={it.id}
-                onSelect={() => go(it.id)}
+                onSelect={() => go(it.id, it.inBody)}
                 icon={
                   it.icon ? (
                     <span aria-hidden className="w-4 shrink-0 text-center leading-none">

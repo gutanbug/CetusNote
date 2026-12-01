@@ -4,7 +4,9 @@ import * as React from "react";
 import {
   blockStartFor,
   clampSelection,
+  clearJump,
   isDefaultPosition,
+  jumpQueryOf,
   pickRestore,
   wasJumpedTo,
   ratioOf,
@@ -12,6 +14,7 @@ import {
   sessionStore,
   type PagePosition,
 } from "@/features/session";
+import { firstSearchMatch } from "./search-jump";
 
 /**
  * 읽던 위치 (PAGE-15) — 화면 쪽. 계산 규칙은 features/session/page-position.ts.
@@ -68,6 +71,33 @@ export function applyScroll(
   return true;
 }
 
+/** 문서 위치가 스크롤 영역 가운데쯤 오게 맞춘다 */
+export function centerOn(editor: Editor, scroller: HTMLElement, pos: number) {
+  const box = scroller.getBoundingClientRect();
+  const at = editor.view.coordsAtPos(pos);
+  const mid = (at.top + at.bottom) / 2;
+  scroller.scrollTop = Math.max(0, scroller.scrollTop + mid - (box.top + box.height / 2));
+}
+
+/** 본문에서 검색어가 처음 맞은 글자를 고른다. 없으면 null (선택은 그대로) */
+export function selectSearchMatch(editor: Editor, query: string) {
+  const hit = firstSearchMatch(editor.state.doc, query);
+  if (hit)
+    editor.view.dispatch(
+      editor.state.tr.setSelection(TextSelection.create(editor.state.doc, hit.from, hit.to)),
+    );
+  return hit;
+}
+
+/** 이미 열린 본문에서 검색어가 맞은 곳으로 간다 — 고르고, 가운데로, 포커스 */
+export function jumpToSearchMatch(editor: Editor, scroller: HTMLElement, query: string): boolean {
+  const hit = selectSearchMatch(editor, query);
+  if (!hit) return false;
+  editor.view.focus();
+  centerOn(editor, scroller, hit.from);
+  return true;
+}
+
 /** 저장된 선택 범위를 문서 크기에 맞춰 놓는다. 글자 칸이 아니면 가까운 글자 칸으로 */
 export function applySelection(editor: Editor, pos: { anchor: number; head: number }) {
   const { doc } = editor.state;
@@ -83,7 +113,7 @@ export function applySelection(editor: Editor, pos: { anchor: number; head: numb
 
 /**
  * 위치 기억 + 복원 훅. PageView가 편집기를 받은 뒤에 붙는다.
- * - 열 때: 편집기가 준비되면 한 번 복원한다(pickRestore). 이미지·표가 늦게 그려져 높이가 바뀌면
+ * - 열 때: 편집기가 준비되면 한 번 복원한다(pickRestore). 본문 검색 결과로 열었으면 맞은 글자를 골라 가운데로. 이미지·표가 늦게 그려져 높이가 바뀌면
  *   사용자가 스크롤·입력하기 전까지(최대 2초) 블록 기준으로 다시 맞춘다.
  * - 저장: 스크롤은 500ms 멈춘 뒤, 캐럿은 바뀐 뒤 500ms, 떠날 때(언마운트), 창 포커스를 잃을 때, 닫을 때.
  */
@@ -114,11 +144,21 @@ export function usePagePosition({
       saved: sessionStore.getState().positionOf(pageId),
     });
     ready.current = true;
-    if (!saved) return;
-    applySelection(editor, saved);
+    // 본문에서 맞은 검색 결과로 열었으면 그 글자를 골라 화면 가운데로 (SRCH-01)
+    const query = jumpQueryOf(pageId);
+    clearJump(pageId);
+    const hit = query ? selectSearchMatch(editor, query) : null;
+    if (!saved && !hit) return;
+    let align: () => void;
+    if (hit) {
+      align = () => centerOn(editor, scroller, hit.from);
+    } else {
+      applySelection(editor, saved!);
+      align = () => applyScroll(editor, scroller, saved!);
+    }
     // 캐럿이 있는 곳에 포커스를 두되 화면을 옮기지 않는다(스크롤은 아래에서 맞춘다)
     editor.view.focus();
-    applyScroll(editor, scroller, saved);
+    align();
 
     // 늦게 그려지는 이미지·임베드는 높이를 바꾼다 — 사용자가 손대기 전까지 다시 맞춘다
     let settled = false;
@@ -131,7 +171,7 @@ export function usePagePosition({
       for (const ev of INPUT_EVENTS) scroller.removeEventListener(ev, userTook);
     };
     const ro = new ResizeObserver(() => {
-      if (!settled && !editor.isDestroyed) applyScroll(editor, scroller, saved);
+      if (!settled && !editor.isDestroyed) align();
     });
     ro.observe(editor.view.dom);
     const timer = window.setTimeout(finish, 2000);

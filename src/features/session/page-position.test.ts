@@ -4,6 +4,8 @@ import {
   clampSelection,
   forgetPositions,
   isDefaultPosition,
+  clearJump,
+  jumpQueryOf,
   markJump,
   pickRestore,
   POSITION_LIMIT,
@@ -141,7 +143,7 @@ describe("복원 우선순위 (PAGE-15)", () => {
 });
 
 describe("자리 지정 열기 표시 (검색 결과 등, 짧게 유효)", () => {
-  it("표시한 페이지를 2초 안에 열면 참, 다른 페이지거나 시간이 지나면 거짓", async () => {
+  it("표시한 페이지를 10초 안에 열면 참, 다른 페이지거나 시간이 지나면 거짓", async () => {
     const { vi } = await import("vitest");
     vi.useFakeTimers();
     try {
@@ -149,10 +151,25 @@ describe("자리 지정 열기 표시 (검색 결과 등, 짧게 유효)", () =>
       expect(wasJumpedTo("p1")).toBe(true);
       expect(wasJumpedTo("p1")).toBe(true); // 읽기만 한다
       expect(wasJumpedTo("p2")).toBe(false);
-      vi.advanceTimersByTime(2001);
+      vi.advanceTimersByTime(3000); // 큰 페이지가 늦게 떠도 아직 유효
+      expect(wasJumpedTo("p1")).toBe(true);
+      vi.advanceTimersByTime(7001);
       expect(wasJumpedTo("p1")).toBe(false);
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("검색어를 함께 기억하고, 복원에서 쓰고 지우면 다시 쓰이지 않는다", () => {
+    markJump("p1", "회의");
+    expect(jumpQueryOf("p1")).toBe("회의");
+    expect(jumpQueryOf("p2")).toBeUndefined();
+    clearJump("p2"); // 다른 페이지는 지우지 않는다
+    expect(jumpQueryOf("p1")).toBe("회의");
+    clearJump("p1");
+    expect(wasJumpedTo("p1")).toBe(false);
+    expect(jumpQueryOf("p1")).toBeUndefined();
+    markJump("p1");
+    expect(jumpQueryOf("p1")).toBeUndefined();
   });
 });
