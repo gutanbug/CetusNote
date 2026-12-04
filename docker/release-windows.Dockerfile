@@ -13,7 +13,11 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         ca-certificates curl wget file git xz-utils unzip build-essential pkg-config \
         clang lld llvm nsis \
+        libayatana-appindicator3-dev \
     && rm -rf /var/lib/apt/lists/*
+
+# libayatana-appindicator3-dev: 트레이 아이콘(SYS-15)을 쓰면 tauri-cli가 대상과 상관없이 호스트(Linux)에서 appindicator를
+# 찾고, 없으면 패키징 직전에 멈춘다(「Can't detect any appindicator library」, 0.1.8). Windows 산출물에는 들어가지 않는다
 
 # Ubuntu의 NSIS 3.08에는 Tauri 템플릿이 쓰는 Include/Win/RestartManager.nsh가 없다. Tauri가 받는 NSIS 3.11의 Include에서 없는 파일만 채운다
 RUN curl -fsSL -o /tmp/nsis.zip https://github.com/tauri-apps/binary-releases/releases/download/nsis-3.11/nsis-3.11.zip \

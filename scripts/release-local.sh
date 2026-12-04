@@ -105,7 +105,7 @@ prepare_linux_tools() {
     f30140a43a0a59e46db21bdefdf749b9e9f2c6946e92afabbacf98b8ae73fb4f
   fetch_linux_tool linuxdeploy-plugin-appimage.AppImage \
     "https://github.com/linuxdeploy/linuxdeploy-plugin-appimage/releases/download/continuous/linuxdeploy-plugin-appimage-x86_64.AppImage" \
-    49d6a17160675a6bd1781699aae6bdf7692d98552e02a3671d2183d10547842e
+    31e9f25d8f6169cd27cf443facf36232f95a47dd890b007adcda375cacc1b098
 }
 
 build_linux() {
