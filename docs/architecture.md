@@ -292,6 +292,7 @@ Tiptap JSON을 직접 바꾸는 순수 함수다(외부 변환 라이브러리 �
 | 029 | 문서 아래 폴더(SHELL-14, 2026-11-26 사용자 결정): 폴더는 루트·폴더·문서 아래에 둘 수 있다(문서 아래 폴더·컬렉션은 2026-11-20부터 코드가 허용했고, 설명과 가져오기·사이드바 메뉴를 이 규칙에 맞췄다). 컬렉션 아래에는 문서만. 순환은 막는다. 내보내기는 `문서.md` + `문서/` 디렉터리 안에 폴더를 디렉터리로 쓴다.                                                                                                                                                                                        |
 | 030 | 알림 저장(SYS-16, 2026-11-27): 알림은 워크스페이스 루트의 `reminders.json` 한 파일에 둔다(페이지 형식은 그대로, DB 없음). `{ schemaVersion: 1, reminders: [...] }`, 쓰기는 원자적 쓰기, 크기 1MB 이하. 읽기에 실패하면 빈 목록으로 덮어쓰지 않는다. 알람 항목의 시각은 지역 「YYYY-MM-DDTHH:mm」, 타이머는 `createdAt + durationSec`에 울린다. 반복 알람은 `anchor`(처음 정한 시각)로 다음 날짜를 계산해 월말 날짜가 밀리지 않게 한다. 백업 zip에 `reminders.json`을 함께 넣고 복원한다(내보내기 제외). |
 | 031 | 컬렉션 보기 설정(정렬·필터)은 보기마다 따로 둔다(`collection.viewState`, 스키마 10). 표 고정 칸 수는 `collection.pinned`. 이 형식을 쓰는 페이지는 이전 앱이 열지 못한다 (2026-11-27, COLL-02·06)                                                                                                                                                                                                                                                                                                        |
+| 032 | 외부 링크 미리보기(EDIT-39·40, SET-08, 2026-12-04 사용자 결정): 사용자가 넣은 API 토큰으로 Rust가 직접 가져오고, 페이지에는 URL · 필드 일부 스냅숏 · 가져온 시각만 남긴다. 토큰은 OS 키체인                                                                                                                                                                                                                                                                                                             |
 
 ### ADR-022 — 본문 지연 로딩 (상태: 확정, 2026-11-24 구현)
 
@@ -400,3 +401,14 @@ Tiptap JSON을 직접 바꾸는 순수 함수다(외부 변환 라이브러리 �
 - **Windows·Linux:** 트레이 아이콘은 같은 코드로 만든다. 전역 단축키·자동 시작은 플러그인이 지원하는 범위에서 동작하며 실제 확인은 아직 하지 않았다. 두 번 누르기는 macOS 전용이다.
 - **알림 패널·메뉴 막대 다가오는 알림 (2026-11-27, SYS-16):** 메인 창이 포커스 밖이고 알람이 울리면 스케줄러(`store-scheduler.ts`의 `onUnfocused`)가 `quick_alert(ids)`를 부른다. `quick::alert`는 빠른 입력 창을 `show`와 같은 비활성 패널 경로로 띄우고(`app_state::before_show` 포함) id를 대기 목록(`PENDING_ALERT`)에 쌓은 뒤 `quick://alert` 힌트 이벤트를 낸다. 패널 웹뷰가 아직 뜨지 않았을 수 있으므로 프런트엔드는 뜰 때와 이벤트를 받을 때 `quick_pending_alert()`로 가져가고 비운다(중복 방지). 메인 창이 보이면 기존 대화상자를 쓴다. OS 알림은 두 경우 모두 보낸다. 메뉴 막대에는 `tray_set_upcoming(items)`로 다가오는 알람 최대 3줄을 상태 줄 아래 흐린 항목으로 둔다(「15:01 물 마시기」, 내일은 「내일 9:00」, 그 밖은 「12월 3일 9:00」). 줄 수가 바뀔 때만 메뉴를 다시 만든다. 패널 화면 표시는 아직 없다.
 - **Dock 재실행:** 보이는 창이 없으면 메인 창을 연다(`RunEvent::Reopen`).
+
+### ADR-032 — 외부 링크 미리보기: 토큰 직접 연결 + 스냅숏 (EDIT-39·40, SET-08, 상태: 1단계 확정 · 2단계 계획, 2026-12-04)
+
+- **배경:** Jira · Confluence · GitHub · 웹 링크를 본문에서 칩·카드로 보고 싶다(사용자 요청). Notion Link Preview, Atlassian Smart Link(inline·card)를 참고했다. 계정·동기화 서버는 여전히 범위 밖이므로 앱이 외부 서비스에 **직접** 접속한다.
+- **연결(2026-12-04 사용자 결정):** OAuth 대신 사용자가 넣는 토큰. Jira/Confluence Cloud는 이메일 + API 토큰(Basic), Data Center는 개인 액세스 토큰, GitHub는 개인 토큰. 토큰은 OS 키체인(`keyring` 크레이트)에만 두고 `settings.json`·페이지 파일에는 사이트 주소와 연결 이름만 둔다.
+- **가져오기:** Rust(`ureq`, ADR-008과 같은 클라이언트)가 요청한다. 웹뷰 CSP는 바꾸지 않는다. Jira `GET /rest/api/3/issue/{key}?fields=summary,status,issuetype,assignee,priority,project,updated`, Confluence `GET /wiki/api/v2/pages/{id}`, GitHub `GET /repos/{o}/{r}/issues/{n}`(PR은 `pulls`), 웹은 HTML `<head>`의 Open Graph만 읽는다. 429는 `Retry-After`를 따른다.
+- **저장:** 노드 속성 `{ url, snapshot, fetchedAt }`(`src/lib/links/types.ts`). 원본 응답 전체는 남기지 않는다. 검색 인덱스·마크다운 내보내기는 제목과 URL을 쓴다.
+- **새로 고침:** 페이지를 열 때 스냅숏이 오래됐으면(기본 1시간) 백그라운드로, 그리고 카드의 새로 고침 버튼으로. 실패하면 마지막 스냅숏을 `stale`로 보인다.
+- **상태:** loading · resolved · stale · unauthorized · forbidden · notFound · error (Smart Link 상태 모델).
+- **범위 밖:** 이슈 수정 등 쓰기, JQL 결과 표, iframe 임베드(사용자가 이번에 고르지 않음).
+- **1단계(2026-12-04):** `ED-LinkChip`·`ED-LinkCard`와 `lib/links`(URL 해석·표시 모양)만 만들고 Debug에서 확인한다. 2단계는 Tiptap 노드 · 붙여 넣기 메뉴 · 슬래시 항목 · Rust 커맨드 · SET-08 설정 화면.
