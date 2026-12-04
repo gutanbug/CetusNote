@@ -110,4 +110,7 @@ export const registry = {
 - **포털 오버레이:** 팝오버·메뉴는 `body`로 포털되므로 테마 열이 아니라 문서 루트의 테마를 따른다. 나란히 보기에서는 라이트로 그려진다.
 - **폭 프리셋:** Tauri에서는 창 크기를 바꾼다. 권한 `core:window:allow-set-size`는 `tauri.dev.conf.json`의 개발 전용 capability(`debug-screen`)에만 있다. "전체"로 돌아오면 프리셋을 고르기 전 창 크기로 되돌린다. 브라우저에서는 본문 최대 폭만 제한한다.
 - **글꼴 크기:** `globals.css`의 `--text-body/code/h1–h3/title`이 `--font-scale`을 곱한다(본문 계열만).
+- **견본 지연 mount (2026-12-04):** 모든 스토리를 한 번에 그리면 나란히 보기에서 DOM 114만 개 · JS 힙 3.6GB · 에디터 277개였다. `lazy-mount.tsx`가 스크롤 칸 기준 위아래 1200px 안에 들어온 컴포넌트 블록만 mount하고, 4000px 밖으로 나가면 높이를 남기고 unmount한다(Playground · 저장 실험도 같음). 결과: 처음 DOM 2,266개 · 힙 77MB, 끝까지 스크롤해도 최대 DOM 2.6만 개. 목차 이동은 도착 뒤 몇 번 더 맞춘다(WebKit에는 스크롤 고정이 없다).
+- **스크린샷 도구:** 화면 밖 견본은 DOM에 없다. 검색(`#/debug?q=ED-LinkCard`)으로 12개 이하로 좁히면 바로 다 그리고, 아니면 목차 버튼으로 이동한 뒤 찾는다. 사용자가 처음 누르거나 휠을 굴리기 전에는 스크롤이 고정된다(`useIgnoreSpecimenAutofocus`).
+- **테마 칸 `overflow-y-hidden`:** `overflow-x-auto`만 주면 세로도 auto로 계산돼 가상 스크롤 표(CL-GridView)가 이 칸을 스크롤 영역으로 알았다.
 - **남은 것:** `lib/storage` 메모리 구현은 저장 계층(Phase 5)과 함께 만든다.

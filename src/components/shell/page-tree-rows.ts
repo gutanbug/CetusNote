@@ -53,9 +53,14 @@ export function windowRange(
 ): { first: number; last: number } {
   if (count <= 0) return { first: 0, last: 0 };
   if (viewportHeight <= 0) return { first: 0, last: Math.min(count, fallbackRows) };
-  const first = Math.max(0, Math.floor(scrollTop / rowHeight) - overscan);
-  const last = Math.min(count, Math.ceil((scrollTop + viewportHeight) / rowHeight) + overscan);
-  return { first: Math.min(first, count), last };
+  const first = Math.min(count, Math.max(0, Math.floor(scrollTop / rowHeight) - overscan));
+  // 목록이 보이는 구간보다 아래에 있으면 scrollTop이 음수라 끝이 음수가 된다. 그대로 slice(first, last)에
+  // 넘기면 뒤에서부터 잘라 거의 모든 행을 그린다(1만 행 표에서 8,857행, 2026-12-04). first 아래로 내리지 않는다
+  const last = Math.max(
+    first,
+    Math.min(count, Math.ceil((scrollTop + viewportHeight) / rowHeight) + overscan),
+  );
+  return { first, last };
 }
 
 /** 제목이 비었을 때 행이 보여 주는 이름. 종류마다 다르다 (페이지·폴더·컬렉션) */

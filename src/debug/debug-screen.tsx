@@ -32,6 +32,7 @@ import {
   type Theme,
   type Width,
 } from "./settings";
+import { LazyMount } from "./lazy-mount";
 import { loadStories, type DebugStory } from "./stories";
 import { TokensSection } from "./tokens-section";
 
@@ -146,7 +147,9 @@ function ThemeColumns({ s, children }: { s: DebugSettings; children: () => React
           data-accent={s.accent}
           data-force={s.force === "none" ? undefined : s.force}
           className={cn(
-            "min-w-0 overflow-x-auto rounded-xl border border-line bg-app p-6 text-primary",
+            // overflow-y-hidden: overflow-x-auto만 주면 세로도 auto로 계산돼, 가상 스크롤 표(CL-GridView)가
+            // 이 칸을 스크롤 영역으로 알고 1만 행을 전부 그렸다(노드 106만 개). 높이는 내용만큼 늘어 잘리지 않는다
+            "min-w-0 overflow-x-auto overflow-y-hidden rounded-xl border border-line bg-app p-6 text-primary",
             s.grid && "debug-grid",
           )}
         >
@@ -188,10 +191,13 @@ function ComponentBlock({
   entry,
   stories,
   s,
+  eager,
 }: {
   entry: Entry;
   stories: DebugStory[];
   s: DebugSettings;
+  /** 처음부터 그린다 (검색으로 몇 개만 남았을 때) */
+  eager: boolean;
 }) {
   return (
     // 화면 밖 견본은 그리지 않는다(content-visibility). 에디터 81개·노드 1.6만 개라 스크롤이 끊겼다:
@@ -210,16 +216,20 @@ function ComponentBlock({
           {entry.sheet ? ` · 시트 ${entry.sheet}` : ""}
         </span>
       </header>
-      {stories.map((story) => (
-        <div key={story.key} className="grid gap-2">
-          <h4 className="text-label font-medium text-secondary">{story.name}</h4>
-          {story.isolate ? (
-            <IsolatedStory story={story} />
-          ) : (
-            <ThemeColumns s={s}>{() => <story.Component />}</ThemeColumns>
-          )}
-        </div>
-      ))}
+      <LazyMount eager={eager} className="grid gap-4">
+        {() =>
+          stories.map((story) => (
+            <div key={story.key} className="grid gap-2">
+              <h4 className="text-label font-medium text-secondary">{story.name}</h4>
+              {story.isolate ? (
+                <IsolatedStory story={story} />
+              ) : (
+                <ThemeColumns s={s}>{() => <story.Component />}</ThemeColumns>
+              )}
+            </div>
+          ))
+        }
+      </LazyMount>
     </section>
   );
 }
@@ -305,9 +315,18 @@ function Toolbar({ s, update }: { s: DebugSettings; update: (p: Partial<DebugSet
   );
 }
 
+/**
+ * 목차에서 고른 견본으로 이동한다. 도착한 근처 견본이 그 자리에서 mount되며 위쪽 높이가 바뀔 수 있어
+ * (WebKit에는 스크롤 고정 overflow-anchor가 없다) 잠시 동안 몇 번 더 맞춘다.
+ */
 function jump(id: string) {
-  document.getElementById(id)?.scrollIntoView({ block: "start" });
+  const align = () => document.getElementById(id)?.scrollIntoView({ block: "start" });
+  align();
+  for (const ms of [80, 200, 400]) window.setTimeout(align, ms);
 }
+
+/** 검색 결과가 이 수 이하면 견본을 바로 다 그린다 */
+const EAGER_LIMIT = 12;
 
 function Nav({ entries }: { entries: Entry[] }) {
   return (
@@ -495,6 +514,8 @@ export default function DebugScreen() {
       (e) => e.id.toLowerCase().includes(q) || e.name.toLowerCase().includes(q),
     );
   }, [s.q]);
+  // 검색으로 몇 개만 남으면 전부 바로 그린다 (스크린샷 도구가 스크롤 없이 찾을 수 있게)
+  const eagerAll = s.q.trim() !== "" && entries.length <= EAGER_LIMIT;
 
   return (
     <TooltipProvider>
@@ -533,6 +554,7 @@ export default function DebugScreen() {
                             entry={e}
                             stories={stories.get(e.id) ?? []}
                             s={s}
+                            eager={eagerAll}
                           />
                         ))
                       )}
@@ -572,7 +594,9 @@ export default function DebugScreen() {
                         s.grid && "debug-grid",
                       )}
                     >
-                      <EditorSpecimen content={SAMPLE_DOC} label="Playground 문서" />
+                      <LazyMount>
+                        {() => <EditorSpecimen content={SAMPLE_DOC} label="Playground 문서" />}
+                      </LazyMount>
                     </div>
                   </section>
                 ) : null}
@@ -584,7 +608,7 @@ export default function DebugScreen() {
                       저장 계층(Phase 5)을 화면 없이 끝까지 확인해요. 편집이 멈추고 0.8초 뒤
                       저장돼요.
                     </p>
-                    <StorageLab />
+                    <LazyMount>{() => <StorageLab />}</LazyMount>
                   </section>
                 ) : null}
               </div>

@@ -25,6 +25,30 @@ describe("CL-GridView 행 창 (SYS-11)", () => {
     });
   });
 
+  it("표가 보이는 구간보다 아래에 있으면 행을 그리지 않는다 (끝이 음수가 되어 slice가 뒤에서 자르지 않게)", () => {
+    // 표가 42,000px 아래에서 시작하고 지금은 맨 위를 보는 중
+    const range = gridRowRange({ top: 0, height: 800, offset: 42_000 }, 10_000);
+    expect(range.last).toBeGreaterThanOrEqual(range.first);
+    expect(range.last - range.first).toBe(0);
+  });
+
+  it("표 맨 위가 보이는 구간 바로 아래면 여유 행만 그린다", () => {
+    expect(gridRowRange({ top: 0, height: 800, offset: 900 }, 10_000)).toEqual({
+      first: 0,
+      last: 6,
+    });
+  });
+
+  it("잰 행 높이가 있으면 그 높이로 계산한다 (셀 내용이 h-9보다 클 때)", () => {
+    // 39.4px 행으로 5,000번째 행 = 197,000px
+    const { first, last } = gridRowRange(
+      { top: 197_000, height: 394, offset: 0, rowHeight: 39.4 },
+      10_000,
+    );
+    expect(first).toBe(4992);
+    expect(last).toBe(5018);
+  });
+
   it("끝에서는 행 수를 넘지 않는다", () => {
     expect(gridRowRange({ top: 3600, height: 360, offset: 0 }, 105)).toEqual({
       first: 92,

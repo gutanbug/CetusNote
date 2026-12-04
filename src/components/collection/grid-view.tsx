@@ -278,7 +278,13 @@ function GridView({
   const rootRef = React.useRef<HTMLDivElement>(null);
   const bodyRef = React.useRef<HTMLTableSectionElement>(null);
   /** 스크롤 위치(top·높이)와 tbody가 스크롤 내용에서 있는 높이(offset). 창을 여기서 계산한다 */
-  const [view, setView] = React.useState({ top: 0, height: 0, offset: 0 });
+  const [view, setView] = React.useState({
+    top: 0,
+    height: 0,
+    offset: 0,
+    rowHeight: GRID_ROW_HEIGHT,
+  });
+  const rowH = view.rowHeight;
   /** 키보드로 옮긴 셀 — 아직 그려지지 않았으면 그려진 뒤에 포커스한다 */
   const pendingFocus = React.useRef<{ row: number; col: number } | undefined>(undefined);
   const scrollerRef = React.useRef<HTMLElement | Window | null>(null);
@@ -341,11 +347,19 @@ function GridView({
         }
       : { top: window.scrollY, height: window.innerHeight, offset: bodyTop + window.scrollY };
     scrollerRef.current = scroller ?? window;
-    setView((prev) =>
-      prev.top === next.top && prev.height === next.height && prev.offset === next.offset
+    // 그려진 첫 행의 실제 높이 (0.5px 아래 차이는 무시해 다시 그리기를 줄인다)
+    const drawnRow = body.querySelector<HTMLElement>('tr[role="row"]');
+    const measured = drawnRow?.getBoundingClientRect().height ?? 0;
+    setView((prev) => {
+      const rowHeight =
+        measured > 0 && Math.abs(measured - prev.rowHeight) > 0.5 ? measured : prev.rowHeight;
+      return prev.top === next.top &&
+        prev.height === next.height &&
+        prev.offset === next.offset &&
+        prev.rowHeight === rowHeight
         ? prev
-        : next,
-    );
+        : { ...next, rowHeight };
+    });
   }, []);
   React.useLayoutEffect(() => {
     const root = rootRef.current;
@@ -379,10 +393,10 @@ function GridView({
     const height = isWin ? window.innerHeight : el.clientHeight;
     const top0 = isWin ? window.scrollY : el.scrollTop;
     const offset = view.offset;
-    const rowTop = offset + row * GRID_ROW_HEIGHT;
+    const rowTop = offset + row * rowH;
     let nextTop = top0;
     if (rowTop < top0) nextTop = rowTop;
-    else if (rowTop + GRID_ROW_HEIGHT > top0 + height) nextTop = rowTop + GRID_ROW_HEIGHT - height;
+    else if (rowTop + rowH > top0 + height) nextTop = rowTop + rowH - height;
     if (nextTop === top0) return;
     if (isWin) window.scrollTo({ top: nextTop });
     else el.scrollTop = nextTop;
@@ -588,9 +602,7 @@ function GridView({
                 </td>
               </tr>
             ) : null}
-            {first > 0 ? (
-              <tr aria-hidden="true" style={{ height: first * GRID_ROW_HEIGHT }} />
-            ) : null}
+            {first > 0 ? <tr aria-hidden="true" style={{ height: first * rowH }} /> : null}
             {drawn.map((r, di) => (
               <GridRow
                 key={r.id}
@@ -606,7 +618,7 @@ function GridView({
               />
             ))}
             {last < count ? (
-              <tr aria-hidden="true" style={{ height: (count - last) * GRID_ROW_HEIGHT }} />
+              <tr aria-hidden="true" style={{ height: (count - last) * rowH }} />
             ) : null}
           </tbody>
         </table>

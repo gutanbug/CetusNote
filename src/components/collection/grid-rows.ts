@@ -15,6 +15,12 @@ export type GridView = {
   height: number;
   /** tbody 맨 위가 스크롤 내용에서 있는 위치 */
   offset: number;
+  /**
+   * 그려진 행에서 잰 실제 행 높이(px). 없으면 GRID_ROW_HEIGHT.
+   * `h-9`는 최소 높이라 셀 내용(칩 26px + 위아래 6px + 테두리)이 더 크면 행이 39.4px가 된다 —
+   * 상수로 계산하면 행마다 어긋나 5,000번째 행에서 1만 7천 px 차이가 났다(2026-12-04)
+   */
+  rowHeight?: number;
 };
 
 /**
@@ -28,7 +34,7 @@ export function gridRowRange(
   { overscan = 8, fallbackRows = 40 } = {},
 ): { first: number; last: number } {
   return windowRange(view.top - view.offset, view.height, count, {
-    rowHeight: GRID_ROW_HEIGHT,
+    rowHeight: view.rowHeight || GRID_ROW_HEIGHT,
     overscan,
     fallbackRows,
   });
