@@ -820,8 +820,9 @@ fn fetch(app: &AppHandle, url: &str) -> std::result::Result<LinkSnapshot, Failur
                 &headers,
             )
             .map_err(|f| {
-                // 연결 없이 404면 비공개 저장소일 수 있다
-                if conn.is_none() && f.reason == Reason::NotFound {
+                // 연결 없이 404면 비공개 저장소일 수 있다. 연결 없이 속도 제한이면(IP당 시간당 60회,
+                // 사무실 공용 IP는 금방 찬다) 기다리게 하지 말고 연결을 권한다 — 토큰이 있으면 5,000회
+                if conn.is_none() && matches!(f.reason, Reason::NotFound | Reason::RateLimited) {
                     Failure::from(Reason::Unauthorized)
                 } else {
                     f

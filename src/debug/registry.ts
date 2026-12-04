@@ -270,8 +270,8 @@ export const registry = {
   "ED-EmojiInline": { layer: "L4", name: "본문 이모지", status: "ready", priority: "P2" },
   "ED-DateChip": { layer: "L4", name: "날짜 칩", status: "ready", priority: "P2" },
   "ED-CalcLine": { layer: "L4", name: "계산 줄", status: "ready", priority: "P2" },
-  "ED-LinkChip": { layer: "L4", name: "외부 링크 칩", status: "implemented", priority: "P2" },
-  "ED-LinkCard": { layer: "L4", name: "외부 링크 카드", status: "implemented", priority: "P2" },
+  "ED-LinkChip": { layer: "L4", name: "외부 링크 칩", status: "ready", priority: "P2" },
+  "ED-LinkCard": { layer: "L4", name: "외부 링크 카드", status: "ready", priority: "P2" },
   "ED-LinkHoverCard": {
     layer: "L4",
     name: "링크 미리보기 팝오버",
