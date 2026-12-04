@@ -7,12 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.8] - 2026-12-04
+
 ### Changed
 
 - Command palette: choosing a search result that matched in the body now opens the page at that spot. The first match (including 초성 and in-progress syllables) is selected and scrolled to the middle of the view, also when the page is already open. Results that matched in the title still open at the top. (SRCH-01)
 - Reminder entry separates content from time. In the quick input, the content row is saved as typed (no time is pulled out of it), and a separate time row below parses the time: it shows the resolved time on the right, offers quick-time chips and a date and time picker when focused, and Tab moves between the fields. If a time cannot be understood, the note is not saved and a hint appears. The page and quick-note reminder picker has the same split, with the content defaulting to the page title or note text. (QN-03, SYS-16)
 
 ### Added
+
+- External link previews: Jira issues, Confluence pages, GitHub issues and pull requests, and web links can show as an inline chip or a block card with title, status, assignee and last update. Paste a URL and pick Link, Chip or Card from the small menu, use the slash command 「External link」, or convert from the link popover. Clicking a chip opens a preview; ⌘-click opens the source. Cards refresh on demand and when a page opens with data older than an hour, and keep showing the last snapshot when offline. (EDIT-39, EDIT-40)
+- Settings › Connections: connect an Atlassian site (site address, email, API token) or GitHub (personal access token). Tokens are stored only in the operating system keychain, never in note files or backups, and are sent only to the connected site. 「Connect」 on a chip or card opens this tab with the site filled in, and saving a connection reloads the affected links. Without a GitHub connection, public repositories still work until GitHub's hourly limit is reached. (SET-08)
+- Search, Markdown export and copy, and the table of contents include external link titles. (EDIT-39, EDIT-40)
 
 - Quick input and reminders understand English times as well as Korean: 「remind me to call mom in 10 minutes」, 「tomorrow 9am」, 「every monday at 9」, 「in half an hour」, 「tonight」 and more. The parser now tries every language regardless of the UI language, so mixed input like 「내일 9시 standup」 also works.
 
@@ -54,6 +60,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Page files now use schema 10. Versions of Cetus Note before this one cannot open pages saved by this version.
 
 ### Fixed
+
+- Large collection tables: a table below the visible area no longer draws almost all of its rows, and deep scrolling lands on the right rows because row height is measured instead of assumed. (SYS-11)
 
 - Quick input: a date and time picked with an empty time no longer saves the note before failing, so retries do not add duplicate notes; the time row shows that it could not be understood instead. (QN-03)
 - Quick input: page results stay visible when a time is set, so ⌥Enter and the bell button attach the reminder to the chosen page as intended. (QN-03, SYS-16)
@@ -195,7 +203,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Initial development version. Not released publicly.
 
-[Unreleased]: https://github.com/gutanbug/CetusNote/compare/v0.1.7...HEAD
+[Unreleased]: https://github.com/gutanbug/CetusNote/compare/v0.1.8...HEAD
+[0.1.8]: https://github.com/gutanbug/CetusNote/compare/v0.1.7...v0.1.8
 [0.1.7]: https://github.com/gutanbug/CetusNote/compare/v0.1.6...v0.1.7
 [0.1.6]: https://github.com/gutanbug/CetusNote/compare/v0.1.5...v0.1.6
 [0.1.5]: https://github.com/gutanbug/CetusNote/compare/v0.1.4...v0.1.5
