@@ -1,3 +1,4 @@
+import { linkNodeText } from "@/lib/links/snapshot";
 import { msg } from "@/lib/i18n";
 /**
  * 목차(ED-TableOfContents)와 마크다운 내보내기가 같이 쓰는 제목 계산. Tiptap JSON만 읽는 순수 함수다.
@@ -36,6 +37,8 @@ const TEXT_BLOCKS = new Set(["paragraph", "heading", "codeBlock"]);
 export function plainText(node: TocNode): string {
   if (node.text !== undefined) return node.text;
   if (node.content?.length) return node.content.map(plainText).join("");
+  // 외부 링크 칩(§7)은 글자가 없어서 식별자 · 제목(또는 URL)을 쓴다
+  if (node.type === "linkChip") return linkNodeText(node.attrs);
   return typeof node.attrs?.label === "string" ? node.attrs.label : "";
 }
 

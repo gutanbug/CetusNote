@@ -1,5 +1,6 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { Link } from "lucide-react";
+import { Button } from "./button";
 import { IconButton } from "./icon-button";
 import { LinkEditor } from "./link-popover";
 import { Popover, PopoverContent, PopoverTrigger } from "./popover";
@@ -47,6 +48,30 @@ export const Edit: Story = {
         onSubmit={() => {}}
         onOpen={() => {}}
         onRemove={() => {}}
+      />
+    </Shell>
+  ),
+};
+
+/** 추가 동작 슬롯 — 「칩으로 보기」「카드로 보기」 (external-links.md §2.3) */
+export const WithExtraActions: Story = {
+  render: () => (
+    <Shell>
+      <LinkEditor
+        href="https://github.com/cetusnote/cetusnote/issues/12"
+        onSubmit={() => {}}
+        onOpen={() => {}}
+        onRemove={() => {}}
+        extra={
+          <>
+            <Button type="button" variant="ghost" size="sm">
+              칩으로 보기
+            </Button>
+            <Button type="button" variant="ghost" size="sm">
+              카드로 보기
+            </Button>
+          </>
+        }
       />
     </Shell>
   ),

@@ -1508,7 +1508,7 @@ fn download(url: &str, public_only: bool) -> Result<Vec<u8>> {
 }
 
 /// 주소의 호스트가 공개 인터넷 주소로만 풀리는지. 이름은 DNS로 풀어 모든 주소를 본다
-fn check_public(url: &url::Url) -> Result<()> {
+pub(crate) fn check_public(url: &url::Url) -> Result<()> {
     use std::net::ToSocketAddrs;
     if !matches!(url.scheme(), "http" | "https") {
         return Err(fetch_error("http·https 링크만 가져올 수 있어요"));

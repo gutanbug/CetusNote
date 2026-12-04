@@ -5,6 +5,10 @@ const rel = (n: number, unit: Intl.RelativeTimeFormatUnit) =>
   new Intl.RelativeTimeFormat("en-US", { numeric: "always" }).format(n, unit);
 
 export const features: Messages["features"] = {
+  links: {
+    copied: "Link copied",
+    copyFailed: "Couldn't copy the link",
+  },
   app: {
     autoBackupFailed: "Couldn't create an automatic backup. Check Settings → Data.",
     externalChangesKept: "Changes made elsewhere were saved to version history.",

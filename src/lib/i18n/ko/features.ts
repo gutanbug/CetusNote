@@ -3,6 +3,10 @@
  * 영어는 ../en/features.ts에 같은 키로 둔다.
  */
 export const features = {
+  links: {
+    copied: "링크를 복사했어요",
+    copyFailed: "링크를 복사하지 못했어요",
+  },
   app: {
     autoBackupFailed: "자동 백업을 만들지 못했어요. 설정 → 데이터에서 확인해 주세요.",
     externalChangesKept: "다른 곳에서 바뀐 내용을 버전 기록에 남겨 두었어요.",

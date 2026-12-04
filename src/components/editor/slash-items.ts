@@ -34,6 +34,7 @@ import {
   Music,
   Paperclip,
   Smile,
+  Link2,
 } from "lucide-react";
 import type { AttachmentPickKind } from "./attachment";
 import { addDays, toIsoDate } from "@/lib/dates/local-date";
@@ -78,6 +79,8 @@ export type SlashContext = {
   pickAttachment?: (kind: AttachmentPickKind) => void;
   /** 이모지 피커를 캐럿 자리에 연다 (EDIT-35) */
   pickEmoji?: () => void;
+  /** 캐럿 자리에 URL 입력 팝오버를 연다 (EDIT-40 · §2.2). 빈 줄이면 카드가 기본이다 */
+  pickLink?: () => void;
 };
 
 const chain = (editor: Editor, range: Range) => editor.chain().focus().deleteRange(range);
@@ -541,6 +544,32 @@ export const SLASH_ITEMS: SlashItem[] = [
         .insertContentAt(range, { type: "blockMath", attrs: { latex: "" } })
         .run();
       ctx.editBlockMath(at);
+    },
+  },
+  {
+    id: "externalLink",
+    get title() {
+      return msg().editor.slash.items.externalLink.title;
+    },
+    get description() {
+      return msg().editor.slash.items.externalLink.description;
+    },
+    icon: Link2,
+    group: SLASH_GROUP.advanced,
+    // i18n-ignore — 한국어 검색 별칭 (영어 별칭과 함께 둔다)
+    keywords: [
+      "link",
+      "jira",
+      "confluence",
+      "github",
+      "embed",
+      "preview",
+      // i18n-ignore — 한국어 검색 별칭
+      ..."링크 지라 컨플루언스 깃허브 임베드 미리보기".split(" "),
+    ],
+    run: (e, r, ctx) => {
+      chainNoFocus(e, r).run();
+      ctx.pickLink?.();
     },
   },
   {

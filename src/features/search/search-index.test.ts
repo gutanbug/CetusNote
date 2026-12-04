@@ -227,3 +227,37 @@ describe("초성·섞인 검색어 (SRCH-04)", () => {
     expect(idx2.search("ㅎㅇ").map((r) => r.title)).toEqual(["ㅎㅇ 정리", "회의록"]);
   });
 });
+
+describe("외부 링크 글자 (external-links §7)", () => {
+  it("칩은 식별자 · 제목, 카드는 줄을 끊고 URL, 스냅숏이 깨졌으면 URL", () => {
+    const text = docText({
+      type: "doc",
+      content: [
+        {
+          type: "paragraph",
+          content: [
+            { type: "text", text: "참고 " },
+            {
+              type: "linkChip",
+              attrs: {
+                url: "https://a/1",
+                snapshot: { provider: "jira", key: "NOTE-142", summary: "제목" },
+              },
+            },
+          ],
+        },
+        { type: "linkCard", attrs: { url: "https://a/2", snapshot: null } },
+        {
+          type: "paragraph",
+          content: [
+            {
+              type: "linkChip",
+              attrs: { url: "https://a/3", snapshot: { provider: "jira", key: "X" } },
+            },
+          ],
+        },
+      ],
+    });
+    expect(text).toBe("참고 NOTE-142 제목\nhttps://a/2\nhttps://a/3");
+  });
+});

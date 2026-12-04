@@ -17,11 +17,22 @@ export const systemClock: HistoryClock = {
 };
 
 /**
+ * 외부 링크 칩·카드의 스냅숏 · 가져온 시각은 "내용이 바뀜"으로 치지 않는다 (external-links §4).
+ * JSON 직렬화 대치 함수: 해당 노드의 두 속성만 null로 본다.
+ */
+function volatileLinkAttrs(_key: string, value: unknown): unknown {
+  if (!value || typeof value !== "object") return value;
+  const node = value as { type?: unknown; attrs?: Record<string, unknown> };
+  if ((node.type !== "linkChip" && node.type !== "linkCard") || !node.attrs) return value;
+  return { ...node, attrs: { ...node.attrs, snapshot: null, fetchedAt: null } };
+}
+
+/**
  * 내용 지문: 제목·아이콘·본문 JSON의 cyrb53 해시 + 길이.
  * 바뀌었는지만 보는 용도라 충돌하면 스냅샷 한 번을 건너뛸 뿐이다.
  */
 export function fingerprint(page: Pick<Page, "title" | "icon" | "content">): string {
-  const s = JSON.stringify([page.title, page.icon, page.content]);
+  const s = JSON.stringify([page.title, page.icon, page.content], volatileLinkAttrs);
   let h1 = 0xdeadbeef;
   let h2 = 0x41c6ce57;
   for (let i = 0; i < s.length; i++) {

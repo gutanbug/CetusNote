@@ -272,6 +272,19 @@ export const registry = {
   "ED-CalcLine": { layer: "L4", name: "계산 줄", status: "ready", priority: "P2" },
   "ED-LinkChip": { layer: "L4", name: "외부 링크 칩", status: "implemented", priority: "P2" },
   "ED-LinkCard": { layer: "L4", name: "외부 링크 카드", status: "implemented", priority: "P2" },
+  "ED-LinkHoverCard": {
+    layer: "L4",
+    name: "링크 미리보기 팝오버",
+    status: "implemented",
+    priority: "P2",
+  },
+  "ED-LinkPasteMenu": {
+    layer: "L4",
+    name: "링크 표시 형태 메뉴",
+    status: "implemented",
+    priority: "P2",
+  },
+  "ED-LinkInsert": { layer: "L4", name: "외부 링크 넣기", status: "implemented", priority: "P2" },
   "PG-PageHeader": { layer: "L5", name: "페이지 헤더", status: "audited", priority: "P0" },
   "PG-Properties": {
     layer: "L5",
@@ -335,6 +348,13 @@ export const registry = {
     priority: "P1",
   },
   "PG-Backlinks": { layer: "L5", name: "백링크 목록", status: "ready", priority: "P2" },
+  "PG-ConnectionList": { layer: "L5", name: "연결 목록", status: "implemented", priority: "P2" },
+  "PG-ConnectionForm": {
+    layer: "L5",
+    name: "연결 추가·수정 폼",
+    status: "implemented",
+    priority: "P2",
+  },
   "PG-ReminderPicker": {
     layer: "L5",
     name: "알림 고르기 패널",

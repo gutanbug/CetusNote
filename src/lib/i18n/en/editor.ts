@@ -86,6 +86,10 @@ export const editor: Messages["editor"] = {
       inlineMath: { title: "Inline math", description: "KaTeX formula inside a sentence" },
       date: { title: "Date", description: "Today's date chip — click to change the date" },
       dateTomorrow: { title: "Tomorrow's date", description: "Tomorrow's date chip" },
+      externalLink: {
+        title: "External link",
+        description: "Paste a Jira, Confluence, or GitHub link as a chip or card",
+      },
     },
   },
   blockHandle: {
@@ -162,6 +166,18 @@ export const editor: Messages["editor"] = {
     highlight: "Highlight",
   },
   linkPreview: {
+    previewLabel: "Link preview",
+    pasteMenu: { label: "Display as", link: "Link", chip: "Chip", card: "Card" },
+    insert: {
+      url: "Address",
+      placeholder: "Jira · Confluence · GitHub · web address",
+      form: "Display as",
+      chip: "Chip",
+      card: "Card",
+      invalid: "Check the address",
+      insert: "Insert",
+      cancel: "Cancel",
+    },
     loading: "Loading",
     staleNotice: (ago: string) => `Fetched ${ago}. Can't refresh right now`,
     staleShort: "Offline",

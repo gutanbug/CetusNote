@@ -2,6 +2,7 @@ import type { Editor } from "@tiptap/core";
 import { TextSelection, type EditorState, type Transaction } from "@tiptap/pm/state";
 import type { Node as PMNode } from "@tiptap/pm/model";
 import { msg } from "@/lib/i18n";
+import { linkNodeText } from "@/lib/links/snapshot";
 
 export type Heading = {
   /** 제목 블록의 문서 위치 */
@@ -25,7 +26,11 @@ function headingText(node: PMNode): { text: string; hasInline: boolean } {
     if (child.isText) text += child.text;
     else if (child.isInline) {
       hasInline = true;
-      text += String(child.attrs.label ?? "");
+      // 외부 링크 칩은 label이 없다 — 스냅숏 제목(없으면 URL)을 쓴다
+      text +=
+        child.type.name === "linkChip"
+          ? linkNodeText(child.attrs)
+          : String(child.attrs.label ?? "");
     }
     return true;
   });

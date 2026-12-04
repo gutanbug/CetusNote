@@ -9,6 +9,7 @@ import { SettingsNav } from "@/components/page/settings-nav";
 import { SettingsRow } from "@/components/page/settings-row";
 import { ThemeCardGroup } from "@/components/page/theme-card";
 import { McpStatus } from "@/components/page/mcp-status";
+import { SettingsConnections } from "./settings-connections";
 import { mcpDetail, type McpStatusValue } from "@/components/page/mcp-status-model";
 import { StatusChip } from "@/components/ui/status-chip";
 import { Button } from "@/components/ui/button";
@@ -104,6 +105,8 @@ export function SettingsDialog() {
                 <Editor />
               ) : tab === "data" ? (
                 <Data onRestored={() => setOpen(false)} />
+              ) : tab === "connections" ? (
+                <SettingsConnections />
               ) : tab === "agent" ? (
                 <AgentSettings />
               ) : (

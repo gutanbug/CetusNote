@@ -37,6 +37,9 @@ import { columnExtensions } from "./columns";
 import { SubpageBlockNode } from "./subpage-block";
 import { BreadcrumbBlockNode } from "./breadcrumb-block";
 import { DateChipNode } from "./date-chip-node";
+import { LinkCardNode, LinkChipNode } from "./link-nodes";
+import type { LinkPreviewHost } from "./link-preview-host";
+import { LinkPasteMenuExtension, type LinkPasteState } from "./link-paste-plugin";
 import { AttachmentBlock, type AttachmentPick } from "./attachment";
 import { emojiShortcodeSuggestion, type EmojiShortcodeCallbacks } from "./emoji-shortcode";
 import { msg } from "@/lib/i18n";
@@ -58,6 +61,10 @@ export type EditorExtensionOptions = {
   upload?: ImageSource["upload"];
   /** 주면 붙여 넣은 웹 글의 이미지를 내려받아 넣는다(EDIT-24). 없으면 링크로 남긴다 */
   fetchImage?: ImageSource["fetch"];
+  /** 외부 링크 칩·카드의 가져오기 · 열기 계약 (EDIT-39·40). 없으면 읽기 전용으로 그린다 */
+  linkPreview?: LinkPreviewHost | null;
+  /** 붙여 넣은 URL 메뉴 상태가 바뀔 때 (ED-LinkPasteMenu) */
+  linkPasteMenu?: (state: LinkPasteState | null) => void;
   /** 주면 여러 블록을 복사할 때 글자(text/plain)를 이 변환(마크다운)으로 (EDIT-26) */
   copyAsText?: CopyAsText;
   /** 파일 첨부 블록(EDIT-31~33). 이미지가 아닌 파일을 붙여 넣거나 끌어 놓으면 이것으로 저장한다 */
@@ -101,8 +108,12 @@ export function createExtensions({
   copyAsText,
   attachments,
   emojiShortcode,
+  linkPreview,
+  linkPasteMenu,
 }: EditorExtensionOptions = {}): AnyExtension[] {
   return [
+    // 키 입력을 먼저 받아야 메뉴가 열렸을 때 Enter·↑↓가 기본 동작보다 앞선다
+    LinkPasteMenuExtension.configure({ onChange: linkPasteMenu ?? (() => {}) }),
     ...(slash ? [slashCommand(slash)] : []),
     ...(mention ? [mentionSuggestion(mention.callbacks, mention.search)] : []),
     PageMention.configure({ resolve: mention?.resolve, open: mention?.open }),
@@ -152,6 +163,8 @@ export function createExtensions({
     SubpageBlockNode,
     BreadcrumbBlockNode,
     DateChipNode,
+    LinkChipNode.configure({ host: linkPreview ?? null }),
+    LinkCardNode.configure({ host: linkPreview ?? null }),
     Callout,
     TableOfContents,
     CodeBlock,

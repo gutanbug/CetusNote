@@ -1211,6 +1211,7 @@ fn render_block(node: &Value) -> String {
             parts.join("\n\n")
         }
         "blockMath" => format!("$$\n{}\n$$", str_attr(node, "latex").unwrap_or("")),
+        "linkCard" => link_markdown(node),
         "attachment" => {
             let name = str_attr(node, "name")
                 .filter(|n| !n.is_empty())
@@ -1252,7 +1253,7 @@ fn inline_or_blocks(node: &Value) -> String {
     let all_inline = kids.iter().all(|k| {
         matches!(
             node_type(k),
-            "text" | "hardBreak" | "pageMention" | "emoji" | "dateChip" | "inlineMath"
+            "text" | "hardBreak" | "pageMention" | "emoji" | "dateChip" | "linkChip" | "inlineMath"
         )
     });
     if all_inline {
@@ -1294,6 +1295,58 @@ fn prefix_lines(text: &str, first: &str, rest: &str) -> String {
         .join("\n")
 }
 
+/// 외부 링크 칩·카드 한 개 (external-links §7). TS `linkToMarkdown`과 같은 결과여야 한다:
+/// 스냅숏이 유효하면 `[식별자 제목](url)`(대괄호 이스케이프), 없으면 `<url>`, url이 없으면 빈 글
+fn link_markdown(node: &Value) -> String {
+    let url = str_attr(node, "url").unwrap_or("");
+    if url.is_empty() {
+        return String::new();
+    }
+    let snapshot = node.get("attrs").and_then(|a| a.get("snapshot"));
+    match snapshot.and_then(link_snapshot_label) {
+        Some(label) => {
+            let label = label.replace('[', "\\[").replace(']', "\\]");
+            format!("[{label}]({url})")
+        }
+        None => format!("<{url}>"),
+    }
+}
+
+/// TS `normalizeSnapshot` + `snapshotLabel`. 문자열로 들어온 스냅숏(속성)도 받는다
+fn link_snapshot_label(raw: &Value) -> Option<String> {
+    let parsed;
+    let v = match raw {
+        Value::String(text) => {
+            parsed = serde_json::from_str::<Value>(text).ok()?;
+            &parsed
+        }
+        other => other,
+    };
+    let field = |key: &str| v.get(key).and_then(Value::as_str);
+    match field("provider")? {
+        "jira" => {
+            let (key, summary) = (field("key")?, field("summary")?);
+            Some(format!("{key} {summary}").trim().to_string())
+        }
+        "confluence" => Some(field("title")?.to_string()),
+        "github" => {
+            let (repo, title) = (field("repo")?, field("title")?);
+            let number = v.get("number")?.as_f64()?;
+            let number = if number.fract() == 0.0 {
+                format!("{}", number as i64)
+            } else {
+                number.to_string()
+            };
+            Some(format!("{repo}#{number} {title}").trim().to_string())
+        }
+        "web" => {
+            let (title, domain) = (field("title")?, field("domain")?);
+            Some(if title.is_empty() { domain } else { title }.to_string())
+        }
+        _ => None,
+    }
+}
+
 fn inline(nodes: &[Value]) -> String {
     nodes
         .iter()
@@ -1314,6 +1367,7 @@ fn inline(nodes: &[Value]) -> String {
             "dateChip" => str_attr(node, "date")
                 .map(|d| format!("@{d}"))
                 .unwrap_or_default(),
+            "linkChip" => link_markdown(node),
             "inlineMath" => format!("${}$", str_attr(node, "latex").unwrap_or("")),
             _ if !children(node).is_empty() => inline(children(node)),
             _ => str_attr(node, "label")
@@ -2242,5 +2296,43 @@ mod ref_tests {
         assert!(!page_asset(&format!("assets/{OTHER}/a.png"), &refs()));
         assert!(!page_asset(&format!("assets/{PID}/.hidden"), &refs()));
         assert!(!page_asset(&format!("assets/{PID}/a.png"), &plain_refs()));
+    }
+
+    fn render(node: Value) -> String {
+        render_block(&node)
+    }
+
+    #[test]
+    fn link_chip_and_card_export_snapshot_label_or_bare_url() {
+        let jira = json!({ "provider": "jira", "key": "NOTE-142", "summary": "제목 [초안]" });
+        let chip = json!({ "type": "linkChip", "attrs": {
+            "url": "https://x.atlassian.net/browse/NOTE-142", "snapshot": jira, "fetchedAt": null } });
+        assert_eq!(
+            render(json!({ "type": "paragraph", "content": [
+                { "type": "text", "text": "앞 " }, chip.clone()] })),
+            "앞 [NOTE-142 제목 \\[초안\\]](https://x.atlassian.net/browse/NOTE-142)"
+        );
+        let bare =
+            json!({ "type": "linkChip", "attrs": { "url": "https://a.b/c", "snapshot": null } });
+        assert_eq!(
+            render(json!({ "type": "paragraph", "content": [bare] })),
+            "<https://a.b/c>"
+        );
+        let card = json!({ "type": "linkCard", "attrs": { "url": "https://a.b/c", "snapshot": {
+            "provider": "web", "title": "", "domain": "a.b" } } });
+        assert_eq!(render(card), "[a.b](https://a.b/c)");
+    }
+
+    #[test]
+    fn link_snapshot_that_fails_shape_check_falls_back_to_url() {
+        let broken = json!({ "type": "linkCard", "attrs": { "url": "https://a.b/c", "snapshot": {
+            "provider": "jira", "key": "NOTE-1" } } });
+        assert_eq!(render(broken), "<https://a.b/c>");
+        let string_attr = json!({ "type": "linkChip", "attrs": { "url": "https://g.h/i/1",
+            "snapshot": "{\"provider\":\"github\",\"repo\":\"o/r\",\"number\":12,\"title\":\"고침\"}" } });
+        assert_eq!(
+            render(json!({ "type": "paragraph", "content": [string_attr] })),
+            "[o/r#12 고침](https://g.h/i/1)"
+        );
     }
 }

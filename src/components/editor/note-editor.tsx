@@ -6,6 +6,7 @@ import { BlockHandle } from "./block-handle";
 import { BreadcrumbProvider, type BreadcrumbSource } from "./breadcrumb-block";
 import "./editor.css";
 import { createExtensions } from "./extensions";
+import type { LinkPreviewHost } from "./link-preview-host";
 import { FloatingToolbar } from "./floating-toolbar";
 import { ImageProvider, type ImageSource } from "./image";
 import { AttachmentProvider, type AttachmentPickKind, type AttachmentSource } from "./attachment";
@@ -22,6 +23,10 @@ import {
   type MentionTarget,
 } from "./page-mention";
 import { SlashLayer } from "./slash-layer";
+import { LinkPasteLayer } from "./link-paste-layer";
+import { LinkInsertForm, type LinkInsertForm as LinkForm } from "./link-insert-popover";
+import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover";
+import type { LinkPasteState } from "./link-paste-plugin";
 import { SubpageProvider, type SubpageSource } from "./subpage-block";
 import type { SlashItem } from "./slash-items";
 import { TableMenu } from "./table-menu";
@@ -45,6 +50,8 @@ export type NoteEditorProps = {
   images?: ImageSource;
   /** 파일 첨부(EDIT-31~33) — 고르기·끌어 놓기 저장·열기. 없으면 첨부는 파일 카드로만 보이고 슬래시 「파일」 등이 아무것도 넣지 않는다 */
   attachments?: AttachmentSource;
+  /** 외부 링크 칩·카드(EDIT-39·40) — 가져오기·열기·복사·연결. 없으면 읽기 전용으로 그린다 */
+  linkPreview?: LinkPreviewHost;
   /** 맞춤법 검사 밑줄 (SET-04, 기본 켬) */
   spellCheck?: boolean;
   /** 완료한 체크 항목을 회색 + 취소선으로 (SET-04, 기본 켬) */
@@ -100,6 +107,7 @@ export function NoteEditor({
   mentions,
   images,
   attachments,
+  linkPreview,
   spellCheck = true,
   dimChecked = true,
   calc = true,
@@ -159,6 +167,30 @@ export function NoteEditor({
     setEmojiAnchor({ x: c.left, y: c.bottom });
     setEmojiAt(at);
   };
+  // 슬래시 「외부 링크」: 방금 지운 `/검색어` 자리에 URL 팝오버를 연다 (§2.2). 빈 줄이면 카드, 아니면 칩
+  const [linkAt, setLinkAt] = React.useState<{
+    at: number;
+    x: number;
+    y: number;
+    form: LinkForm;
+  } | null>(null);
+  const pickLink = () => {
+    const e = editorRef.current;
+    if (!e) return;
+    const at = e.state.selection.from;
+    const c = e.view.coordsAtPos(at);
+    const blank = e.state.selection.$from.parent.textContent.trim() === "";
+    setLinkAt({ at, x: c.left, y: c.bottom, form: blank ? "card" : "chip" });
+  };
+  const insertLink = (url: string, form: LinkForm) => {
+    const e = editorRef.current;
+    const at = linkAt?.at;
+    setLinkAt(null);
+    if (!e || at === undefined) return;
+    const chain = e.chain().focus().setTextSelection(at);
+    if (form === "card") chain.insertLinkCard(url).run();
+    else chain.insertLinkChip(url).run();
+  };
   const insertEmoji = (picked: PickedEmoji) => {
     const e = editorRef.current;
     if (!e || e.isDestroyed || emojiAt === null) return;
@@ -183,6 +215,7 @@ export function NoteEditor({
         pickImage: liveImages.get() ? () => void pickImage() : undefined,
         pickAttachment: liveAttachments.get() ? (kind) => void pickAttachmentInto(kind) : undefined,
         pickEmoji,
+        pickLink,
         createSubpage: createSubpage ? () => liveCreateSubpage.get()?.() ?? null : undefined,
         openSubpage: (id) => liveSubpages.get()?.onOpen(id, { newTab: false }),
       });
@@ -195,6 +228,32 @@ export function NoteEditor({
   const [liveMentions] = React.useState(() => latest(mentions));
   React.useLayoutEffect(() => liveMentions.set(mentions), [liveMentions, mentions]);
 
+  // 확장은 처음 만들 때 한 번만 읽히므로, 호스트는 항상 최신 값을 읽는 프록시를 넘긴다.
+  // 호스트가 없거나 나중에 붙어도 노드가 따라가도록, 프록시는 항상 설치하고 호스트가 바뀌면 구독자에게 알린다.
+  const [liveLinkPreview] = React.useState(() => latest(linkPreview));
+  const [linkListeners] = React.useState(() => new Set<() => void>());
+  React.useLayoutEffect(() => {
+    liveLinkPreview.set(linkPreview);
+    const off = linkPreview?.subscribe(() => linkListeners.forEach((l) => l())) ?? (() => {});
+    linkListeners.forEach((l) => l());
+    return off;
+  }, [liveLinkPreview, linkListeners, linkPreview]);
+  const liveLinkPreviewProxy: LinkPreviewHost = React.useMemo(
+    () => ({
+      get: (url) => liveLinkPreview.get()?.get(url),
+      subscribe: (listener) => {
+        linkListeners.add(listener);
+        return () => linkListeners.delete(listener);
+      },
+      isAvailable: () => !!liveLinkPreview.get(),
+      request: (url, opts) => liveLinkPreview.get()?.request(url, opts),
+      open: (url) => liveLinkPreview.get()?.open(url),
+      copy: (url) => liveLinkPreview.get()?.copy(url),
+      connect: (url) => liveLinkPreview.get()?.connect(url),
+    }),
+    [liveLinkPreview, linkListeners],
+  );
+  const [linkPasteMenu, setLinkPasteMenu] = React.useState<LinkPasteState | null>(null);
   const editor = useEditor({
     extensions: [
       ...createExtensions({
@@ -218,6 +277,8 @@ export function NoteEditor({
           importFile: (file) => liveAttachments.get()?.importFile(file) ?? Promise.resolve(null),
         },
         emojiShortcode: emojiMenu.callbacks,
+        linkPreview: liveLinkPreviewProxy,
+        linkPasteMenu: setLinkPasteMenu,
         fetchImage: images?.fetch
           ? (url) =>
               liveImages.get()?.fetch?.(url) ??
@@ -284,6 +345,7 @@ export function NoteEditor({
         <>
           <FloatingToolbar editor={editor} onOpenLink={onOpenLink} />
           <BlockHandle editor={editor} />
+          {editor ? <LinkPasteLayer editor={editor} state={linkPasteMenu} /> : null}
           <SlashLayer
             editor={editor}
             state={slash.state}
@@ -311,6 +373,35 @@ export function NoteEditor({
                 onSelect={mention.select}
               />
             </CaretPopup>
+          ) : null}
+          {linkAt ? (
+            <Popover
+              open
+              onOpenChange={(open) => {
+                if (!open) setLinkAt(null);
+              }}
+            >
+              <PopoverAnchor asChild>
+                <span
+                  aria-hidden
+                  className="pointer-events-none fixed size-0"
+                  style={{ left: linkAt.x, top: linkAt.y }}
+                />
+              </PopoverAnchor>
+              <PopoverContent
+                align="start"
+                onCloseAutoFocus={(event) => {
+                  event.preventDefault();
+                  editorRef.current?.commands.focus();
+                }}
+              >
+                <LinkInsertForm
+                  defaultForm={linkAt.form}
+                  onInsert={insertLink}
+                  onCancel={() => setLinkAt(null)}
+                />
+              </PopoverContent>
+            </Popover>
           ) : null}
           {emojiAt !== null && emojiAnchor ? (
             <EmojiInlinePopover

@@ -22,6 +22,8 @@ export type LinkChipProps = {
   onOpen?: (opts: { modifier: boolean }) => void;
   /** 기준 시각 (스토리·테스트) */
   now?: Date;
+  /** false면 툴팁을 빼고 버튼만 그린다 (미리보기 팝오버가 대신 설명한다) */
+  tooltip?: boolean;
   className?: string;
 };
 
@@ -38,6 +40,7 @@ export function LinkChip({
   selected,
   onOpen,
   now,
+  tooltip = true,
   className,
 }: LinkChipProps) {
   const m = useMessages();
@@ -74,67 +77,69 @@ export function LinkChip({
     .filter(Boolean)
     .join("\n");
 
-  return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <button
-          type="button"
-          data-slot="link-chip"
-          data-state={state}
-          data-provider={snapshot?.provider ?? target?.provider}
-          data-selected={selected || undefined}
-          aria-busy={state === "loading" || undefined}
-          aria-describedby={reason ? descId : undefined}
-          onClick={(e) => onOpen?.({ modifier: e.metaKey || e.ctrlKey })}
+  const chip = (
+    <button
+      type="button"
+      data-slot="link-chip"
+      data-state={state}
+      data-provider={snapshot?.provider ?? target?.provider}
+      data-selected={selected || undefined}
+      aria-busy={state === "loading" || undefined}
+      aria-describedby={reason ? descId : undefined}
+      onClick={(e) => onOpen?.({ modifier: e.metaKey || e.ctrlKey })}
+      className={cn(
+        "inline-flex max-w-full items-baseline gap-1 rounded-sm border-b border-line px-1 align-baseline text-primary transition-colors duration-(--dur-fast) ease-(--ease) select-none motion-reduce:transition-none",
+        "hover:bg-hover force-hover:bg-hover",
+        selected && "bg-accent-soft",
+        (blocked || state === "loading") && "text-tertiary",
+        state === "stale" && "text-secondary",
+        focusRing,
+        className,
+      )}
+    >
+      <LinkIcon
+        glyph={glyph}
+        state={state}
+        className="size-[1em] shrink-0 self-center text-tertiary"
+      />
+      {view?.prefix ? (
+        <span className="shrink-0 font-mono text-code text-secondary">{view.prefix}</span>
+      ) : null}
+      <span className="min-w-0 truncate font-medium">{view ? view.title : label}</span>
+      {view?.status ? (
+        <span
           className={cn(
-            "inline-flex max-w-full items-baseline gap-1 rounded-sm border-b border-line px-1 align-baseline text-primary transition-colors duration-(--dur-fast) ease-(--ease) select-none motion-reduce:transition-none",
-            "hover:bg-hover force-hover:bg-hover",
-            selected && "bg-accent-soft",
-            (blocked || state === "loading") && "text-tertiary",
-            state === "stale" && "text-secondary",
-            focusRing,
-            className,
+            "shrink-0 self-center rounded-xs px-1 text-label font-medium",
+            softColor({ color: view.status.color }),
           )}
         >
-          <LinkIcon
-            glyph={glyph}
-            state={state}
-            className="size-[1em] shrink-0 self-center text-tertiary"
-          />
-          {view?.prefix ? (
-            <span className="shrink-0 font-mono text-code text-secondary">{view.prefix}</span>
-          ) : null}
-          <span className="min-w-0 truncate font-medium">{view ? view.title : label}</span>
-          {view?.status ? (
-            <span
-              className={cn(
-                "shrink-0 self-center rounded-xs px-1 text-label font-medium",
-                softColor({ color: view.status.color }),
-              )}
-            >
-              {view.status.label}
-            </span>
-          ) : null}
-          {state === "stale" ? (
-            <CloudOff
-              role="img"
-              aria-label={t.staleShort}
-              strokeWidth={1.5}
-              className="size-[1em] shrink-0 self-center text-tertiary"
-            />
-          ) : null}
-          {reason && state !== "loading" ? (
-            <span className="shrink-0 text-caption">
-              · {state === "unauthorized" ? t.needsConnect : reason}
-            </span>
-          ) : null}
-          {reason ? (
-            <span id={descId} className="sr-only">
-              {reason}
-            </span>
-          ) : null}
-        </button>
-      </TooltipTrigger>
+          {view.status.label}
+        </span>
+      ) : null}
+      {state === "stale" ? (
+        <CloudOff
+          role="img"
+          aria-label={t.staleShort}
+          strokeWidth={1.5}
+          className="size-[1em] shrink-0 self-center text-tertiary"
+        />
+      ) : null}
+      {reason && state !== "loading" ? (
+        <span className="shrink-0 text-caption">
+          · {state === "unauthorized" ? t.needsConnect : reason}
+        </span>
+      ) : null}
+      {reason ? (
+        <span id={descId} className="sr-only">
+          {reason}
+        </span>
+      ) : null}
+    </button>
+  );
+  if (!tooltip) return chip;
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>{chip}</TooltipTrigger>
       <TooltipContent className="max-w-80 break-all whitespace-pre-line">{tip}</TooltipContent>
     </Tooltip>
   );

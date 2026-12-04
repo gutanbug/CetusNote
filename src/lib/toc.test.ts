@@ -127,3 +127,17 @@ describe("plainText", () => {
     ).toBe("굵은 제목");
   });
 });
+
+describe("plainText — 외부 링크 칩", () => {
+  it("글자가 없는 칩은 스냅숏 제목, 없으면 URL", () => {
+    expect(
+      plainText({
+        type: "linkChip",
+        attrs: { url: "https://a/1", snapshot: { provider: "confluence", title: "설계" } },
+      }),
+    ).toBe("설계");
+    expect(plainText({ type: "linkChip", attrs: { url: "https://a/1", snapshot: null } })).toBe(
+      "https://a/1",
+    );
+  });
+});

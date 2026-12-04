@@ -259,4 +259,16 @@ export const settings: Messages["settings"] = {
     desc: "Here is what changed in this version.",
     github: "View on GitHub",
   },
+  connections: {
+    removeTitle: (name: string) => `Disconnect ${name}?`,
+    removeDesc:
+      'The token is removed from this computer\'s keychain. Chips and cards in your notes stay, and show "Connection needed" on the next refresh.',
+    removeSubmit: "Disconnect",
+    githubOnce: "Only one GitHub connection is allowed. Edit the existing one instead.",
+    connectedToast: (account: string) => `Connected as ${account}`,
+    removedToast: "Disconnected",
+    removeFailed: "Couldn't disconnect. Please try again",
+    loadFailed: "Couldn't read the connection list. Reopen the app",
+    empty: "No services connected yet",
+  },
 };

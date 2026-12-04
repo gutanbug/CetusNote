@@ -12,6 +12,8 @@ type LinkEditorProps = {
   onSubmit: (href: string) => void;
   onOpen?: (href: string) => void;
   onRemove?: () => void;
+  /** 입력 줄 끝에 붙이는 추가 동작(예: 「칩으로 보기」). 위 계층이 채운다 */
+  extra?: React.ReactNode;
   className?: string;
 };
 
@@ -27,7 +29,7 @@ function normalizeHref(raw: string): string | null {
  * OV-LinkPopover의 내용 — URL 입력 · 열기 · 제거. Enter로 적용한다.
  * OV-Popover 안에 넣어 쓴다.
  */
-function LinkEditor({ href = "", onSubmit, onOpen, onRemove, className }: LinkEditorProps) {
+function LinkEditor({ href = "", onSubmit, onOpen, onRemove, extra, className }: LinkEditorProps) {
   const m = useMessages();
   const [value, setValue] = React.useState(href);
   const id = React.useId();
@@ -56,6 +58,7 @@ function LinkEditor({ href = "", onSubmit, onOpen, onRemove, className }: LinkEd
       <Button type="submit" size="sm" disabled={!value.trim()}>
         {m.ui.linkPopover.apply}
       </Button>
+      {extra}
       {href && onOpen ? (
         <IconButton label={m.ui.linkPopover.open} onClick={() => onOpen(href)}>
           <ExternalLink strokeWidth={1.5} />

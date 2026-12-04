@@ -21,6 +21,10 @@ import {
   type AttachmentInfo,
   type MarkdownExportResult,
   type McpStatusInfo,
+  type Connection,
+  type ConnectionSaveResult,
+  type ConnectionVerifyResult,
+  type LinkFetchResult,
 } from "./types";
 
 /** Rust 커맨드 호출. Rust의 StorageError({ code, message })를 StorageError로 바꾼다. */
@@ -165,6 +169,11 @@ export function createTauriStorage(): Storage {
     resolveAssetSrc: async (path) => convertFileSrc(await call<string>("asset_src_path", { path })),
     fetchAsset: (pageId, url, o) =>
       call<string>("asset_fetch", { pageId, url, publicOnly: o?.publicOnly ?? false }),
+    fetchLink: (url) => call<LinkFetchResult>("link_fetch", { url }),
+    listConnections: () => call<Connection[]>("connections_list"),
+    verifyConnection: (input) => call<ConnectionVerifyResult>("connection_verify", { input }),
+    saveConnection: (input) => call<ConnectionSaveResult>("connection_save", { input }),
+    removeConnection: (id) => call<void>("connection_remove", { id }),
     exportBackup: (fileName, createdAt) =>
       call<string | null>("backup_export", { fileName, createdAt }),
     autoBackup: (today, createdAt) => call<string | null>("backup_auto", { today, createdAt }),

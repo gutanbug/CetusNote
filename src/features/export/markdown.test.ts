@@ -692,3 +692,41 @@ describe("왕복: 토글 제목·수식·날짜 칩 (DATA-04 · DATA-08)", () =>
     expect(textOf(back)).toContain("@2026-02-31");
   });
 });
+
+describe("외부 링크 칩·카드 (external-links §7)", () => {
+  const jira = { provider: "jira", key: "NOTE-142", summary: "제목 [초안]" };
+
+  it("칩: 스냅숏이 있으면 [식별자 제목](url), 없으면 <url>", () => {
+    expect(
+      doc(
+        p(t("앞 "), {
+          type: "linkChip",
+          attrs: { url: "https://x/1", snapshot: jira, fetchedAt: null },
+        }),
+      ),
+    ).toBe("앞 [NOTE-142 제목 \\[초안\\]](https://x/1)");
+    expect(doc(p({ type: "linkChip", attrs: { url: "https://x/2", snapshot: null } }))).toBe(
+      "<https://x/2>",
+    );
+  });
+
+  it("카드는 제 문단으로 쓴다", () => {
+    const github = { provider: "github", repo: "o/r", number: 12, title: "고침" };
+    expect(
+      doc(
+        p(t("위")),
+        { type: "linkCard", attrs: { url: "https://x/3", snapshot: github } },
+        p(t("아래")),
+      ),
+    ).toBe("위\n\n[o/r#12 고침](https://x/3)\n\n아래");
+  });
+
+  it("깨진 스냅숏은 버리고 URL을 쓴다", () => {
+    expect(
+      doc({
+        type: "linkCard",
+        attrs: { url: "https://x/4", snapshot: { provider: "web", title: "x" } },
+      }),
+    ).toBe("<https://x/4>");
+  });
+});

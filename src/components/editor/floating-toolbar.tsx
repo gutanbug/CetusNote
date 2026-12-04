@@ -12,9 +12,11 @@ import {
   DropdownMenuLabel,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import { Kbd } from "@/components/ui/kbd";
 import { LinkEditor } from "@/components/ui/link-popover";
+import { cardAllowedAt } from "./link-paste-plugin";
 import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover";
 import { Separator } from "@/components/ui/separator";
 import { focusRing, popoverSurface } from "@/components/ui/styles";
@@ -342,6 +344,36 @@ export function FloatingToolbar({ editor, onOpenLink }: FloatingToolbarProps) {
                 c().extendMarkRange("link").unsetLink().run();
                 setPop(null);
               }}
+              extra={
+                /^https?:\/\//i.test(s.href) ? (
+                  <>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => {
+                        c().convertLinkMarkTo("chip").run();
+                        setPop(null);
+                      }}
+                    >
+                      {m.editor.linkPreview.asChip}
+                    </Button>
+                    {cardAllowedAt(editor.state.selection.$from) ? (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => {
+                          c().convertLinkMarkTo("card").run();
+                          setPop(null);
+                        }}
+                      >
+                        {m.editor.linkPreview.asCard}
+                      </Button>
+                    ) : null}
+                  </>
+                ) : null
+              }
             />
           </PopoverContent>
         </Popover>

@@ -91,7 +91,7 @@ describe("filterSlashItems", () => {
     expect(ids("할 일")).toEqual(["taskList"]);
     expect(ids("사진")).toEqual(["image"]);
     expect(ids("수학")).toEqual(["blockMath"]);
-    expect(ids("링크")).toEqual(["pageMention"]);
+    expect(ids("링크")).toContain("pageMention");
     expect(ids("테이블")).toEqual(["table"]);
   });
 

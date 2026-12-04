@@ -9,6 +9,11 @@ import {
 import {
   StorageError,
   type AttachmentInfo,
+  type Connection,
+  type ConnectionInput,
+  type ConnectionSaveResult,
+  type ConnectionVerifyResult,
+  type LinkFetchResult,
   type AttachmentPickKind,
   type DocumentFile,
   type AppImportPick,
@@ -20,6 +25,8 @@ import {
   type WorkspaceMeta,
 } from "./types";
 import { isValidId, ulid } from "./ulid";
+import { parseLinkUrl } from "../links/parse-url";
+import type { LinkSnapshot, LinkTarget } from "../links/types";
 
 type MemoryOptions = {
   pages?: Page[];
@@ -143,6 +150,76 @@ export function createMemoryStorage(options: MemoryOptions = {}): Storage & {
   /** 파일 첨부의 원래 이름·형식 (경로 → 값). 바이트는 assets 맵에 있다 */
   const attachmentMeta = new Map<string, { name: string; mime: string }>();
   const attachmentUrls = new Map<string, string>();
+  // 외부 링크 (ADR-032). 미리보기용 가짜 서비스다. 규칙:
+  // - 연결 확인 · 저장은 400ms 뒤에 된다. 토큰이 "bad"이거나 없으면 unauthorized, 사이트가 https가 아니면 invalid.
+  // - 가져오기는 600ms 뒤에 된다. URL에 "error"가 있으면 network, "notfound"가 있으면 notFound.
+  //   Jira·Confluence는 같은 호스트의 Atlassian 연결이 없으면 unauthorized, 있으면 견본 스냅숏.
+  //   GitHub·웹 링크는 항상 성공한다. 견본에는 키·번호·제목 힌트·도메인이 그대로 들어간다.
+  const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+  const siteOf = (raw: string): string | null => {
+    try {
+      const u = new URL(raw.trim());
+      return u.protocol === "https:" ? u.origin : null;
+    } catch {
+      return null;
+    }
+  };
+  const connections: Connection[] = [];
+  const connectionTokens = new Map<string, string>();
+  const checkConnection = async (input: ConnectionInput): Promise<ConnectionVerifyResult> => {
+    await wait(400);
+    if (input.kind === "atlassian" && !siteOf(input.site ?? ""))
+      return { ok: false, reason: "invalid" };
+    const token = input.token?.trim() || (input.id ? connectionTokens.get(input.id) : undefined);
+    if (!token || token === "bad") return { ok: false, reason: "unauthorized" };
+    return {
+      ok: true,
+      account: input.kind === "atlassian" ? input.email?.trim() || "샘플 사용자" : "sample-user",
+    };
+  };
+  const sampleLink = (t: LinkTarget): LinkSnapshot => {
+    const updated = "2026-12-01T09:00:00.000Z";
+    switch (t.provider) {
+      case "jira":
+        return {
+          provider: "jira",
+          key: t.key,
+          summary: `${t.key} 샘플 작업`,
+          issueType: "task",
+          status: { name: "진행 중", category: "inProgress" },
+          assignee: "샘플 사용자",
+          project: t.key.split("-")[0],
+          updated,
+        };
+      case "confluence":
+        return {
+          provider: "confluence",
+          title: t.titleHint ?? `샘플 페이지 ${t.pageId}`,
+          ...(t.space ? { space: t.space } : {}),
+          updated,
+          excerpt: "샘플 본문입니다. 실제 내용은 서비스에서 가져와요.",
+        };
+      case "github":
+        return {
+          provider: "github",
+          kind: t.kind,
+          repo: `${t.owner}/${t.repo}`,
+          number: t.number,
+          title: `샘플 ${t.kind === "pull" ? "풀 리퀘스트" : "이슈"} ${t.number}`,
+          state: t.kind === "pull" ? "merged" : "open",
+          author: "sample-user",
+          updated,
+        };
+      case "web":
+        return {
+          provider: "web",
+          title: `${t.domain} 샘플 페이지`,
+          description: "미리보기 샘플 설명입니다.",
+          siteName: t.domain,
+          domain: t.domain,
+        };
+    }
+  };
   const storeAttachment = (
     pageId: string,
     picked: { name: string; bytes: Uint8Array; mime?: string },
@@ -563,6 +640,57 @@ export function createMemoryStorage(options: MemoryOptions = {}): Storage & {
         workspace = clone(change.workspace);
         outside.meta = true;
       }
+    },
+    async fetchLink(url): Promise<LinkFetchResult> {
+      await wait(600);
+      const target = parseLinkUrl(url);
+      if (!target) return { ok: false, reason: "invalid" };
+      if (url.includes("error")) return { ok: false, reason: "network" };
+      if (url.includes("notfound")) return { ok: false, reason: "notFound" };
+      if (target.provider === "jira" || target.provider === "confluence") {
+        const linked = connections.some(
+          (c) =>
+            c.kind === "atlassian" &&
+            c.site !== undefined &&
+            new URL(c.site).hostname === target.site,
+        );
+        if (!linked) return { ok: false, reason: "unauthorized" };
+      }
+      return { ok: true, snapshot: sampleLink(target) };
+    },
+    async listConnections() {
+      return connections.map((c) => ({ ...c }));
+    },
+    verifyConnection: checkConnection,
+    async saveConnection(input): Promise<ConnectionSaveResult> {
+      const check = await checkConnection(input);
+      if (!check.ok) return check;
+      const existing = input.id ? connections.find((c) => c.id === input.id) : undefined;
+      if (existing && existing.kind !== input.kind) return { ok: false, reason: "invalid" };
+      const id = existing?.id ?? ulid();
+      const token = input.token?.trim();
+      if (token) connectionTokens.set(id, token);
+      const connection: Connection = {
+        id,
+        kind: input.kind,
+        ...(input.kind === "atlassian"
+          ? {
+              site: siteOf(input.site ?? "") ?? undefined,
+              ...(input.email?.trim() ? { email: input.email.trim() } : {}),
+            }
+          : {}),
+        account: check.account,
+        verifiedAt: new Date().toISOString(),
+      };
+      const at = connections.findIndex((c) => c.id === id);
+      if (at >= 0) connections[at] = connection;
+      else connections.push(connection);
+      return { ok: true, connection: { ...connection } };
+    },
+    async removeConnection(id) {
+      connectionTokens.delete(id);
+      const at = connections.findIndex((c) => c.id === id);
+      if (at >= 0) connections.splice(at, 1);
     },
     snapshot() {
       return {

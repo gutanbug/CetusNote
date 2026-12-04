@@ -78,6 +78,10 @@ export const editor = {
       inlineMath: { title: "인라인 수식", description: "문장 안에 넣는 KaTeX 수식" },
       date: { title: "날짜", description: "오늘 날짜 칩 — 누르면 날짜를 바꾼다" },
       dateTomorrow: { title: "내일 날짜", description: "내일 날짜 칩" },
+      externalLink: {
+        title: "외부 링크",
+        description: "Jira·Confluence·GitHub 링크를 칩이나 카드로 넣는다",
+      },
     },
   },
   blockHandle: {
@@ -154,6 +158,18 @@ export const editor = {
     highlight: "하이라이트",
   },
   linkPreview: {
+    previewLabel: "링크 미리보기",
+    pasteMenu: { label: "표시 형태", link: "링크", chip: "칩", card: "카드" },
+    insert: {
+      url: "주소",
+      placeholder: "Jira · Confluence · GitHub · 웹 주소",
+      form: "표시 형태",
+      chip: "칩",
+      card: "카드",
+      invalid: "주소를 확인해 주세요",
+      insert: "넣기",
+      cancel: "취소",
+    },
     loading: "불러오는 중",
     staleNotice: (ago: string) => `${ago}에 가져온 내용이에요. 지금은 새로 가져올 수 없어요`,
     staleShort: "오프라인",

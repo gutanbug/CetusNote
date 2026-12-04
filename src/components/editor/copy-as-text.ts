@@ -2,13 +2,19 @@ import { Extension, type JSONContent } from "@tiptap/core";
 import type { Slice } from "@tiptap/pm/model";
 import { Plugin, PluginKey } from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
+import { linkNodeText } from "@/lib/links/snapshot";
 
 /** 문서(Tiptap JSON) → 다른 앱에 붙일 글자. 위 계층이 준다(마크다운 변환은 features/export) */
 export type CopyAsText = (doc: JSONContent) => string;
 
 /** ProseMirror 기본과 같은 글자 (블록 사이 빈 줄) */
 function plain(slice: Slice) {
-  return slice.content.textBetween(0, slice.content.size, "\n\n");
+  // 외부 링크 칩·카드는 글자가 없으니 식별자 · 제목(없으면 URL)을 쓴다 (external-links §7)
+  return slice.content.textBetween(0, slice.content.size, "\n\n", (leaf) =>
+    leaf.type.name === "linkChip" || leaf.type.name === "linkCard"
+      ? linkNodeText(leaf.attrs as { url?: unknown; snapshot?: unknown })
+      : "",
+  );
 }
 
 /**

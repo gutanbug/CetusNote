@@ -26,6 +26,7 @@ import {
   House,
   SquarePlus,
   Keyboard,
+  Link2,
   LayoutTemplate,
   NotebookPen,
   CalendarDays,
@@ -264,6 +265,21 @@ function useCommands(): Command[] {
         keywords: ["shortcuts", "keyboard", "키보드"], // i18n-ignore
         icon: Keyboard,
         run: () => ui.openSettings("shortcuts"),
+      },
+      {
+        id: "connections",
+        title: m.screens.palette.cmd.connections,
+        keywords: [
+          "connections",
+          "jira",
+          "confluence",
+          "github",
+          "link",
+          // i18n-ignore — 한국어 검색 별칭
+          ..."연결,지라,깃허브,외부 서비스".split(","),
+        ],
+        icon: Link2,
+        run: () => ui.openSettings("connections"),
       },
       {
         id: "check-update",

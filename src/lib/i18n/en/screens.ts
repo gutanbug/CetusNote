@@ -19,6 +19,7 @@ export const screens: Messages["screens"] = {
     create: "Create",
     close: "Close",
     cmd: {
+      connections: "Connect external services",
       lightTheme: "Switch to light theme",
       darkTheme: "Switch to dark theme",
       systemTheme: "Follow system theme",

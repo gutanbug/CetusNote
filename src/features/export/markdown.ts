@@ -1,4 +1,5 @@
 import { msg } from "@/lib/i18n";
+import { linkSnapshotOf, linkToMarkdown } from "@/lib/links/snapshot";
 import { emojiOf } from "@/lib/page-icon";
 import type { Page } from "@/lib/storage";
 import { detectLanguage } from "@/lib/code-language";
@@ -107,6 +108,12 @@ let assetHref: ((src: string) => string) | undefined;
  * 인라인 내용. 마크를 스택으로 열고 닫아, 이어진 굵게 구간을 하나로 묶는다(`**a**` + `**b**` → `**ab**`).
  * 마크 경계의 공백은 기호 바깥으로 뺀다(`** 굵게**`는 굵게로 읽히지 않으므로).
  */
+/** 링크 칩·카드 한 개의 마크다운 (§7). url이 없으면 빈 글 */
+function linkMd(node: MdNode): string {
+  const url = String(node.attrs?.url ?? "");
+  return url ? linkToMarkdown(url, linkSnapshotOf(node.attrs?.snapshot)) : "";
+}
+
 function inline(nodes: MdNode[] = [], mode: InlineMode = "block"): string {
   let out = "";
   let pendingSpace = "";
@@ -149,6 +156,9 @@ function inline(nodes: MdNode[] = [], mode: InlineMode = "block"): string {
       const id = String(node.attrs?.id ?? "");
       const title = mentionTitle?.(id) ?? String(node.attrs?.label ?? "");
       text = `[${escapeText(title || msg().features.untitled)}](cetusnote://page/${id})`;
+    } else if (node.type === "linkChip") {
+      // 외부 링크 칩 (§7): [NOTE-142 제목](url), 스냅숏이 없으면 <url>
+      text = linkMd(node);
     } else if (node.type === "dateChip") {
       // 날짜 칩(EDIT-36)은 `@YYYY-MM-DD`로 쓴다. 가져오기가 이 형식만 날짜 칩으로 되돌린다.
       // 시각·알림·완료 표시는 글로 옮기지 않는다 (손실). 날짜가 없으면 빈 글
@@ -348,7 +358,11 @@ function block(node: MdNode): string {
     case "emoji":
     case "pageMention":
     case "dateChip":
+    case "linkChip":
       return inline([node]);
+    case "linkCard":
+      // 카드는 줄 하나짜리 문단으로 (§7)
+      return linkMd(node);
     default:
       // 모르는 블록(이후 버전의 블록 등): 안쪽 내용만 살린다
       return node.content ? blocks(node.content) : "";

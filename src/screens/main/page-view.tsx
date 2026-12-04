@@ -11,6 +11,7 @@ import { Properties } from "@/components/page/properties";
 import { Breadcrumb } from "@/components/shell/breadcrumb";
 import { TopBar } from "@/components/shell/top-bar";
 import { useAssetUrl } from "@/features/assets";
+import { linkPreviewHost, registerLinkEditor } from "@/features/links";
 import { useMeta } from "@/features/meta";
 import { SkyMark } from "@/screens/main/sky-mark";
 import { pagesStore, resolveBodyWidth, usePages } from "@/features/pages";
@@ -116,6 +117,8 @@ export function PageView({ page }: { page: Page }) {
   const find = useMainUi((s) => s.find);
   const closeFind = useMainUi((s) => s.closeFind);
   const [findEditor, setFindEditor] = React.useState<Editor | null>(null);
+  // 외부 링크 스냅숏 갱신은 열려 있는 본문 편집기에 간다 (features/links) — 편집기가 바뀌면 등록을 바꾼다
+  React.useEffect(() => (findEditor ? registerLinkEditor(findEditor) : undefined), [findEditor]);
   // 페이지를 떠나면 찾기·목차를 닫는다. 바깥 변경으로 같은 페이지의 화면이 다시 만들어질 때는 닫지 않는다 (page-leave.ts)
   const pageId = page.id;
   React.useEffect(() => {
@@ -342,6 +345,7 @@ export function PageView({ page }: { page: Page }) {
                 label={m.screens.editorLabel(page.title || m.screens.untitled)}
                 onChange={onBodyChange}
                 onOpenLink={openEditorLink}
+                linkPreview={linkPreviewHost}
                 mentions={mentions}
                 images={images}
                 attachments={attachments}

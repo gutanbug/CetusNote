@@ -20,4 +20,9 @@ export const SAMPLE_DOC = `
 <h3>서식</h3>
 <p><strong>굵게</strong> <em>기울임</em> <u>밑줄</u> <s>취소선</s> <code>코드</code> <mark>하이라이트</mark> <a href="https://tiptap.dev">링크</a> x<sup>2</sup> H<sub>2</sub>O</p>
 <p></p>
+<h2>외부 링크</h2>
+<p>붙여 넣은 링크는 칩이나 카드로 바꿔 미리보기를 붙일 수 있다.</p>
+<p><span data-type="link-chip" data-url="https://github.com/tiptap/tiptap"></span> 같은 칩과 아래 카드</p>
+<div data-type="link-card" data-url="https://github.com/tiptap/tiptap"></div>
+<p></p>
 `;

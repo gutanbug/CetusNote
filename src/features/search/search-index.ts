@@ -1,5 +1,6 @@
 import { findHangul, hangulPatterns, type HangulPattern, type Span } from "@/lib/hangul";
 import type { Page } from "@/lib/storage";
+import { linkNodeText } from "@/lib/links/snapshot";
 
 /**
  * 메모리 검색 인덱스 (ADR-003, 2026-11-19 사용자 결정: 부분 문자열 검색).
@@ -31,6 +32,9 @@ export function docText(doc: unknown): string {
     else if (n.type === "inlineMath" || n.type === "blockMath")
       parts.push(String(n.attrs?.latex ?? ""));
     else if (n.type === "pageMention") parts.push(String(n.attrs?.label ?? ""));
+    // 외부 링크(§7): 스냅숏의 식별자 · 제목, 없으면 URL. 카드는 줄 하나
+    else if (n.type === "linkChip") parts.push(linkNodeText(n.attrs));
+    else if (n.type === "linkCard") parts.push(linkNodeText(n.attrs), "\n");
     // 파일 첨부는 파일 이름으로 찾는다 (EDIT-31~33)
     else if (n.type === "attachment") parts.push(String(n.attrs?.name ?? ""), "\n");
     n.content?.forEach(walk);

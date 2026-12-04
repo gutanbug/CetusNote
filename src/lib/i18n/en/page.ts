@@ -2,6 +2,44 @@ import type { Messages } from "../ko";
 
 /** English strings — page area (SYS-14). Same keys as ../ko/page.ts */
 export const page: Messages["page"] = {
+  connection: {
+    listLabel: "Connections",
+    kind: { atlassian: "Atlassian", github: "GitHub" },
+    empty:
+      "No connections yet. Connect to see Jira · Confluence · GitHub links as cards and chips.",
+    addAtlassian: "Connect Atlassian",
+    addGithub: "Connect GitHub",
+    connected: "Connected",
+    needsCheck: "Check needed",
+    menu: "Connection menu",
+    edit: "Edit",
+    remove: "Disconnect",
+    siteLabel: "Site address",
+    emailLabel: "Email",
+    atlassianTokenLabel: "API token",
+    githubTokenLabel: "Personal access token",
+    tokenEditHint: "Leave blank to keep the saved token",
+    tokenHelp: "Where to create a token",
+    verify: "Check connection",
+    verifying: "Checking…",
+    verified: (account: string) => `Verified as ${account}`,
+    save: "Save",
+    cancel: "Cancel",
+    saveNeedsVerify: "Check the connection to save",
+    keychain:
+      "Tokens are stored only in this computer's keychain. They are not included in note files or backups.",
+    addTitle: (kind: string) => `Add ${kind} connection`,
+    editTitle: (kind: string) => `Edit ${kind} connection`,
+    reason: {
+      unauthorized: "The token doesn't match",
+      forbidden: "This token can't access it",
+      notFound: "Address not found",
+      network: "Couldn't reach the service",
+      rateLimited: "Too many requests. Try again later",
+      unsupported: "This address isn't supported",
+      invalid: "Check the address or input",
+    },
+  },
   untitled: "Untitled",
   category: "Category",
   newTemplate: "New template",
@@ -15,6 +53,7 @@ export const page: Messages["page"] = {
       shortcuts: "Shortcuts",
       data: "Data / backup",
       agent: "Agent / MCP",
+      connections: "Connections",
     },
     accents: {
       blue: "Blue",

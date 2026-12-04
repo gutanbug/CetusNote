@@ -239,3 +239,31 @@ describe("history recorder", () => {
     expect(s.timers.pending()).toBe(0);
   });
 });
+
+describe("fingerprint — 외부 링크 스냅숏 (external-links §4)", () => {
+  const withCard = (attrs: Record<string, unknown>): Page["content"] =>
+    ({
+      type: "doc",
+      content: [{ type: "linkCard", attrs: { url: "https://a/1", ...attrs } }],
+    }) as Page["content"];
+
+  it("칩·카드의 스냅숏과 fetchedAt만 다르면 같은 내용", () => {
+    const a = fingerprint(mk({ content: withCard({ snapshot: null, fetchedAt: null }) }));
+    const b = fingerprint(
+      mk({
+        content: withCard({
+          snapshot: { provider: "web", title: "제목", domain: "a" },
+          fetchedAt: "2026-12-01T00:00:00Z",
+        }),
+      }),
+    );
+    expect(b).toBe(a);
+  });
+
+  it("URL이 바뀌면 다른 내용", () => {
+    const a = fingerprint(mk({ content: withCard({ snapshot: null }) }));
+    expect(fingerprint(mk({ content: withCard({ url: "https://a/2", snapshot: null }) }))).not.toBe(
+      a,
+    );
+  });
+});

@@ -1,4 +1,12 @@
 import type { AttachmentKind } from "../attachments/limits";
+import type { LinkSnapshot } from "../links/types";
+import type {
+  Connection,
+  ConnectionInput,
+  ConnectionKind,
+  VerifyReason,
+} from "../links/connections";
+export type { Connection, ConnectionInput, ConnectionKind };
 /**
  * 저장 형식 타입 (docs/architecture.md §3, ADR-001).
  * 형식을 바꾸면 schemaVersion을 올리고 schema.ts에 마이그레이션을 더한다.
@@ -383,6 +391,16 @@ export interface Storage {
   /** 이미지 링크(http·https)를 내려받아 writeAsset (PAGE-10) */
   /** publicOnly: 내부망 주소(루프백·사설 등)는 거절한다 — 붙여 넣은 웹 이미지(EDIT-24) */
   fetchAsset(pageId: string, url: string, options?: { publicOnly?: boolean }): Promise<string>;
+  /** 외부 링크 가져오기 (EDIT-39·40, ADR-032). URL을 해석해 맞는 연결로 가져온다. 실패도 ok: false와 사유로 돌려준다 */
+  fetchLink(url: string): Promise<LinkFetchResult>;
+  /** 연결 목록 (토큰 없음, SET-08) */
+  listConnections(): Promise<Connection[]>;
+  /** 저장하지 않고 서비스에 "나는 누구인가"만 물어본다 */
+  verifyConnection(input: ConnectionInput): Promise<ConnectionVerifyResult>;
+  /** 확인 뒤 저장한다. 토큰이 비면 같은 연결의 기존 토큰을 쓴다 */
+  saveConnection(input: ConnectionInput): Promise<ConnectionSaveResult>;
+  /** 연결 목록과 키체인에서 지운다. 본문의 칩·카드는 남는다 */
+  removeConnection(id: string): Promise<void>;
   /** 백업(DATA-05): 저장 대화상자 → 워크스페이스 전체 zip. 취소하면 null, 저장하면 파일 이름 */
   exportBackup(fileName: string, createdAt: string): Promise<string | null>;
   /** 하루 한 번 자동 백업(.backups/, 최근 7개). today는 지역 날짜 YYYY-MM-DD. 오늘 것이 있으면 null */
@@ -471,3 +489,17 @@ export type McpStatusInfo = {
   claudeCode: boolean;
   claudeDesktop: boolean;
 };
+
+// ---- 외부 링크 연결 · 가져오기 (ADR-032, 명세 docs/product/external-links.md §4·§5·§6)
+// 연결 목록 모양은 lib/links/connections.ts와 같다. 토큰은 여기에 없다(키체인에만).
+
+export type LinkFailReason = VerifyReason;
+
+export type LinkFetchResult =
+  { ok: true; snapshot: LinkSnapshot } | { ok: false; reason: LinkFailReason; retryAfter?: number };
+
+export type ConnectionVerifyResult =
+  { ok: true; account: string } | { ok: false; reason: LinkFailReason };
+
+export type ConnectionSaveResult =
+  { ok: true; connection: Connection } | { ok: false; reason: LinkFailReason };

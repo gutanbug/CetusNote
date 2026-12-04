@@ -186,6 +186,12 @@ const CHECK: Record<string, (e: Editor) => Promise<void> | void> = {
   breadcrumb: (e) => expect(contains(e, "breadcrumb"), "경로 표시 블록").toBe(true),
   subpage: (e) => expect(contains(e, "subpage"), "하위 페이지 블록").toBe(true),
   date: (e) => expect(contains(e, "dateChip"), "날짜 칩").toBe(true),
+  // 주소 입력 팝오버가 열린다 (`/검색어`가 지워졌는지는 공통 검사가 본다)
+  externalLink: async () => {
+    await waitFor(() =>
+      expect(body().queryByRole("textbox", { name: LINK_URL_LABEL })).not.toBeNull(),
+    );
+  },
   dateTomorrow: (e) => expect(contains(e, "dateChip"), "내일 날짜 칩").toBe(true),
   file: (e) => expect(hasAttachment(e), "파일 첨부 블록").toBe(true),
   pdf: (e) => expect(hasAttachment(e, "pdf"), "PDF 블록").toBe(true),
@@ -222,13 +228,17 @@ async function check(id: string, editor: Editor, label = id) {
 }
 
 /** 실행 뒤 따로 뜬 창(멘션 제안 · 수식 편집)을 닫는다 */
+/** 외부 링크 주소 입력 칸 이름 */
+const LINK_URL_LABEL = "주소";
+
 async function closeSide(id: string) {
-  if (!["pageMention", "blockMath", "inlineMath", "emoji"].includes(id)) return;
+  if (!["pageMention", "blockMath", "inlineMath", "emoji", "externalLink"].includes(id)) return;
   await userEvent.keyboard("{Escape}");
   await waitFor(() => {
     expect(body().queryByRole("listbox", { name: "페이지 멘션" })).toBeNull();
     expect(body().queryByRole("dialog", { name: "수식 편집" })).toBeNull();
     expect(body().queryByRole("dialog", { name: "이모지 넣기" })).toBeNull();
+    expect(body().queryByRole("textbox", { name: LINK_URL_LABEL })).toBeNull();
   });
 }
 
@@ -288,7 +298,7 @@ export const EveryCommandClick: Story = {
       await check(item.id, editor);
       await expect(editor.state.doc.textContent, item.id).not.toContain("/");
       // 수식·이모지는 자기 창(편집 창·피커)으로 포커스가 간다. 닫힐 때 편집기로 돌아온다
-      if (!["blockMath", "inlineMath", "emoji"].includes(item.id))
+      if (!["blockMath", "inlineMath", "emoji", "externalLink"].includes(item.id))
         await expect(editor.view.hasFocus(), item.id).toBe(true);
       await closeSide(item.id);
     }

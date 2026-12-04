@@ -3,6 +3,7 @@ import { expect, fn, userEvent, waitFor, within } from "storybook/test";
 import { Row, Sheet } from "@/debug/specimen";
 import { LinkCard, type LinkCardProps } from "./link-card";
 import { minutesAgo, NOW, snapshots, urls } from "./link-fixtures";
+import { LinkDemo } from "./link-demo";
 
 /** 카드 폭 — 본문 블록처럼 넓은 칸 */
 const Frame = ({ children }: { children: React.ReactNode }) => (
@@ -134,4 +135,9 @@ export const MenuKeyboard: Story = {
     await userEvent.click(within(menu).getByRole("menuitem", { name: "칩으로 보기" }));
     await expect(args.onShowAsChip).toHaveBeenCalledTimes(1);
   },
+};
+
+/** 흐름 시뮬레이션: 새로 고침(1초 뒤 「방금 가져옴」), 연결하기, 다시 시도, 칩·카드·링크 바꾸기. 원본 열기는 URL을 보여 준다 */
+export const Interactive: Story = {
+  render: () => <LinkDemo initialForm="card" />,
 };

@@ -30,6 +30,10 @@ serde_json = "1"
 zip = { version = "=8.6.0", default-features = false, features = ["deflate"] }
 # 이미지 링크 내려받기(PAGE-10 asset_fetch). 2주 지난 3.5.1을 고정. rustls(ring)
 ureq = "=3.5.1"
+# 외부 링크 연결 토큰(ADR-032): macOS 키체인 · Windows 자격 증명 관리자 · Linux Secret Service. 4.2.0은 2026-08-29 공개(2주 넘게 지남). 기본 기능 v1이 세 저장소를 모두 켠다
+keyring = "=4.2.0"
+# 연결 토큰 Basic 인증 헤더 인코딩. ureq가 이미 쓰는 0.22.1을 그대로 쓴다(새 다운로드 없음)
+base64 = "=0.22.1"
 # 붙여 넣은 웹 이미지 주소 검사(EDIT-24) — tauri가 이미 쓰는 판을 그대로
 url = "=2.5.8"
 tauri-plugin-updater = "=2.14.1"

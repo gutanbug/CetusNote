@@ -1,8 +1,10 @@
 mod app_icon;
 mod app_import;
 mod commands;
+mod connections;
 mod double_tap;
 mod i18n;
+mod links;
 mod mcp;
 #[cfg(target_os = "macos")]
 mod menu;
@@ -112,6 +114,11 @@ pub fn run() {
             commands::asset_open,
             commands::asset_save_as,
             commands::asset_src_path,
+            links::link_fetch,
+            connections::connections_list,
+            connections::connection_verify,
+            connections::connection_save,
+            connections::connection_remove,
             commands::backup_export,
             commands::backup_auto,
             commands::backup_list,

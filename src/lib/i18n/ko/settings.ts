@@ -251,4 +251,16 @@ export const settings = {
     desc: "이번 버전에서 바뀐 내용이에요.",
     github: "GitHub에서 보기",
   },
+  connections: {
+    removeTitle: (name: string) => `${name} 연결을 끊을까요?`,
+    removeDesc:
+      "토큰은 이 컴퓨터의 키체인에서 지워요. 본문의 칩과 카드는 남고, 다음 새로 고침에서 「연결 필요」로 보여요.",
+    removeSubmit: "연결 끊기",
+    githubOnce: "GitHub 연결은 하나만 둘 수 있어요. 기존 연결을 수정해 주세요.",
+    connectedToast: (account: string) => `${account} 계정으로 연결했어요`,
+    removedToast: "연결을 끊었어요",
+    removeFailed: "연결을 끊지 못했어요. 다시 해 주세요",
+    loadFailed: "연결 목록을 읽지 못했어요. 앱을 다시 열어 주세요",
+    empty: "아직 연결한 서비스가 없어요",
+  },
 };

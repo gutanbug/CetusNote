@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   canContain,
   createMemoryStorage,
@@ -433,5 +433,107 @@ describe("이미지 (EDIT-14, PAGE-03)", () => {
     const path = await s.writeAsset(page.id, PNG);
     await s.purgePage(page.id);
     await expect(s.readAsset(path)).rejects.toMatchObject({ code: "not_found" });
+  });
+});
+
+describe("외부 링크 메모리 구현 (ADR-032 미리보기 규칙)", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  /** 가져오기·확인의 지연을 넘겨 결과를 받는다 */
+  async function settle<T>(p: Promise<T>): Promise<T> {
+    await vi.advanceTimersByTimeAsync(1000);
+    return p;
+  }
+
+  it("Jira는 같은 호스트의 Atlassian 연결이 없으면 unauthorized다", async () => {
+    const s = createMemoryStorage();
+    const r = await settle(s.fetchLink("https://acme.atlassian.net/browse/PROJ-1"));
+    expect(r).toEqual({ ok: false, reason: "unauthorized" });
+  });
+
+  it("연결을 저장한 뒤 같은 호스트의 Jira 키를 견본 스냅숏으로 돌려준다", async () => {
+    const s = createMemoryStorage();
+    const saved = await settle(
+      s.saveConnection({
+        kind: "atlassian",
+        site: "https://acme.atlassian.net/",
+        email: "a@b.c",
+        token: "t",
+      }),
+    );
+    expect(saved.ok).toBe(true);
+    const list = await settle(s.listConnections());
+    expect(list).toHaveLength(1);
+    expect(list[0]).not.toHaveProperty("token");
+    const r = await settle(s.fetchLink("https://acme.atlassian.net/browse/PROJ-42"));
+    expect(r.ok).toBe(true);
+    if (r.ok) {
+      expect(r.snapshot).toMatchObject({ provider: "jira", key: "PROJ-42", project: "PROJ" });
+    }
+    // 다른 사이트는 여전히 연결이 없다
+    const other = await settle(s.fetchLink("https://other.atlassian.net/browse/XY-1"));
+    expect(other).toEqual({ ok: false, reason: "unauthorized" });
+  });
+
+  it("GitHub와 웹 링크는 연결 없이 성공하고 번호·도메인을 담는다", async () => {
+    const s = createMemoryStorage();
+    const gh = await settle(s.fetchLink("https://github.com/acme/app/pull/7"));
+    expect(gh).toMatchObject({
+      ok: true,
+      snapshot: { provider: "github", number: 7, kind: "pull", repo: "acme/app" },
+    });
+    const web = await settle(s.fetchLink("https://www.example.com/post"));
+    expect(web).toMatchObject({ ok: true, snapshot: { provider: "web", domain: "example.com" } });
+  });
+
+  it("notfound와 error 표식은 notFound와 network가 된다", async () => {
+    const s = createMemoryStorage();
+    expect(await settle(s.fetchLink("https://example.com/notfound"))).toEqual({
+      ok: false,
+      reason: "notFound",
+    });
+    expect(await settle(s.fetchLink("https://example.com/error"))).toEqual({
+      ok: false,
+      reason: "network",
+    });
+    expect(await settle(s.fetchLink("not a url"))).toEqual({ ok: false, reason: "invalid" });
+  });
+
+  it("토큰이 bad이면 확인과 저장이 unauthorized로 실패하고 목록은 비어 있다", async () => {
+    const s = createMemoryStorage();
+    const v = await settle(s.verifyConnection({ kind: "github", token: "bad" }));
+    expect(v).toEqual({ ok: false, reason: "unauthorized" });
+    const saved = await settle(s.saveConnection({ kind: "github", token: "bad" }));
+    expect(saved).toEqual({ ok: false, reason: "unauthorized" });
+    expect(await settle(s.listConnections())).toEqual([]);
+  });
+
+  it("수정할 때 토큰이 비면 저장된 토큰을 쓰고, 연결을 지우면 Jira는 다시 unauthorized다", async () => {
+    const s = createMemoryStorage();
+    const first = await settle(
+      s.saveConnection({ kind: "atlassian", site: "https://acme.atlassian.net", token: "t1" }),
+    );
+    if (!first.ok) throw new Error("saved");
+    const id = first.connection.id;
+    const again = await settle(
+      s.saveConnection({ id, kind: "atlassian", site: "https://acme.atlassian.net", token: "" }),
+    );
+    expect(again).toMatchObject({ ok: true, connection: { id } });
+    expect(await settle(s.listConnections())).toHaveLength(1);
+    await settle(s.removeConnection(id));
+    expect(await settle(s.listConnections())).toEqual([]);
+    expect(await settle(s.fetchLink("https://acme.atlassian.net/browse/PROJ-1"))).toEqual({
+      ok: false,
+      reason: "unauthorized",
+    });
+  });
+
+  it("Atlassian 사이트가 https가 아니면 invalid다", async () => {
+    const s = createMemoryStorage();
+    const r = await settle(
+      s.saveConnection({ kind: "atlassian", site: "http://acme.atlassian.net", token: "t" }),
+    );
+    expect(r).toEqual({ ok: false, reason: "invalid" });
   });
 });

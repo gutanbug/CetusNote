@@ -122,6 +122,7 @@ const EXPECT: Record<string, { node: string; container: boolean } | { text: stri
   breadcrumb: { node: "breadcrumb", container: false },
   tableOfContents: { node: "tableOfContents", container: false },
   pageMention: { text: "@" },
+  externalLink: null,
   blockMath: { node: "blockMath", container: false },
   emoji: null,
   inlineMath: { node: "inlineMath", container: false },
