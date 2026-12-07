@@ -3,6 +3,7 @@ import { Emoji } from "./emoji-node";
 import { CalcLine } from "./calc-line";
 import { TableSelectAll } from "./table-select-all";
 import { TextAlignment } from "./text-align";
+import { ImeEnter } from "./ime-enter";
 import type { AnyExtension } from "@tiptap/core";
 import Highlight from "@tiptap/extension-highlight";
 import { TaskItem, TaskList } from "@tiptap/extension-list";
@@ -118,6 +119,7 @@ export function createExtensions({
     ...(mention ? [mentionSuggestion(mention.callbacks, mention.search)] : []),
     PageMention.configure({ resolve: mention?.resolve, open: mention?.open }),
     BlockKeys,
+    ImeEnter,
     TabIndent,
     CalcLine,
     MarkdownPaste,
