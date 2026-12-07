@@ -37,6 +37,8 @@ permissions = [
   "allow-asset-pick",
   "allow-asset-fetch",
   "allow-link-fetch",
+  "allow-link-search",
+  "allow-embed-frame-origin",
   "allow-connections-list",
   "allow-connection-verify",
   "allow-connection-save",

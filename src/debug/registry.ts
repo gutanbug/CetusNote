@@ -285,6 +285,10 @@ export const registry = {
     priority: "P2",
   },
   "ED-LinkInsert": { layer: "L4", name: "외부 링크 넣기", status: "implemented", priority: "P2" },
+  "ED-CodePreview": { layer: "L4", name: "코드 미리보기", status: "ready", priority: "P2" },
+  "ED-Chart": { layer: "L4", name: "차트", status: "ready", priority: "P2" },
+  "ED-Embed": { layer: "L4", name: "웹 임베드", status: "ready", priority: "P2" },
+  "ED-EmbedInsert": { layer: "L4", name: "임베드 넣기", status: "ready", priority: "P2" },
   "PG-PageHeader": { layer: "L5", name: "페이지 헤더", status: "audited", priority: "P0" },
   "PG-Properties": {
     layer: "L5",

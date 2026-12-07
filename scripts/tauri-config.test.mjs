@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -23,5 +23,40 @@ describe("Tauri 설정 식별자 (SYS-13)", () => {
 
   it("개발 실행 이름은 (Dev)를 붙인다", () => {
     expect(read("tauri.dev.conf.json").productName).toMatch(/\(Dev\)$/);
+  });
+});
+
+// 웹 임베드 (EDIT-46, ADR-033): frame-src만 넓히고, 임베드된 페이지가 Tauri IPC를 얻지 못하게 막는다
+// frame-src의 http://127.0.0.1:*는 YouTube 틀 페이지(embed_frame.rs, 루프백)용이다
+describe("웹 임베드 CSP (EDIT-46, ADR-033)", () => {
+  const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+  const conf = JSON.parse(readFileSync(join(root, "src-tauri/tauri.conf.json"), "utf8"));
+  const capDir = join(root, "src-tauri/capabilities");
+  const capFiles = readdirSync(capDir).filter((f) => f.endsWith(".json"));
+
+  for (const key of ["csp", "devCsp"]) {
+    it(`${key}: frame-src는 정확히 blob: https: http://127.0.0.1:*`, () => {
+      expect(conf.app.security[key]["frame-src"]).toBe("blob: https: http://127.0.0.1:*");
+    });
+
+    it(`${key}: script-src·connect-src에 https:가 없다`, () => {
+      expect(conf.app.security[key]["script-src"]).not.toMatch(/https:/);
+      expect(conf.app.security[key]["connect-src"]).not.toMatch(/https:/);
+    });
+  }
+
+  it("릴리스 script-src · connect-src는 기존 값 그대로다", () => {
+    expect(conf.app.security.csp["script-src"]).toBe("'self'");
+    expect(conf.app.security.csp["connect-src"]).toBe(
+      "'self' ipc: http://ipc.localhost asset: http://asset.localhost",
+    );
+  });
+
+  it("권한 파일 어디에도 remote 키가 없다 (임베드 페이지에 IPC를 열지 않는다)", () => {
+    expect(capFiles.length).toBeGreaterThan(0);
+    for (const file of capFiles) {
+      const cap = JSON.parse(readFileSync(join(capDir, file), "utf8"));
+      expect(cap, file).not.toHaveProperty("remote");
+    }
   });
 });

@@ -5,6 +5,8 @@ import { getStorage } from "@/lib/storage/default";
 import { openLink } from "@/lib/storage/open-link";
 import { useMainUi } from "@/screens/main/ui-store";
 import { createLinkHub } from "./hub";
+import type { EmbedHost } from "@/components/editor/embed-node";
+import { snapshotLabel } from "@/lib/links/snapshot";
 import type { ConnectionsState } from "./connections-store";
 
 /**
@@ -14,19 +16,44 @@ import type { ConnectionsState } from "./connections-store";
  * - `useConnections`: 설정 › 연결 탭이 읽는 목록·확인 상태
  */
 
+const copyUrl = (url: string) => {
+  navigator.clipboard
+    .writeText(url)
+    .then(() => toast(msg().features.links.copied))
+    .catch(() => toast.error(msg().features.links.copyFailed));
+};
+
 const hub = createLinkHub({
   storage: getStorage(),
   open: (url) => void openLink(url),
-  copy: (url) => {
-    navigator.clipboard
-      .writeText(url)
-      .then(() => toast(msg().features.links.copied))
-      .catch(() => toast.error(msg().features.links.copyFailed));
-  },
+  copy: copyUrl,
   openSettings: () => useMainUi.getState().openSettings("connections"),
 });
 
 export const linkPreviewHost = hub.host;
+
+// YouTube 틀 서버 주소는 한 번만 묻고 기억한다 (EDIT-46, ADR-033). 실패도 null로 기억한다(직접 주소로 간다)
+let frameOriginPromise: Promise<string | null> | null = null;
+
+/**
+ * 웹 임베드 호스트 (EDIT-46, ADR-033). 원본 열기 · 주소 복사는 링크와 같다.
+ * 넣을 때 제목은 웹 링크 스냅숏에서 한 번 가져온다. 실패하면 null(노드가 도메인을 쓴다).
+ */
+export const embedHost: EmbedHost = {
+  open: (url) => void openLink(url),
+  copy: copyUrl,
+  frameOrigin: () => {
+    frameOriginPromise ??= getStorage().embedFrameOrigin();
+    return frameOriginPromise;
+  },
+  fetchTitle: async (url) => {
+    const result = await getStorage().fetchLink(url);
+    if (!result.ok) return null;
+    const { snapshot } = result;
+    return snapshot.provider === "web" ? snapshot.title : snapshotLabel(snapshot);
+  },
+  isAvailable: () => true,
+};
 export const linkLoader = hub.loader;
 export const linkConnections = hub.connections;
 export const registerLinkEditor = hub.registerEditor;

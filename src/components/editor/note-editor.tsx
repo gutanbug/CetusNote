@@ -27,10 +27,17 @@ import { LinkPasteLayer } from "./link-paste-layer";
 import { LinkInsertForm, type LinkInsertForm as LinkForm } from "./link-insert-popover";
 import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover";
 import type { LinkPasteState } from "./link-paste-plugin";
+import { EmbedInsert, type EmbedInsertPayload } from "./embed-insert";
+import type { EmbedHost } from "./embed-node";
+import type { LinkSearchSource } from "@/lib/links/search";
+import type { LinkSnapshot } from "@/lib/links/types";
 import { SubpageProvider, type SubpageSource } from "./subpage-block";
 import type { SlashItem } from "./slash-items";
 import { TableMenu } from "./table-menu";
 import { msg, useLocale } from "@/lib/i18n";
+
+/** 슬래시 「외부 링크」에서 마지막에 쓴 탭 (§2.4). 앱을 켜 둔 동안만 기억한다 */
+let lastLinkTab: "url" | LinkSearchSource = "url";
 
 export type NoteEditorProps = {
   /** Tiptap JSON(저장 형식) 또는 HTML(견본·붙여넣기용) */
@@ -52,6 +59,8 @@ export type NoteEditorProps = {
   attachments?: AttachmentSource;
   /** 외부 링크 칩·카드(EDIT-39·40) — 가져오기·열기·복사·연결. 없으면 읽기 전용으로 그린다 */
   linkPreview?: LinkPreviewHost;
+  /** 웹 임베드 호스트 (EDIT-46). 없으면 열기 · 복사만 무시된다 */
+  embedHost?: EmbedHost;
   /** 맞춤법 검사 밑줄 (SET-04, 기본 켬) */
   spellCheck?: boolean;
   /** 완료한 체크 항목을 회색 + 취소선으로 (SET-04, 기본 켬) */
@@ -108,6 +117,7 @@ export function NoteEditor({
   images,
   attachments,
   linkPreview,
+  embedHost,
   spellCheck = true,
   dimChecked = true,
   calc = true,
@@ -158,38 +168,68 @@ export function NoteEditor({
   };
   /** 이모지 피커를 연 자리 (EDIT-35). null이면 닫힘 */
   const [emojiAt, setEmojiAt] = React.useState<number | null>(null);
-  const [emojiAnchor, setEmojiAnchor] = React.useState<{ x: number; y: number } | null>(null);
   const pickEmoji = () => {
     const e = editorRef.current;
     if (!e) return;
-    const at = e.state.selection.from;
-    const c = e.view.coordsAtPos(at);
-    setEmojiAnchor({ x: c.left, y: c.bottom });
-    setEmojiAt(at);
+    setEmojiAt(e.state.selection.from);
   };
+  /**
+   * 캐럿 자리 팝오버(이모지 · 외부 링크)의 기준점. `fixed` 요소를 편집기 안에 두면 변형(transform)이 걸린
+   * 조상(가운데 정렬 대화상자 등) 기준으로 놓여 팝오버가 오른쪽 아래로 밀린다. 그래서 DOM 요소 대신
+   * 화면 좌표를 돌려주는 가상 기준점을 쓴다. 스크롤해도 줄을 따라간다
+   */
+  const caretAnchor = React.useCallback(
+    (at: number) => ({
+      current: {
+        getBoundingClientRect: () => {
+          const e = editorRef.current;
+          if (!e || e.isDestroyed) return new DOMRect();
+          const c = e.view.coordsAtPos(Math.min(at, e.state.doc.content.size));
+          return new DOMRect(c.left, c.top, 0, c.bottom - c.top);
+        },
+      },
+    }),
+    [],
+  );
+  const emojiAnchor = React.useMemo(() => caretAnchor(emojiAt ?? 0), [emojiAt, caretAnchor]);
   // 슬래시 「외부 링크」: 방금 지운 `/검색어` 자리에 URL 팝오버를 연다 (§2.2). 빈 줄이면 카드, 아니면 칩
-  const [linkAt, setLinkAt] = React.useState<{
-    at: number;
-    x: number;
-    y: number;
-    form: LinkForm;
-  } | null>(null);
+  const [linkAt, setLinkAt] = React.useState<{ at: number; form: LinkForm } | null>(null);
+  const linkAnchor = React.useMemo(() => caretAnchor(linkAt?.at ?? 0), [linkAt, caretAnchor]);
+  const linkOpen = linkAt !== null;
+  // 링크 팝오버를 열 때 검색 출처 연결 목록을 미리 읽는다 (렌더 중에는 읽지 않는다)
+  React.useEffect(() => {
+    if (linkOpen) linkPreview?.warmSearch?.();
+  }, [linkOpen, linkPreview]);
+  // 슬래시 「임베드」: 방금 지운 `/검색어` 자리에 주소 입력 팝오버를 연다 (embeds.md §3.3)
+  const [embedAt, setEmbedAt] = React.useState<number | null>(null);
+  const embedAnchor = React.useMemo(() => caretAnchor(embedAt ?? 0), [embedAt, caretAnchor]);
+  const pickEmbed = () => {
+    const e = editorRef.current;
+    if (!e) return;
+    setEmbedAt(e.state.selection.from);
+  };
+  const insertEmbed = (payload: EmbedInsertPayload) => {
+    const e = editorRef.current;
+    const at = embedAt;
+    setEmbedAt(null);
+    if (!e || e.isDestroyed || at === null) return;
+    e.chain().focus().setTextSelection(at).insertEmbed(payload).run();
+  };
   const pickLink = () => {
     const e = editorRef.current;
     if (!e) return;
     const at = e.state.selection.from;
-    const c = e.view.coordsAtPos(at);
     const blank = e.state.selection.$from.parent.textContent.trim() === "";
-    setLinkAt({ at, x: c.left, y: c.bottom, form: blank ? "card" : "chip" });
+    setLinkAt({ at, form: blank ? "card" : "chip" });
   };
-  const insertLink = (url: string, form: LinkForm) => {
+  const insertLink = (url: string, form: LinkForm, snapshot?: LinkSnapshot) => {
     const e = editorRef.current;
     const at = linkAt?.at;
     setLinkAt(null);
     if (!e || at === undefined) return;
     const chain = e.chain().focus().setTextSelection(at);
-    if (form === "card") chain.insertLinkCard(url).run();
-    else chain.insertLinkChip(url).run();
+    if (form === "card") chain.insertLinkCard(url, snapshot).run();
+    else chain.insertLinkChip(url, snapshot).run();
   };
   const insertEmoji = (picked: PickedEmoji) => {
     const e = editorRef.current;
@@ -216,6 +256,7 @@ export function NoteEditor({
         pickAttachment: liveAttachments.get() ? (kind) => void pickAttachmentInto(kind) : undefined,
         pickEmoji,
         pickLink,
+        pickEmbed,
         createSubpage: createSubpage ? () => liveCreateSubpage.get()?.() ?? null : undefined,
         openSubpage: (id) => liveSubpages.get()?.onOpen(id, { newTab: false }),
       });
@@ -238,6 +279,22 @@ export function NoteEditor({
     linkListeners.forEach((l) => l());
     return off;
   }, [liveLinkPreview, linkListeners, linkPreview]);
+  // 임베드 호스트도 같은 방식: 확장은 한 번만 읽으므로 항상 최신 호스트로 넘기는 프록시를 쓴다
+  const [liveEmbedHost] = React.useState(() => latest(embedHost));
+  React.useLayoutEffect(() => {
+    liveEmbedHost.set(embedHost);
+  }, [liveEmbedHost, embedHost]);
+  const liveEmbedHostProxy: EmbedHost = React.useMemo(
+    () => ({
+      open: (url) => liveEmbedHost.get()?.open(url),
+      copy: (url) => liveEmbedHost.get()?.copy(url),
+      fetchTitle: (url) => liveEmbedHost.get()?.fetchTitle?.(url) ?? Promise.resolve(null),
+      isAvailable: () => liveEmbedHost.get()?.isAvailable?.() ?? false,
+      // YouTube 틀 주소(앱의 로컬 주소). 호스트가 없으면 null → 직접 주소로 넣는다
+      frameOrigin: () => liveEmbedHost.get()?.frameOrigin?.() ?? Promise.resolve(null),
+    }),
+    [liveEmbedHost],
+  );
   const liveLinkPreviewProxy: LinkPreviewHost = React.useMemo(
     () => ({
       get: (url) => liveLinkPreview.get()?.get(url),
@@ -278,6 +335,7 @@ export function NoteEditor({
         },
         emojiShortcode: emojiMenu.callbacks,
         linkPreview: liveLinkPreviewProxy,
+        embedHost: liveEmbedHostProxy,
         linkPasteMenu: setLinkPasteMenu,
         fetchImage: images?.fetch
           ? (url) =>
@@ -381,15 +439,11 @@ export function NoteEditor({
                 if (!open) setLinkAt(null);
               }}
             >
-              <PopoverAnchor asChild>
-                <span
-                  aria-hidden
-                  className="pointer-events-none fixed size-0"
-                  style={{ left: linkAt.x, top: linkAt.y }}
-                />
-              </PopoverAnchor>
+              <PopoverAnchor virtualRef={linkAnchor} />
               <PopoverContent
                 align="start"
+                // 폭은 안의 폼이 정한다(탭이 있으면 w-96). 팝오버 기본 max-w-85에 걸리면 폼이 밖으로 넘친다
+                className="w-auto max-w-none"
                 onCloseAutoFocus={(event) => {
                   event.preventDefault();
                   editorRef.current?.commands.focus();
@@ -399,13 +453,47 @@ export function NoteEditor({
                   defaultForm={linkAt.form}
                   onInsert={insertLink}
                   onCancel={() => setLinkAt(null)}
+                  sources={linkPreview?.searchSources?.()}
+                  onSearch={
+                    linkPreview?.search ? (source, q) => linkPreview.search!(source, q) : undefined
+                  }
+                  onConnect={(source) => {
+                    setLinkAt(null);
+                    linkPreview?.connectSource?.(source);
+                  }}
+                  defaultTab={lastLinkTab}
+                  onTabChange={(tab) => {
+                    lastLinkTab = tab;
+                  }}
                 />
               </PopoverContent>
             </Popover>
           ) : null}
-          {emojiAt !== null && emojiAnchor ? (
+          {embedAt !== null ? (
+            <Popover
+              open
+              onOpenChange={(open) => {
+                if (!open) setEmbedAt(null);
+              }}
+            >
+              <PopoverAnchor virtualRef={embedAnchor} />
+              <PopoverContent
+                align="start"
+                // 폭은 안의 폼이 정한다 (링크 팝오버와 같은 이유)
+                className="w-auto max-w-none"
+                onCloseAutoFocus={(event) => {
+                  event.preventDefault();
+                  editorRef.current?.commands.focus();
+                }}
+              >
+                <EmbedInsert onInsert={insertEmbed} onCancel={() => setEmbedAt(null)} />
+              </PopoverContent>
+            </Popover>
+          ) : null}
+          {emojiAt !== null ? (
             <EmojiInlinePopover
               open
+              anchor={emojiAnchor}
               onOpenChange={(open) => {
                 if (!open) setEmojiAt(null);
               }}
@@ -415,13 +503,7 @@ export function NoteEditor({
                 event.preventDefault();
                 editorRef.current?.commands.focus();
               }}
-            >
-              <span
-                aria-hidden
-                className="pointer-events-none fixed size-0"
-                style={{ left: emojiAnchor.x, top: emojiAnchor.y }}
-              />
-            </EmojiInlinePopover>
+            />
           ) : null}
           {emojiMenu.state && emojiMenu.state.items.length ? (
             <CaretPopup

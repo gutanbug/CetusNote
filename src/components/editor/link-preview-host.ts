@@ -2,6 +2,7 @@
 // 에디터 계층은 저장·Tauri·스토어를 모른다. 가져오기 · 열기 · 복사 · 연결은 모두 위 계층이 준다.
 
 import type { LinkRuntime } from "@/lib/links/link-loader";
+import type { LinkSearchResult, LinkSearchSource, LinkSearchSourceInfo } from "@/lib/links/search";
 
 export type { LinkRuntime };
 
@@ -19,4 +20,11 @@ export interface LinkPreviewHost {
   copy(url: string): void;
   /** 설정 › 연결 화면을 연다 */
   connect(url: string): void;
+  /** 검색해서 넣기 (EDIT-41, §2.4). 없으면 슬래시 「외부 링크」는 주소 입력만 보인다 */
+  searchSources?(): LinkSearchSourceInfo[];
+  /** 검색 출처 연결 목록을 미리 읽는다. 렌더 중에는 부르지 않고, 링크 팝오버를 열 때 부른다 */
+  warmSearch?(): void;
+  search?(source: LinkSearchSource, query: string): Promise<LinkSearchResult>;
+  /** 그 서비스의 연결을 추가하러 설정 › 연결을 연다 */
+  connectSource?(source: LinkSearchSource): void;
 }

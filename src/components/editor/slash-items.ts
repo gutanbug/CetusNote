@@ -35,6 +35,11 @@ import {
   Paperclip,
   Smile,
   Link2,
+  Frame,
+  GitBranch,
+  Database,
+  Network,
+  ChartColumn,
 } from "lucide-react";
 import type { AttachmentPickKind } from "./attachment";
 import { addDays, toIsoDate } from "@/lib/dates/local-date";
@@ -81,6 +86,8 @@ export type SlashContext = {
   pickEmoji?: () => void;
   /** 캐럿 자리에 URL 입력 팝오버를 연다 (EDIT-40 · §2.2). 빈 줄이면 카드가 기본이다 */
   pickLink?: () => void;
+  /** 캐럿 자리에 임베드 주소 팝오버를 연다 (EDIT-46 · embeds.md §3.3) */
+  pickEmbed?: () => void;
 };
 
 const chain = (editor: Editor, range: Range) => editor.chain().focus().deleteRange(range);
@@ -90,6 +97,56 @@ const chain = (editor: Editor, range: Range) => editor.chain().focus().deleteRan
  * 편집기 포커스가 팝오버를 바깥 클릭처럼 닫는다. 수식은 닫힐 때 빈 식을 지우므로 글자가 사라진다.
  */
 const chainNoFocus = (editor: Editor, range: Range) => editor.chain().deleteRange(range);
+
+// i18n-ignore — 그림 블록 예시 글자 (사용자가 바로 고쳐 쓰는 샘플)
+const MERMAID_SAMPLE = `flowchart LR
+  A[메모 작성] --> B{저장할까요?}
+  B -- 예 --> C[워크스페이스에 저장]
+  B -- 아니오 --> A`;
+const ERD_SAMPLE = `CREATE TABLE users (
+  id BIGINT PRIMARY KEY,
+  email VARCHAR(255) NOT NULL UNIQUE,
+  created_at TIMESTAMP NOT NULL
+);
+
+CREATE TABLE notes (
+  id BIGINT PRIMARY KEY,
+  user_id BIGINT NOT NULL REFERENCES users (id),
+  title VARCHAR(200) NOT NULL
+);`;
+// i18n-ignore — 그림 블록 예시 글자
+const CHART_SAMPLE = `type: bar
+title: 분기별 매출
+분기, 국내, 해외
+1분기, 120, 80
+2분기, 150, 95
+3분기, 130, 110
+4분기, 170, 140`;
+// i18n-ignore — 그림 블록 예시 글자
+const MINDMAP_SAMPLE = `프로젝트 계획
+  목표
+    출시 일정
+  범위
+    기능 목록
+    제외 항목
+  일정
+    1주차 설계`;
+
+/** 그림 블록(보기 split)을 슬래시 자리에 넣는다. 빈 문단이면 그 자리를 쓴다 */
+function insertPreviewBlock(e: Editor, r: Range, language: string, text: string) {
+  chainNoFocus(e, r).run();
+  const { $from } = e.state.selection;
+  const empty = $from.parent.content.size === 0;
+  const at = empty ? $from.before() : $from.after();
+  const range = empty ? { from: at, to: $from.after() } : at;
+  e.chain()
+    .insertContentAt(range, {
+      type: "codeBlock",
+      attrs: { language, view: "split" },
+      content: [{ type: "text", text }],
+    })
+    .run();
+}
 
 /**
  * 블록을 `/검색어` 자리에 넣는다 (EDIT-07, 어떤 문법 위치에서든 동작).
@@ -562,15 +619,133 @@ export const SLASH_ITEMS: SlashItem[] = [
       "jira",
       "confluence",
       "github",
-      "embed",
       "preview",
       // i18n-ignore — 한국어 검색 별칭
-      ..."링크 지라 컨플루언스 깃허브 임베드 미리보기".split(" "),
+      ..."링크 지라 컨플루언스 깃허브 미리보기".split(" "),
     ],
     run: (e, r, ctx) => {
       chainNoFocus(e, r).run();
       ctx.pickLink?.();
     },
+  },
+  {
+    id: "embed",
+    get title() {
+      return msg().editor.slash.items.embed.title;
+    },
+    get description() {
+      return msg().editor.slash.items.embed.description;
+    },
+    icon: Frame,
+    group: SLASH_GROUP.advanced,
+    // i18n-ignore — 한국어 검색 별칭 (영어 별칭과 함께 둔다)
+    keywords: [
+      "embed",
+      "iframe",
+      "youtube",
+      "map",
+      "maps",
+      "figma",
+      "video",
+      "google",
+      "spotify",
+      "vimeo",
+      // i18n-ignore — 한국어 검색 별칭
+      ..."임베드 유튜브 지도 영상 피그마 구글 스포티파이 웹".split(" "),
+    ],
+    run: (e, r, ctx) => {
+      chainNoFocus(e, r).run();
+      ctx.pickEmbed?.();
+    },
+  },
+  {
+    id: "mermaid",
+    get title() {
+      return msg().editor.slash.items.mermaid.title;
+    },
+    get description() {
+      return msg().editor.slash.items.mermaid.description;
+    },
+    icon: GitBranch,
+    group: SLASH_GROUP.advanced,
+    // i18n-ignore — 한국어 검색 별칭 (영어 별칭과 함께 둔다)
+    keywords: [
+      "mermaid",
+      "diagram",
+      "flowchart",
+      "sequence",
+      "gantt",
+      // i18n-ignore — 한국어 검색 별칭
+      ..."머메이드 다이어그램 순서도 시퀀스".split(" "),
+    ],
+    run: (e, r) => insertPreviewBlock(e, r, "mermaid", MERMAID_SAMPLE),
+  },
+  {
+    id: "erd",
+    get title() {
+      return msg().editor.slash.items.erd.title;
+    },
+    get description() {
+      return msg().editor.slash.items.erd.description;
+    },
+    icon: Database,
+    group: SLASH_GROUP.advanced,
+    // i18n-ignore — 한국어 검색 별칭 (영어 별칭과 함께 둔다)
+    keywords: [
+      "erd",
+      "ddl",
+      "sql",
+      "create table",
+      "schema",
+      "database",
+      "relation",
+      // i18n-ignore — 한국어 검색 별칭
+      ..."관계도".split(" "),
+    ],
+    run: (e, r) => insertPreviewBlock(e, r, "sql", ERD_SAMPLE),
+  },
+  {
+    id: "mindmap",
+    get title() {
+      return msg().editor.slash.items.mindmap.title;
+    },
+    get description() {
+      return msg().editor.slash.items.mindmap.description;
+    },
+    icon: Network,
+    group: SLASH_GROUP.advanced,
+    // i18n-ignore — 한국어 검색 별칭 (영어 별칭과 함께 둔다)
+    keywords: [
+      "mindmap",
+      "mind map",
+      "outline",
+      // i18n-ignore — 한국어 검색 별칭
+      ..."마인드맵 생각 정리".split(" "),
+    ],
+    run: (e, r) => insertPreviewBlock(e, r, "mindmap", MINDMAP_SAMPLE),
+  },
+  {
+    id: "chart",
+    get title() {
+      return msg().editor.slash.items.chart.title;
+    },
+    get description() {
+      return msg().editor.slash.items.chart.description;
+    },
+    icon: ChartColumn,
+    group: SLASH_GROUP.advanced,
+    // i18n-ignore — 한국어 검색 별칭 (영어 별칭과 함께 둔다)
+    keywords: [
+      "chart",
+      "graph",
+      "bar",
+      "line",
+      "pie",
+      "plot",
+      // i18n-ignore — 한국어 검색 별칭
+      ..."차트 그래프 막대 꺾은선 원형".split(" "),
+    ],
+    run: (e, r) => insertPreviewBlock(e, r, "chart", CHART_SAMPLE),
   },
   {
     id: "emoji",

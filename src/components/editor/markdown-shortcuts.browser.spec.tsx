@@ -110,7 +110,7 @@ describe("EDIT-10 블록 단축 입력", () => {
     ["> 인용", "blockquote{paragraph{인용}}"],
     [">> 토글", "details{detailsSummary{토글} detailsContent{paragraph{}}}"],
     ["::: 콜", "callout[emoji=💡,color=blue]{paragraph{콜}}"],
-    ["```ts ", "codeBlock[language=ts]{}"],
+    ["```ts ", "codeBlock[language=ts,view=code]{}"],
     ["$$$ ", "blockMath"],
   ])("맨 위에서 %j → %s", (typed, expected) => {
     expect(typeAt(CONTEXTS.top, typed)).toBe(expected);
@@ -126,14 +126,14 @@ describe("EDIT-10 블록 단축 입력", () => {
     ["listItem", "> 인용", "blockquote{paragraph{인용}}"],
     ["listItem", ">> 토글", "details{detailsSummary{토글} detailsContent{paragraph{}}}"],
     ["listItem", "::: 콜", "callout[emoji=💡,color=blue]{paragraph{콜}}"],
-    ["listItem", "```ts ", "codeBlock[language=ts]{}"],
+    ["listItem", "```ts ", "codeBlock[language=ts,view=code]{}"],
     ["listItem", "$$$ ", "blockMath"],
     ["listItem", "[ ] 할일", "taskList{taskItem{paragraph{할일}}}"],
     ["listItem", "1. 항목", "orderedList[start=1]{listItem{paragraph{항목}}}"],
     ["taskItem", "## 제목", "heading[level=2]{제목}"],
     ["taskItem", "- 항목", "bulletList{listItem{paragraph{항목}}}"],
     ["taskItem", ">> 토글", "details{detailsSummary{토글} detailsContent{paragraph{}}}"],
-    ["taskItem", "```ts ", "codeBlock[language=ts]{}"],
+    ["taskItem", "```ts ", "codeBlock[language=ts,view=code]{}"],
   ])("%s 안에서 %j → 목록 밖으로 빼서 %s", (ctx, typed, expected) => {
     expect(typeAt(CONTEXTS[ctx], typed)).toBe(expected);
   });
@@ -171,7 +171,7 @@ describe("EDIT-10 블록 단축 입력", () => {
   it.each([
     ["tableCell", "- 항목", "bulletList{listItem{paragraph{항목}}}"],
     ["tableCell", "> 인용", "blockquote{paragraph{인용}}"],
-    ["tableCell", "```ts ", "codeBlock[language=ts]{}"],
+    ["tableCell", "```ts ", "codeBlock[language=ts,view=code]{}"],
     ["column", "# 제목", "heading[level=1]{제목}"],
     ["column", "[x] 할일", "taskList{taskItem[checked=true]{paragraph{할일}}}"],
     ["column", ">> 토글", "details{detailsSummary{토글} detailsContent{paragraph{}}}"],

@@ -7,7 +7,7 @@ use std::io::Read;
 use std::time::Duration;
 
 use base64::Engine;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tauri::AppHandle;
 
@@ -212,18 +212,8 @@ pub fn parse_link_url(input: &str) -> Option<Target> {
         }
     }
 
-    if part(0) == Some("browse") {
-        if let Some(key) = part(1).filter(|k| is_issue_key(k)) {
-            return Some(Target::Jira {
-                host,
-                key: key.to_string(),
-            });
-        }
-    }
-    if part(0) == Some("jira") {
-        if let Some(key) = query("selectedIssue").filter(|k| is_issue_key(k)) {
-            return Some(Target::Jira { host, key });
-        }
+    if let Some(key) = jira_issue_key(&host, &parts, &query) {
+        return Some(Target::Jira { host, key });
     }
 
     if part(0) == Some("wiki") {
@@ -235,10 +225,15 @@ pub fn parse_link_url(input: &str) -> Option<Target> {
                 title_hint: None,
             });
         }
-        // /wiki/spaces/KEY/pages/12345/Title
+        // /wiki/spaces/KEY/pages/12345/Title · 편집 화면 /wiki/spaces/KEY/pages/edit-v2/12345
         if part(1) == Some("spaces") && part(3) == Some("pages") {
-            if let Some(id) = part(4).filter(|p| all_digits(p)) {
-                let title_hint = part(5)
+            let at = if matches!(part(4), Some("edit-v2" | "edit")) {
+                5
+            } else {
+                4
+            };
+            if let Some(id) = part(at).filter(|p| all_digits(p)) {
+                let title_hint = part(at + 1)
                     .map(|t| pct_decode(t).replace('+', " "))
                     .filter(|t| !t.is_empty());
                 return Some(Target::Confluence {
@@ -253,6 +248,51 @@ pub fn parse_link_url(input: &str) -> Option<Target> {
 
     let domain = host.strip_prefix("www.").unwrap_or(&host).to_string();
     Some(Target::Web { url, domain })
+}
+
+/// Jira 이슈 키를 URL에서 찾는다. 키는 대문자로 맞춘다. `src/lib/links/parse-url.ts`의 `jiraIssueKey`와 같은 규칙:
+/// - 어느 호스트든 `/browse/KEY-1`
+/// - Atlassian Cloud 호스트만 `?selectedIssue=` · `?issueKey=`, `…/issues/KEY-1`, 마지막 경로 조각이 키인 주소
+fn jira_issue_key(
+    host: &str,
+    parts: &[String],
+    query: &dyn Fn(&str) -> Option<String>,
+) -> Option<String> {
+    let as_key = |v: Option<&str>| v.map(str::to_ascii_uppercase).filter(|k| is_issue_key(k));
+    let part = |i: usize| parts.get(i).map(String::as_str);
+    if part(0) == Some("browse") {
+        if let Some(k) = as_key(part(1)) {
+            return Some(k);
+        }
+    }
+    let cloud = ["atlassian.net", "jira.com"]
+        .iter()
+        .any(|d| host == *d || host.ends_with(&format!(".{d}")));
+    let from_query = || {
+        ["selectedIssue", "issueKey"]
+            .iter()
+            .find_map(|name| as_key(query(name).as_deref()))
+    };
+    if !cloud {
+        // 자체 호스팅(Data Center): /jira/… · /secure/RapidBoard.jspa 의 쿼리만 본다
+        return if matches!(part(0), Some("jira") | Some("secure")) {
+            from_query()
+        } else {
+            None
+        };
+    }
+    if part(0) == Some("wiki") {
+        return None;
+    }
+    if let Some(k) = from_query() {
+        return Some(k);
+    }
+    if let Some(i) = parts.iter().position(|p| p == "issues" || p == "issue") {
+        if let Some(k) = as_key(part(i + 1)) {
+            return Some(k);
+        }
+    }
+    as_key(parts.last().map(String::as_str))
 }
 
 /// `^[A-Z][A-Z0-9_]+-\d+$`
@@ -780,11 +820,17 @@ fn fetch(app: &AppHandle, url: &str) -> std::result::Result<LinkSnapshot, Failur
         } => {
             let conn = connections::find_for_host(&list, ConnectionKind::Atlassian, &host)
                 .ok_or(Reason::Unauthorized)?;
-            let v = atlassian_get(
+            // 본문은 발췌에만 쓴다. 본문이 커서 응답이 한도(1MB)를 넘으면 본문 없이 다시 받는다 (제목 · 수정 시각만)
+            let v = match atlassian_get(
                 app,
                 conn,
                 &format!("/wiki/api/v2/pages/{page_id}?body-format=storage"),
-            )?;
+            ) {
+                Err(f) if f.reason == Reason::Invalid => {
+                    atlassian_get(app, conn, &format!("/wiki/api/v2/pages/{page_id}"))?
+                }
+                other => other?,
+            };
             confluence_snapshot(space.as_deref(), &v).ok_or(Failure::from(Reason::Invalid))
         }
         Target::GitHub {
@@ -845,16 +891,575 @@ pub async fn link_fetch(app: AppHandle, url: String) -> Result<LinkFetchResult> 
     .map_err(|e| StorageError::new("fetch_failed", e.to_string()))
 }
 
+// ---------------------------------------------------------------------------
+// 검색 (EDIT-41, external-links.md §2.4 · §6). `link_search` 커맨드
+// ---------------------------------------------------------------------------
+
+/// 검색 결과 최대 개수
+const SEARCH_MAX: usize = 10;
+const JQL_EMPTY: &str =
+    "assignee = currentUser() AND resolution = Unresolved ORDER BY updated DESC";
+/// 텍스트 검색어에서 따옴표·역슬래시와 함께 공백으로 바꾸는 JQL 예약 문자
+const JQL_RESERVED: &[char] = &[
+    '+', '-', '&', '|', '!', '(', ')', '{', '}', '[', ']', '^', '~', '*', '?', ':', '/',
+];
+
+/// 검색 대상 (`lib/storage`의 `LinkSearchSource`와 같은 값)
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SearchSource {
+    Jira,
+    GitHub,
+}
+
+/// 검색 결과 한 줄 (`LinkSearchItem`)
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LinkSearchItem {
+    pub url: String,
+    pub snapshot: LinkSnapshot,
+}
+
+/// `link_search` 결과. 실패도 오류가 아니라 `ok: false`와 사유로 돌려준다
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LinkSearchResult {
+    pub ok: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub items: Option<Vec<LinkSearchItem>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<Reason>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub retry_after: Option<u64>,
+}
+
+impl LinkSearchResult {
+    fn ok(items: Vec<LinkSearchItem>) -> Self {
+        Self {
+            ok: true,
+            items: Some(items),
+            reason: None,
+            retry_after: None,
+        }
+    }
+
+    fn fail(f: Failure) -> Self {
+        Self {
+            ok: false,
+            items: None,
+            reason: Some(f.reason),
+            retry_after: f.retry_after,
+        }
+    }
+}
+
+/// 검색어가 JQL인가: 비교 연산자(`!=`도 `=`에 포함)가 있거나 `order by`로 시작·포함
+fn is_jql(q: &str) -> bool {
+    if ["=", "~", "<", ">"].iter().any(|op| q.contains(op)) {
+        return true;
+    }
+    let lower = q.to_ascii_lowercase();
+    lower.starts_with("order by") || lower.contains(" order by ")
+}
+
+/// 텍스트 검색어를 JQL에 안전한 글자로 바꾼다 (따옴표 · 역슬래시 · 예약 문자 → 공백, 공백 줄이기)
+fn jql_text(q: &str) -> String {
+    q.chars()
+        .map(|c| {
+            if c == '"' || c == '\\' || JQL_RESERVED.contains(&c) {
+                ' '
+            } else {
+                c
+            }
+        })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// 검색어 → JQL (순수 함수)
+pub fn jql_for_query(query: &str) -> String {
+    let q = query.trim();
+    if q.is_empty() {
+        return JQL_EMPTY.to_string();
+    }
+    if is_jql(q) {
+        return q.to_string();
+    }
+    let t = jql_text(q);
+    if t.is_empty() {
+        return JQL_EMPTY.to_string();
+    }
+    format!(r#"(summary ~ "{t}*" OR text ~ "{t}") ORDER BY updated DESC"#)
+}
+
+/// 검색어가 이슈 키 모양이면 대문자 키 (`proj-12` → `PROJ-12`)
+fn issue_key_of(query: &str) -> Option<String> {
+    let up = query.trim().to_ascii_uppercase();
+    is_issue_key(&up).then_some(up)
+}
+
+/// 쿼리 문자열 (`+`는 공백, 나머지는 퍼센트 인코딩)
+fn query_string(params: &[(&str, &str)]) -> String {
+    let mut s = url::form_urlencoded::Serializer::new(String::new());
+    for (k, v) in params {
+        s.append_pair(k, v);
+    }
+    s.finish()
+}
+
+/// Jira 검색 응답의 `issues[]` 한 건 → (키, 항목). 키가 없으면 건너뛴다
+fn jira_item(site: &str, v: &Value) -> Option<(String, LinkSearchItem)> {
+    let key = v["key"].as_str()?;
+    let snapshot = jira_snapshot(key, v);
+    Some((
+        key.to_string(),
+        LinkSearchItem {
+            url: format!("{site}/browse/{key}"),
+            snapshot,
+        },
+    ))
+}
+
+/// Jira 검색 응답 전체 → (키, 항목) 목록 (테스트 대상)
+fn jira_hits(
+    site: &str,
+    body: &Value,
+) -> std::result::Result<Vec<(String, LinkSearchItem)>, Failure> {
+    let issues = body["issues"]
+        .as_array()
+        .ok_or(Failure::from(Reason::Invalid))?;
+    Ok(issues.iter().filter_map(|v| jira_item(site, v)).collect())
+}
+
+/// 키 기준으로 중복을 거르고 최대 개수로 자른다 (앞에 온 것이 이긴다)
+fn dedupe_hits(hits: Vec<(String, LinkSearchItem)>) -> Vec<LinkSearchItem> {
+    let mut seen = std::collections::HashSet::new();
+    hits.into_iter()
+        .filter(|(key, _)| seen.insert(key.clone()))
+        .map(|(_, item)| item)
+        .take(SEARCH_MAX)
+        .collect()
+}
+
+/// GitHub 검색 계획 (순수 함수 결과)
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GitHubPlan {
+    /// `owner/repo#N`: 항목 하나를 직접 가져온다
+    Direct {
+        owner: String,
+        repo: String,
+        number: u64,
+    },
+    /// 검색 API의 `q`
+    Search(String),
+}
+
+/// `owner/repo` 한 토큰을 나눈다 (이름 규칙 검사 포함)
+fn split_repo(s: &str) -> Option<(&str, &str)> {
+    let (owner, repo) = s.split_once('/')?;
+    (valid_github_name(owner) && valid_github_name(repo)).then_some((owner, repo))
+}
+
+/// 한정자 모양 토큰이 있나: `word:` 뒤에 값이 붙은 것 (`repo:`, `is:`, `org:` …)
+fn has_qualifier(q: &str) -> bool {
+    q.split_whitespace().any(|tok| {
+        tok.split_once(':').is_some_and(|(name, rest)| {
+            !name.is_empty()
+                && !rest.is_empty()
+                && name
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+        })
+    })
+}
+
+/// GitHub 검색어 → 계획 (순수 함수)
+pub fn github_plan(query: &str) -> GitHubPlan {
+    let q = query.trim();
+    if q.is_empty() {
+        return GitHubPlan::Search("involves:@me".to_string());
+    }
+    if let Some((repo_part, num)) = q.split_once('#') {
+        if let Some((owner, repo)) = split_repo(repo_part) {
+            if all_digits(num) {
+                if let Ok(number) = num.parse::<u64>() {
+                    return GitHubPlan::Direct {
+                        owner: owner.to_string(),
+                        repo: repo.to_string(),
+                        number,
+                    };
+                }
+            }
+        }
+    }
+    if let Some((first, rest)) = q.split_once(char::is_whitespace) {
+        let rest = rest.trim();
+        if !rest.is_empty() && split_repo(first).is_some() {
+            return GitHubPlan::Search(format!("repo:{first} {rest}"));
+        }
+    }
+    if has_qualifier(q) {
+        return GitHubPlan::Search(q.to_string());
+    }
+    GitHubPlan::Search(format!("{q} involves:@me"))
+}
+
+/// GitHub 항목 하나 (저장소는 `repository_url`에서 읽는다). 모양이 어긋나면 `None` (테스트 대상)
+fn github_item(v: &Value) -> Option<LinkSearchItem> {
+    let (owner, repo) = v["repository_url"]
+        .as_str()?
+        .strip_prefix("https://api.github.com/repos/")?
+        .split_once('/')?;
+    let number = v["number"].as_u64()?;
+    let url = v["html_url"]
+        .as_str()
+        .filter(|u| u.starts_with("https://"))?
+        .to_string();
+    let snapshot = github_snapshot(owner, repo, number, v)?;
+    Some(LinkSearchItem { url, snapshot })
+}
+
+/// GitHub `GET` (토큰은 `api.github.com`으로만 보낸다)
+fn github_get(url: &str, token: &str) -> std::result::Result<Value, Failure> {
+    let auth = format!("Bearer {token}");
+    get_json(
+        url,
+        &[
+            ("Accept", "application/vnd.github+json"),
+            ("X-GitHub-Api-Version", "2022-11-28"),
+            ("Authorization", auth.as_str()),
+        ],
+    )
+}
+
+fn github_search(token: &str, query: &str) -> std::result::Result<Vec<LinkSearchItem>, Failure> {
+    match github_plan(query) {
+        GitHubPlan::Direct {
+            owner,
+            repo,
+            number,
+        } => {
+            let url = format!("https://api.github.com/repos/{owner}/{repo}/issues/{number}");
+            match github_get(&url, token) {
+                Ok(v) => Ok(github_item(&v).into_iter().collect()),
+                Err(f) if f.reason == Reason::NotFound => Ok(Vec::new()),
+                Err(f) => Err(f),
+            }
+        }
+        GitHubPlan::Search(q) => {
+            let qs = query_string(&[
+                ("q", q.as_str()),
+                ("per_page", "10"),
+                ("sort", "updated"),
+                ("order", "desc"),
+            ]);
+            let v = github_get(&format!("https://api.github.com/search/issues?{qs}"), token)?;
+            let items = v["items"]
+                .as_array()
+                .ok_or(Failure::from(Reason::Invalid))?;
+            Ok(items
+                .iter()
+                .filter_map(github_item)
+                .take(SEARCH_MAX)
+                .collect())
+        }
+    }
+}
+
+fn jira_search(
+    app: &AppHandle,
+    conn: &Connection,
+    query: &str,
+) -> std::result::Result<Vec<LinkSearchItem>, Failure> {
+    let site = conn.site.as_deref().ok_or(Reason::Invalid)?;
+    // Cloud(이메일 있음)는 v3, Data Center(Bearer)는 v2
+    let ver = if conn.email.is_some() { "3" } else { "2" };
+    let mut hits = Vec::new();
+    // 키 모양이면 그 항목을 맨 위에. 없으면 건너뛴다
+    if let Some(key) = issue_key_of(query) {
+        match atlassian_get(
+            app,
+            conn,
+            &format!("/rest/api/{ver}/issue/{key}?fields={JIRA_FIELDS}"),
+        ) {
+            Ok(v) => hits.extend(jira_item(site, &v)),
+            Err(f) if f.reason == Reason::NotFound => {}
+            Err(f) => return Err(f),
+        }
+    }
+    let jql = jql_for_query(query);
+    let max = SEARCH_MAX.to_string();
+    let qs = query_string(&[
+        ("jql", jql.as_str()),
+        ("fields", JIRA_FIELDS),
+        ("maxResults", max.as_str()),
+    ]);
+    let body = if conn.email.is_some() {
+        match atlassian_get(app, conn, &format!("/rest/api/3/search/jql?{qs}")) {
+            Err(f) if f.reason == Reason::NotFound => {
+                atlassian_get(app, conn, &format!("/rest/api/3/search?{qs}"))?
+            }
+            other => other?,
+        }
+    } else {
+        atlassian_get(app, conn, &format!("/rest/api/2/search?{qs}"))?
+    };
+    hits.extend(jira_hits(site, &body)?);
+    Ok(dedupe_hits(hits))
+}
+
+/// 연결을 고른 뒤 검색한다. 연결이 없으면 요청하지 않고 `unauthorized`
+fn search(
+    app: &AppHandle,
+    source: SearchSource,
+    query: &str,
+) -> std::result::Result<Vec<LinkSearchItem>, Failure> {
+    let list = connections::read_list(app).map_err(|_| Failure::from(Reason::Invalid))?;
+    match source {
+        SearchSource::Jira => {
+            let conn = list
+                .iter()
+                .find(|c| c.kind == ConnectionKind::Atlassian)
+                .ok_or(Reason::Unauthorized)?;
+            jira_search(app, conn, query)
+        }
+        SearchSource::GitHub => {
+            let conn = list
+                .iter()
+                .find(|c| c.kind == ConnectionKind::GitHub)
+                .ok_or(Reason::Unauthorized)?;
+            let token = connections::token_get(app, &conn.id)
+                .ok()
+                .flatten()
+                .ok_or(Reason::Unauthorized)?;
+            github_search(&token, query)
+        }
+    }
+}
+
+/// 외부 항목을 검색한다 (EDIT-41). 실패도 `ok: false`와 사유로 돌려준다
+#[tauri::command]
+pub async fn link_search(
+    app: AppHandle,
+    source: SearchSource,
+    query: String,
+) -> Result<LinkSearchResult> {
+    tauri::async_runtime::spawn_blocking(move || match search(&app, source, &query) {
+        Ok(items) => LinkSearchResult::ok(items),
+        Err(f) => LinkSearchResult::fail(f),
+    })
+    .await
+    .map_err(|e| StorageError::new("search_failed", e.to_string()))
+}
+
+#[cfg(test)]
+mod search_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn jql_empty_or_reserved_only_uses_default() {
+        assert_eq!(jql_for_query(""), JQL_EMPTY);
+        assert_eq!(jql_for_query("   "), JQL_EMPTY);
+        assert_eq!(jql_for_query("+-()"), JQL_EMPTY);
+    }
+
+    #[test]
+    fn jql_text_strips_quotes_and_reserved_chars() {
+        assert_eq!(
+            jql_for_query(r#"fix "login" (bug) C++ a/b"#),
+            r#"(summary ~ "fix login bug C a b*" OR text ~ "fix login bug C a b") ORDER BY updated DESC"#
+        );
+        assert_eq!(
+            jql_for_query(r"a\b"),
+            r#"(summary ~ "a b*" OR text ~ "a b") ORDER BY updated DESC"#
+        );
+    }
+
+    #[test]
+    fn jql_operators_and_order_by_pass_through() {
+        for q in [
+            "assignee = currentUser()",
+            "status != Done",
+            "priority > High",
+            "project = ABC ORDER BY created",
+            "order by updated",
+            "Order By key",
+        ] {
+            assert_eq!(jql_for_query(q), q);
+        }
+    }
+
+    #[test]
+    fn issue_key_detection() {
+        assert_eq!(issue_key_of("  proj-12 ").as_deref(), Some("PROJ-12"));
+        assert_eq!(issue_key_of("AB_C-1").as_deref(), Some("AB_C-1"));
+        assert_eq!(issue_key_of("A-1"), None);
+        assert_eq!(issue_key_of("login bug"), None);
+        assert_eq!(issue_key_of("PROJ-12 bug"), None);
+    }
+
+    #[test]
+    fn github_plan_covers_five_forms() {
+        assert_eq!(github_plan(""), GitHubPlan::Search("involves:@me".into()));
+        assert_eq!(
+            github_plan(" acme/app#42 "),
+            GitHubPlan::Direct {
+                owner: "acme".into(),
+                repo: "app".into(),
+                number: 42
+            }
+        );
+        assert_eq!(
+            github_plan("acme/app login bug"),
+            GitHubPlan::Search("repo:acme/app login bug".into())
+        );
+        assert_eq!(
+            github_plan("repo:acme/app is:open"),
+            GitHubPlan::Search("repo:acme/app is:open".into())
+        );
+        assert_eq!(
+            github_plan("login bug"),
+            GitHubPlan::Search("login bug involves:@me".into())
+        );
+    }
+
+    #[test]
+    fn jira_search_response_maps_to_items() {
+        let body = json!({
+            "issues": [
+                {
+                    "key": "ABC-7",
+                    "fields": {
+                        "summary": "로그인 버그",
+                        "status": { "name": "In Progress" },
+                        "issuetype": { "name": "Bug" },
+                        "priority": { "name": "High" },
+                        "project": { "key": "ABC" },
+                        "updated": "2026-12-01T10:00:00.000+0900"
+                    }
+                },
+                { "summary": "no key, skipped" }
+            ]
+        });
+        let hits = jira_hits("https://acme.atlassian.net", &body).unwrap();
+        assert_eq!(hits.len(), 1);
+        let (key, item) = &hits[0];
+        assert_eq!(key, "ABC-7");
+        assert_eq!(item.url, "https://acme.atlassian.net/browse/ABC-7");
+        let snap = serde_json::to_value(&item.snapshot).unwrap();
+        assert_eq!(snap["provider"], "jira");
+        assert_eq!(snap["key"], "ABC-7");
+        assert_eq!(snap["summary"], "로그인 버그");
+    }
+
+    #[test]
+    fn dedupe_keeps_first_occurrence() {
+        let body = json!({ "issues": [
+            { "key": "ABC-1", "fields": { "summary": "first" } },
+            { "key": "ABC-1", "fields": { "summary": "second" } }
+        ] });
+        let items = dedupe_hits(jira_hits("https://x.atlassian.net", &body).unwrap());
+        assert_eq!(items.len(), 1);
+        let snap = serde_json::to_value(&items[0].snapshot).unwrap();
+        assert_eq!(snap["summary"], "first");
+    }
+
+    #[test]
+    fn github_search_response_maps_to_items() {
+        let v = json!({
+            "html_url": "https://github.com/acme/app/pull/9",
+            "number": 9,
+            "title": "Fix login",
+            "state": "closed",
+            "pull_request": { "merged_at": "2026-12-02T00:00:00Z" },
+            "user": { "login": "hong" },
+            "updated_at": "2026-12-02T00:00:00Z",
+            "repository_url": "https://api.github.com/repos/acme/app"
+        });
+        let item = github_item(&v).unwrap();
+        assert_eq!(item.url, "https://github.com/acme/app/pull/9");
+        let snap = serde_json::to_value(&item.snapshot).unwrap();
+        assert_eq!(snap["provider"], "github");
+        assert_eq!(snap["repo"], "acme/app");
+        assert_eq!(snap["kind"], "pull");
+        assert_eq!(snap["state"], "merged");
+        assert!(github_item(&json!({ "number": 1 })).is_none());
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn jira_data_center_reads_only_selected_issue_under_jira_or_secure() {
+        let key = |u: &str| match parse_link_url(u) {
+            Some(Target::Jira { key, .. }) => Some(key),
+            _ => None,
+        };
+        let dc = "https://jira.example.com";
+        assert_eq!(
+            key(&format!(
+                "{dc}/jira/software/projects/AB/boards/1?selectedIssue=AB-12"
+            ))
+            .as_deref(),
+            Some("AB-12")
+        );
+        assert_eq!(
+            key(&format!("{dc}/secure/RapidBoard.jspa?issueKey=ab-13")).as_deref(),
+            Some("AB-13")
+        );
+        assert_eq!(key(&format!("{dc}/issues/AB-14")), None);
+        assert_eq!(key(&format!("{dc}/other/page?selectedIssue=AB-15")), None);
+    }
 
     fn jira_target(url: &str) -> Option<(String, String)> {
         match parse_link_url(url)? {
             Target::Jira { host, key } => Some((host, key)),
             _ => None,
         }
+    }
+
+    #[test]
+    fn jira_keys_from_navigator_queue_and_lowercase_urls() {
+        let key = |u: &str| match parse_link_url(u) {
+            Some(Target::Jira { key, .. }) => Some(key),
+            _ => None,
+        };
+        let at = |p: &str| key(&format!("https://acme.atlassian.net{p}"));
+        assert_eq!(
+            at("/jira/software/c/projects/NOTE/issues/NOTE-12?filter=allissues").as_deref(),
+            Some("NOTE-12")
+        );
+        assert_eq!(at("/issues/NOTE-13?jql=x").as_deref(), Some("NOTE-13"));
+        assert_eq!(
+            at("/jira/servicedesk/projects/HELP/queues/custom/1/HELP-4").as_deref(),
+            Some("HELP-4")
+        );
+        assert_eq!(
+            at("/secure/RapidBoard.jspa?rapidView=3&selectedIssue=NOTE-14").as_deref(),
+            Some("NOTE-14")
+        );
+        assert_eq!(at("/browse/note-15").as_deref(), Some("NOTE-15"));
+        assert_eq!(at("/jira/software/projects/NOTE/boards/3"), None);
+        assert_eq!(key("https://example.com/issues/AB-12"), None);
+        // Data Center: /browse만
+        assert_eq!(
+            key("https://jira.example.com/browse/AB-12").as_deref(),
+            Some("AB-12")
+        );
+    }
+
+    #[test]
+    fn confluence_edit_url_has_page_id() {
+        assert!(matches!(
+            parse_link_url("https://acme.atlassian.net/wiki/spaces/DOC/pages/edit-v2/98765"),
+            Some(Target::Confluence { page_id, .. }) if page_id == "98765"
+        ));
     }
 
     #[test]
@@ -869,13 +1474,13 @@ mod tests {
             ),
             Some(("acme.atlassian.net".into(), "PROJ-7".into()))
         );
-        // 소문자 키는 Jira 키가 아니다 → 웹
+        // 소문자 키도 열리는 주소다 → 대문자로 맞춘다. 키 모양이 아니면 웹
         assert_eq!(
             jira_target("https://acme.atlassian.net/browse/proj-1"),
-            None
+            Some(("acme.atlassian.net".into(), "PROJ-1".into()))
         );
         assert!(matches!(
-            parse_link_url("https://acme.atlassian.net/browse/proj-1"),
+            parse_link_url("https://acme.atlassian.net/browse/not_a_key"),
             Some(Target::Web { .. })
         ));
     }

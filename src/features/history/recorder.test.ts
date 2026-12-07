@@ -267,3 +267,54 @@ describe("fingerprint — 외부 링크 스냅숏 (external-links §4)", () => {
     );
   });
 });
+
+describe("fingerprint · 임베드와 코드 보기 (EDIT-46, embeds §4)", () => {
+  const withContent = (content: unknown) => ({ title: "t", icon: null, content }) as never;
+  const code = (view: string | null, text = "SELECT 1") => ({
+    type: "doc",
+    content: [
+      {
+        type: "codeBlock",
+        attrs: { language: "sql", view },
+        content: [{ type: "text", text }],
+      },
+    ],
+  });
+  const embed = (attrs: Record<string, unknown>) => ({
+    type: "doc",
+    content: [
+      {
+        type: "embed",
+        attrs: {
+          url: "https://vimeo.com/76979871",
+          provider: "vimeo",
+          title: null,
+          height: null,
+          ...attrs,
+        },
+      },
+    ],
+  });
+
+  it("코드 블록의 그림 보기만 바뀌면 같은 지문이다", () => {
+    expect(fingerprint(withContent(code("table")))).toBe(fingerprint(withContent(code("chart"))));
+  });
+
+  it("코드 글자가 바뀌면 다른 지문이다", () => {
+    expect(fingerprint(withContent(code("table")))).not.toBe(
+      fingerprint(withContent(code("table", "SELECT 2"))),
+    );
+  });
+
+  it("임베드의 제목과 높이만 바뀌면 같은 지문이다", () => {
+    expect(fingerprint(withContent(embed({ title: "A", height: 300 })))).toBe(
+      fingerprint(withContent(embed({ title: "B", height: null }))),
+    );
+  });
+
+  it("임베드의 주소가 바뀌면 다른 지문이다", () => {
+    expect(fingerprint(withContent(embed({})))).not.toBe(
+      fingerprint(withContent(embed({ url: "https://vimeo.com/1" }))),
+    );
+  });
+});

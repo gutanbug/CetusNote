@@ -730,3 +730,39 @@ describe("외부 링크 칩·카드 (external-links §7)", () => {
     ).toBe("<https://x/4>");
   });
 });
+
+describe("EDIT-46 · 임베드 · 미리보기 코드 블록 마크다운 (embeds §4)", () => {
+  const embedNode = (attrs: Record<string, unknown>) =>
+    ({
+      type: "embed",
+      attrs: {
+        url: "https://vimeo.com/76979871",
+        provider: "vimeo",
+        title: null,
+        height: null,
+        ...attrs,
+      },
+    }) as MdNode;
+
+  it("제목이 있으면 [제목](주소)", () => {
+    expect(doc(embedNode({ title: "발표 녹화" }))).toBe("[발표 녹화](https://vimeo.com/76979871)");
+  });
+
+  it("제목이 없으면 <주소>", () => {
+    expect(doc(embedNode({}))).toBe("<https://vimeo.com/76979871>");
+  });
+
+  it("제목의 ]는 이스케이프한다", () => {
+    expect(doc(embedNode({ title: "a]b" }))).toBe("[a\\]b](https://vimeo.com/76979871)");
+  });
+
+  it("미리보기 코드 블록은 언어 울타리를 남기고 그림 보기(view)는 새지 않는다", () => {
+    const md = doc({
+      type: "codeBlock",
+      attrs: { language: "mermaid", view: "split" },
+      content: [{ type: "text", text: "graph TD\nA-->B" }],
+    } as MdNode);
+    expect(md).toBe("```mermaid\ngraph TD\nA-->B\n```");
+    expect(md).not.toContain("split");
+  });
+});

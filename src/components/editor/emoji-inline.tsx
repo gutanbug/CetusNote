@@ -2,12 +2,15 @@ import { cn } from "@/lib/utils";
 import type { ShortcodeItem } from "@/lib/emoji/shortcodes";
 import * as React from "react";
 import { EmojiPicker, type PickedEmoji } from "@/components/ui/emoji-picker";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useMessages } from "@/lib/i18n";
 
 export type EmojiInlinePopoverProps = {
   /** 트리거 (보통 버튼). asChild로 감싼다 */
-  children: React.ReactNode;
+  /** 트리거 요소. `anchor`를 주면 없어도 된다 */
+  children?: React.ReactNode;
+  /** 화면 좌표로 자리를 잡는 가상 기준점 (캐럿 자리). DOM 요소가 아니라 변형된 조상의 영향을 받지 않는다 */
+  anchor?: React.RefObject<{ getBoundingClientRect: () => DOMRect }>;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   /** 고르면 호출된다. 본문에는 글자로 넣는다(노드 아님) — 넣는 일은 부르는 쪽이 한다 */
@@ -25,6 +28,7 @@ export type EmojiInlinePopoverProps = {
  */
 function EmojiInlinePopover({
   children,
+  anchor,
   open,
   onOpenChange,
   onSelect,
@@ -34,7 +38,11 @@ function EmojiInlinePopover({
   const m = useMessages();
   return (
     <Popover open={open} onOpenChange={onOpenChange}>
-      <PopoverTrigger asChild>{children}</PopoverTrigger>
+      {anchor ? (
+        <PopoverAnchor virtualRef={anchor} />
+      ) : (
+        <PopoverTrigger asChild>{children}</PopoverTrigger>
+      )}
       <PopoverContent
         aria-label={m.editor.emoji.insert}
         align="start"

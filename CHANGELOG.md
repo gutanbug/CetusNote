@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Web embeds: paste a YouTube, Vimeo, Figma, Google Docs or Maps, or Spotify link and choose 「Embed」 in the paste menu, or use the 「Embed」 slash command (EDIT-46). Pages load only after you click 「Load」; nothing is fetched before that. Any other `https` page can be embedded as a generic web frame, which may stay blank when the site refuses framing.
+- Code preview: code blocks in `mermaid`, `sql` (CREATE TABLE), and `mindmap` languages get a view switch (code, split, preview) that draws the block from its text. Mermaid is loaded only when a preview is first shown, and the diagram is redrawn when the theme changes. A failed render keeps the last good drawing and shows one error line (ED-CodePreview, EDIT-42)
+- Mermaid diagrams: the 「Mermaid diagram」 slash command inserts a flowchart example in split view. Rendering runs inside the app with strict security settings and makes no network requests (EDIT-42)
+- ERD from SQL: `CREATE TABLE` statements in MySQL and PostgreSQL syntax are drawn as an entity-relationship diagram with keys and foreign-key lines. Statements that cannot be read are counted in a notice (the 「ERD」 slash command, EDIT-43)
+- Mind map: an indented list in a `mindmap` block is drawn as a mind map. Indentation or `#` headings set the depth (the 「Mind map」 slash command, EDIT-44)
+- Charts: a `chart` block turns comma, tab, or table-style rows into a bar, line, area, or pie chart, with a screen-reader table and a summary label. The 「Chart」 slash command adds an example, and the table menu 「Make chart」 builds a chart block from the current table (EDIT-45)
+
+- External links: the 「External link」 slash command can now search instead of needing an address. The Jira tab finds issues by key, title, or JQL, and the GitHub tab finds issues and pull requests by title, `owner/repo#number`, or qualifiers such as `repo:`. An empty search lists your own items. The chosen item is inserted as a chip or card, already filled in. (EDIT-41)
+
+- Collections: records whose page has a checklist show its count (for example `2/4`) next to the title in the table and on board cards. The count turns to the accent colour when every item is done. (COLL-05)
+
+### Fixed
+
+- In the desktop app, pressing Enter right after typing Korean in a checklist item now starts a new to-do. Previously it added an empty line inside the same item, and a second Enter was needed. (EDIT-10)
+- The address box of the 「External link」 slash command (and the emoji picker) no longer opens at the bottom right when the editor sits inside a dialog or another transformed container. (EDIT-40)
+- More Jira addresses are recognized as issues: issue navigator and service desk queue addresses, older board addresses, and lowercase keys. Previously these became plain web links that showed the sign-in page title. Confluence edit-page addresses are recognized too. (EDIT-39, EDIT-40)
+- Large Confluence pages no longer fail to load: when the page body is too big, the card loads the title and update time without the excerpt. (EDIT-40)
+
 ## [0.1.8] - 2026-12-04
 
 ### Changed

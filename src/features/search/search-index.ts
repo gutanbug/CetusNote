@@ -35,6 +35,9 @@ export function docText(doc: unknown): string {
     // 외부 링크(§7): 스냅숏의 식별자 · 제목, 없으면 URL. 카드는 줄 하나
     else if (n.type === "linkChip") parts.push(linkNodeText(n.attrs));
     else if (n.type === "linkCard") parts.push(linkNodeText(n.attrs), "\n");
+    // 웹 임베드(EDIT-46): 제목과 주소로 찾는다
+    else if (n.type === "embed")
+      parts.push(String(n.attrs?.title ?? ""), String(n.attrs?.url ?? ""), "\n");
     // 파일 첨부는 파일 이름으로 찾는다 (EDIT-31~33)
     else if (n.type === "attachment") parts.push(String(n.attrs?.name ?? ""), "\n");
     n.content?.forEach(walk);

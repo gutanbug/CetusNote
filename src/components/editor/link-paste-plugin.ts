@@ -6,6 +6,7 @@ import { Plugin, PluginKey } from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
 import type { ResolvedPos } from "@tiptap/pm/model";
 import { parseLinkUrl } from "@/lib/links/parse-url";
+import { resolveEmbed } from "@/lib/embeds/providers";
 import { convertLinkMark } from "./link-nodes";
 import { PASTE_CHOICES, stepPasteMenuKey, type PasteChoice } from "./link-paste-menu";
 
@@ -40,8 +41,10 @@ export function cardAllowedAt($pos: ResolvedPos): boolean {
   return true;
 }
 
-function choicesAt($pos: ResolvedPos): PasteChoice[] {
-  return cardAllowedAt($pos) ? [...PASTE_CHOICES] : ["link", "chip"];
+/** 「카드」와 같은 자리 규칙을 따른다. 「임베드」는 알려진 서비스 주소에서만 더 붙는다 (embeds.md §3.3) */
+function choicesAt($pos: ResolvedPos, embeddable: boolean): PasteChoice[] {
+  if (!cardAllowedAt($pos)) return ["link", "chip"];
+  return PASTE_CHOICES.filter((c) => c !== "embed" || embeddable);
 }
 
 function close(view: EditorView) {
@@ -114,12 +117,13 @@ export const LinkPasteMenuExtension = Extension.create<{
             if (!linkType) return false;
             const from = $from.pos;
             const to = from + text.length;
+            const resolved = resolveEmbed(text);
             const open: LinkPasteState = {
               from,
               to,
               url: text,
               active: 0,
-              items: choicesAt($from),
+              items: choicesAt($from, resolved.ok && resolved.known),
             };
             const tr = state.tr
               .insertText(text, from)

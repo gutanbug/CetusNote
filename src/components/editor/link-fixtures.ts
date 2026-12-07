@@ -1,3 +1,4 @@
+import type { LinkSearchItem } from "@/lib/links/search";
 import type { LinkSnapshot } from "@/lib/links/types";
 
 // ED-LinkChip · ED-LinkCard 스토리 견본. 실제 노트에 붙일 법한 항목으로 쓴다. (i18n-ignore-file: 견본 데이터)
@@ -75,3 +76,40 @@ export const snapshots = {
     domain: "tiptap.dev",
   },
 } satisfies Record<string, LinkSnapshot>;
+
+/** ED-LinkInsert 검색 탭 견본 (EDIT-41) — 검색 결과 한 줄 = 주소 + 스냅숏 */
+export const searchItems = {
+  jira: [
+    { url: urls.jira, snapshot: snapshots.jira },
+    { url: urls.jiraBug, snapshot: snapshots.jiraBug },
+    {
+      url: "https://cetus.atlassian.net/browse/NOTE-160",
+      snapshot: {
+        provider: "jira",
+        key: "NOTE-160",
+        summary: "검색 탭에서 방향키로 결과 고르기",
+        issueType: "task",
+        status: { name: "할 일", category: "todo" },
+        assignee: "박지훈",
+        updated: minutesAgo(30),
+      },
+    },
+  ],
+  github: [
+    { url: urls.githubPr, snapshot: snapshots.githubPr },
+    { url: urls.githubIssue, snapshot: snapshots.githubIssue },
+    {
+      url: "https://github.com/cetus/cetus-note/pull/322",
+      snapshot: {
+        provider: "github",
+        kind: "pull",
+        repo: "cetus/cetus-note",
+        number: 322,
+        title: "fix(EDIT-41): clear stale search results",
+        state: "draft",
+        author: "doyun",
+        updated: minutesAgo(40),
+      },
+    },
+  ],
+} satisfies Record<"jira" | "github", LinkSearchItem[]>;

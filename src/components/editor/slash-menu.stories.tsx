@@ -187,9 +187,18 @@ const CHECK: Record<string, (e: Editor) => Promise<void> | void> = {
   subpage: (e) => expect(contains(e, "subpage"), "하위 페이지 블록").toBe(true),
   date: (e) => expect(contains(e, "dateChip"), "날짜 칩").toBe(true),
   // 주소 입력 팝오버가 열린다 (`/검색어`가 지워졌는지는 공통 검사가 본다)
+  mermaid: (e) => expect(codeBlockWith(e, "mermaid"), "Mermaid 블록").toBe(true),
+  erd: (e) => expect(codeBlockWith(e, "sql"), "ERD 블록").toBe(true),
+  mindmap: (e) => expect(codeBlockWith(e, "mindmap"), "마인드맵 블록").toBe(true),
+  chart: (e) => expect(codeBlockWith(e, "chart"), "차트 블록").toBe(true),
   externalLink: async () => {
     await waitFor(() =>
       expect(body().queryByRole("textbox", { name: LINK_URL_LABEL })).not.toBeNull(),
+    );
+  },
+  embed: async () => {
+    await waitFor(() =>
+      expect(body().queryByRole("textbox", { name: EMBED_INPUT_LABEL })).not.toBeNull(),
     );
   },
   dateTomorrow: (e) => expect(contains(e, "dateChip"), "내일 날짜 칩").toBe(true),
@@ -221,6 +230,17 @@ function expectColumns(e: Editor, count: number) {
 }
 
 /** 실패하면 어떤 경우인지 이름을 붙인다 */
+/** 해당 언어의 코드 블록이 보기 split으로 들어갔는지 (그림 블록 명령 검사) */
+function codeBlockWith(editor: Editor, language: string) {
+  let found = false;
+  editor.state.doc.descendants((n) => {
+    if (n.type.name === "codeBlock" && n.attrs.language === language && n.attrs.view === "split")
+      found = true;
+    return !found;
+  });
+  return found;
+}
+
 async function check(id: string, editor: Editor, label = id) {
   await waitFor(() => CHECK[id]!(editor)).catch((e: Error) =>
     Promise.reject(new Error(`[${label}] ${e.message}`)),
@@ -230,9 +250,12 @@ async function check(id: string, editor: Editor, label = id) {
 /** 실행 뒤 따로 뜬 창(멘션 제안 · 수식 편집)을 닫는다 */
 /** 외부 링크 주소 입력 칸 이름 */
 const LINK_URL_LABEL = "주소";
+/** 임베드 주소 입력 칸 이름 (ED-EmbedInsert) */
+const EMBED_INPUT_LABEL = "주소 또는 iframe 코드";
 
 async function closeSide(id: string) {
-  if (!["pageMention", "blockMath", "inlineMath", "emoji", "externalLink"].includes(id)) return;
+  if (!["pageMention", "blockMath", "inlineMath", "emoji", "externalLink", "embed"].includes(id))
+    return;
   await userEvent.keyboard("{Escape}");
   await waitFor(() => {
     expect(body().queryByRole("listbox", { name: "페이지 멘션" })).toBeNull();
@@ -254,7 +277,7 @@ const Full = () => (
   />
 );
 
-/** 27개 명령 전부 — 이름으로 찾아 ↓로 고르고 Enter. 선택 표시·aria-activedescendant·실행 결과·`/` 지움 */
+/** 30개 명령 전부 — 이름으로 찾아 ↓로 고르고 Enter. 선택 표시·aria-activedescendant·실행 결과·`/` 지움 */
 export const EveryCommandEnter: Story = {
   render: Full,
   play: async ({ canvasElement }) => {
@@ -283,7 +306,7 @@ export const EveryCommandEnter: Story = {
   },
 };
 
-/** 27개 명령 전부 — `/`만 쳐서 열린 전체 목록에서 마우스로 누른다. 포커스는 에디터에 남는다 */
+/** 30개 명령 전부 — `/`만 쳐서 열린 전체 목록에서 마우스로 누른다. 포커스는 에디터에 남는다 */
 export const EveryCommandClick: Story = {
   render: Full,
   play: async ({ canvasElement }) => {
@@ -298,7 +321,7 @@ export const EveryCommandClick: Story = {
       await check(item.id, editor);
       await expect(editor.state.doc.textContent, item.id).not.toContain("/");
       // 수식·이모지는 자기 창(편집 창·피커)으로 포커스가 간다. 닫힐 때 편집기로 돌아온다
-      if (!["blockMath", "inlineMath", "emoji", "externalLink"].includes(item.id))
+      if (!["blockMath", "inlineMath", "emoji", "externalLink", "embed"].includes(item.id))
         await expect(editor.view.hasFocus(), item.id).toBe(true);
       await closeSide(item.id);
     }

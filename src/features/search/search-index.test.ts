@@ -261,3 +261,23 @@ describe("외부 링크 글자 (external-links §7)", () => {
     expect(text).toBe("참고 NOTE-142 제목\nhttps://a/2\nhttps://a/3");
   });
 });
+
+describe("EDIT-46 · 임베드의 제목과 주소도 찾는다", () => {
+  it("임베드 제목과 주소로 찾는다", () => {
+    const idx = createSearchIndex();
+    const p = page("노트", [], {
+      content: {
+        type: "doc",
+        content: [
+          {
+            type: "embed",
+            attrs: { url: "https://vimeo.com/76979871", provider: "vimeo", title: "발표 녹화" },
+          },
+        ],
+      } as Page["content"],
+    });
+    idx.build([p]);
+    expect(idx.search("발표 녹화")).toHaveLength(1);
+    expect(idx.search("76979871")).toHaveLength(1);
+  });
+});

@@ -293,6 +293,11 @@
     white-space: pre;
     tab-size: 2;
   }
+  /* 나란히 보기에서는 코드가 줄바꿈된다(좁은 칸의 가로 스크롤 영역은 키보드로 닿지 않는다) */
+  & .sn-codeblock[data-view="split"] pre {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
   /* 문법 색: 프로토타입 .tok-* 와 같은 토큰 */
   & .hljs-keyword,
   & .hljs-selector-tag,

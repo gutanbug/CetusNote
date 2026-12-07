@@ -65,7 +65,8 @@ export function LinkCard({
     actions.onOpen ||
     actions.onCopyLink ||
     actions.onRefresh ||
-    (editable && (actions.onShowAsChip || actions.onShowAsLink || actions.onRemove)),
+    (editable &&
+      (actions.onShowAsChip || actions.onShowAsLink || actions.onShowAsEmbed || actions.onRemove)),
   );
 
   const card = (

@@ -10,7 +10,7 @@ import { IconButton } from "@/components/ui/icon-button";
 import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover";
 import { useMessages } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
-import { Copy, Ellipsis, Link2, PanelTop, RefreshCw, Trash } from "lucide-react";
+import { Copy, Ellipsis, Frame, Link2, PanelTop, RefreshCw, Trash } from "lucide-react";
 import * as React from "react";
 import { LinkChip, type LinkChipProps } from "./link-chip";
 import {
@@ -46,6 +46,7 @@ export function LinkHoverCard({
   onCopyLink,
   onShowAsCard,
   onShowAsLink,
+  onShowAsEmbed,
   onRemove,
 }: LinkHoverCardProps) {
   const meta = useLinkMeta({ url, snapshot, fetchedAt, state, now });
@@ -84,7 +85,9 @@ export function LinkHoverCard({
   } else if (state === "forbidden" || state === "notFound") {
     actions = openButton;
   } else if (state !== "loading") {
-    const hasMenu = Boolean(onCopyLink || onShowAsCard || onShowAsLink || onRemove);
+    const hasMenu = Boolean(
+      onCopyLink || onShowAsCard || onShowAsLink || onShowAsEmbed || onRemove,
+    );
     actions = (
       <>
         {openButton}
@@ -117,6 +120,11 @@ export function LinkHoverCard({
               {onShowAsCard ? (
                 <DropdownMenuItem icon={<PanelTop strokeWidth={1.5} />} onSelect={onShowAsCard}>
                   {t.asCard}
+                </DropdownMenuItem>
+              ) : null}
+              {onShowAsEmbed ? (
+                <DropdownMenuItem icon={<Frame strokeWidth={1.5} />} onSelect={onShowAsEmbed}>
+                  {t.asEmbed}
                 </DropdownMenuItem>
               ) : null}
               {onShowAsLink ? (
@@ -183,6 +191,7 @@ export function LinkChipWithPreview({
   onCopyLink,
   onShowAsCard,
   onShowAsLink,
+  onShowAsEmbed,
   onRemove,
   readOnly = false,
   refreshing = false,
@@ -318,6 +327,7 @@ export function LinkChipWithPreview({
           onCopyLink={onCopyLink}
           onShowAsCard={after(onShowAsCard)}
           onShowAsLink={after(onShowAsLink)}
+          onShowAsEmbed={after(onShowAsEmbed)}
           onRemove={after(onRemove)}
         />
       </PopoverContent>

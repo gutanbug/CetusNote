@@ -55,6 +55,9 @@ export const CODE_LANGUAGES: { value: string; label: string }[] = [
   { value: "vbnet", label: "VB.NET" },
   { value: "wasm", label: "WebAssembly" },
   { value: "python-repl", label: "Python REPL" },
+  { value: "mermaid", label: "Mermaid" },
+  { value: "mindmap", label: "Mindmap" },
+  { value: "chart", label: "Chart" },
   {
     value: "php-template",
     get label() {

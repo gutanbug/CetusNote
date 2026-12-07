@@ -6,6 +6,7 @@ import {
   BetweenHorizontalStart,
   BetweenVerticalEnd,
   BetweenVerticalStart,
+  ChartColumn,
   Columns2,
   Grid2x2X,
   PanelLeft,
@@ -21,6 +22,7 @@ import { popoverSurface } from "@/components/ui/styles";
 import { toast } from "@/components/ui/toast";
 import { cn } from "@/lib/utils";
 import { currentTableElement, floatingBounds } from "./floating-bounds";
+import { insertChartFromTable } from "./table-chart";
 import { useEditorDom } from "./use-editor-dom";
 import { useMessages } from "@/lib/i18n";
 
@@ -147,6 +149,13 @@ export function TableMenu({ editor }: { editor: Editor }) {
         label: m.editor.table.splitCell,
         icon: <TableCellsSplit {...ic} />,
         run: () => c().splitCell().run(),
+      },
+    ],
+    [
+      {
+        label: m.editor.table.toChart,
+        icon: <ChartColumn {...ic} />,
+        run: () => insertChartFromTable(editor),
       },
     ],
     [

@@ -109,6 +109,15 @@ let assetHref: ((src: string) => string) | undefined;
  * 마크 경계의 공백은 기호 바깥으로 뺀다(`** 굵게**`는 굵게로 읽히지 않으므로).
  */
 /** 링크 칩·카드 한 개의 마크다운 (§7). url이 없으면 빈 글 */
+/** 웹 임베드 (EDIT-46, embeds §4): [제목](주소). 제목이 없으면 <주소> */
+function embedMd(node: MdNode): string {
+  const url = String(node.attrs?.url ?? "");
+  if (!url) return "";
+  const title = String(node.attrs?.title ?? "").trim();
+  if (!title) return `<${url}>`;
+  return `[${escapeText(title)}](${url})`;
+}
+
 function linkMd(node: MdNode): string {
   const url = String(node.attrs?.url ?? "");
   return url ? linkToMarkdown(url, linkSnapshotOf(node.attrs?.snapshot)) : "";
@@ -363,6 +372,8 @@ function block(node: MdNode): string {
     case "linkCard":
       // 카드는 줄 하나짜리 문단으로 (§7)
       return linkMd(node);
+    case "embed":
+      return embedMd(node);
     default:
       // 모르는 블록(이후 버전의 블록 등): 안쪽 내용만 살린다
       return node.content ? blocks(node.content) : "";

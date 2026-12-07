@@ -17,13 +17,19 @@ export const systemClock: HistoryClock = {
 };
 
 /**
- * 외부 링크 칩·카드의 스냅숏 · 가져온 시각은 "내용이 바뀜"으로 치지 않는다 (external-links §4).
- * JSON 직렬화 대치 함수: 해당 노드의 두 속성만 null로 본다.
+ * 내용이 아닌 속성은 "내용이 바뀜"으로 치지 않는다. JSON 직렬화 대치 함수로 해당 속성만 null로 본다.
+ * - 외부 링크 칩·카드의 스냅숏 · 가져온 시각 (external-links §4)
+ * - 코드 블록의 그림 보기(`view`) — 글자가 같으면 보기만 바꿔도 버전이 늘지 않는다 (embeds §4)
  */
 function volatileLinkAttrs(_key: string, value: unknown): unknown {
   if (!value || typeof value !== "object") return value;
   const node = value as { type?: unknown; attrs?: Record<string, unknown> };
-  if ((node.type !== "linkChip" && node.type !== "linkCard") || !node.attrs) return value;
+  if (!node.attrs) return value;
+  if (node.type === "codeBlock") return { ...node, attrs: { ...node.attrs, view: null } };
+  // 웹 임베드(EDIT-46): 주소와 서비스만 비교한다. 제목 · 높이 · 불러온 상태는 버전을 늘리지 않는다
+  if (node.type === "embed")
+    return { ...node, attrs: { url: node.attrs.url, provider: node.attrs.provider } };
+  if (node.type !== "linkChip" && node.type !== "linkCard") return value;
   return { ...node, attrs: { ...node.attrs, snapshot: null, fetchedAt: null } };
 }
 

@@ -1212,6 +1212,7 @@ fn render_block(node: &Value) -> String {
         }
         "blockMath" => format!("$$\n{}\n$$", str_attr(node, "latex").unwrap_or("")),
         "linkCard" => link_markdown(node),
+        "embed" => embed_markdown(node),
         "attachment" => {
             let name = str_attr(node, "name")
                 .filter(|n| !n.is_empty())
@@ -1293,6 +1294,19 @@ fn prefix_lines(text: &str, first: &str, rest: &str) -> String {
         })
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// 웹 임베드 (EDIT-46, embeds §4): `[제목](주소)`, 제목이 없으면 `<주소>`. 제목은 TS `embedMd`처럼 글자 이스케이프
+fn embed_markdown(node: &Value) -> String {
+    let url = str_attr(node, "url").unwrap_or("");
+    if url.is_empty() {
+        return String::new();
+    }
+    let title = str_attr(node, "title").unwrap_or("").trim();
+    if title.is_empty() {
+        return format!("<{url}>");
+    }
+    format!("[{}]({url})", escape_text(title))
 }
 
 /// 외부 링크 칩·카드 한 개 (external-links §7). TS `linkToMarkdown`과 같은 결과여야 한다:
@@ -1423,7 +1437,8 @@ fn code_span(text: &str) -> String {
 fn escape_text(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
-        if "\\*_`[]~".contains(c) {
+        // TS `escapeText`(`/[\\`*_[\]~$<]/g`)와 같은 글자 집합
+        if "\\*_`[]~$<".contains(c) {
             out.push('\\');
         }
         out.push(c);
@@ -2333,6 +2348,37 @@ mod ref_tests {
         assert_eq!(
             render(json!({ "type": "paragraph", "content": [string_attr] })),
             "[o/r#12 고침](https://g.h/i/1)"
+        );
+    }
+}
+
+#[cfg(test)]
+mod embed_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn embed_is_title_and_url_or_bare_url() {
+        let titled = json!({ "type": "embed", "attrs": {
+            "url": "https://www.youtube.com/watch?v=abc", "provider": "youtube",
+            "title": "Demo [v2]", "height": null } });
+        assert_eq!(
+            embed_markdown(&titled),
+            "[Demo \\[v2\\]](https://www.youtube.com/watch?v=abc)"
+        );
+        let bare = json!({ "type": "embed", "attrs": {
+            "url": "https://example.com/x", "provider": "web", "title": null, "height": null } });
+        assert_eq!(embed_markdown(&bare), "<https://example.com/x>");
+    }
+
+    #[test]
+    fn embed_title_escapes_like_ts_embed_md() {
+        let node = json!({ "type": "embed", "attrs": {
+            "url": "https://example.com/v", "provider": "web",
+            "title": "a*b_[c]`d` $x <y>", "height": null } });
+        assert_eq!(
+            embed_markdown(&node),
+            "[a\\*b\\_\\[c\\]\\`d\\` \\$x \\<y>](https://example.com/v)"
         );
     }
 }

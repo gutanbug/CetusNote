@@ -537,3 +537,67 @@ describe("외부 링크 메모리 구현 (ADR-032 미리보기 규칙)", () => {
     expect(r).toEqual({ ok: false, reason: "invalid" });
   });
 });
+
+describe("외부 항목 검색 메모리 구현 (EDIT-41)", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  async function settle<T>(p: Promise<T>): Promise<T> {
+    await vi.advanceTimersByTimeAsync(1000);
+    return p;
+  }
+
+  it("연결이 없으면 Jira·GitHub 모두 unauthorized다", async () => {
+    const s = createMemoryStorage();
+    expect(await settle(s.searchLinks("jira", "로그인"))).toEqual({
+      ok: false,
+      reason: "unauthorized",
+    });
+    expect(await settle(s.searchLinks("github", "로그인"))).toEqual({
+      ok: false,
+      reason: "unauthorized",
+    });
+  });
+
+  it("Atlassian 연결이 있으면 Jira 결과를 연결 호스트의 주소로 돌려준다", async () => {
+    const s = createMemoryStorage();
+    await settle(
+      s.saveConnection({
+        kind: "atlassian",
+        site: "https://acme.atlassian.net/",
+        email: "a@b.c",
+        token: "t",
+      }),
+    );
+    const r = await settle(s.searchLinks("jira", "로그인"));
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.items.length).toBeGreaterThan(0);
+    expect(r.items.length).toBeLessThanOrEqual(10);
+    for (const item of r.items) {
+      expect(item.url.startsWith("https://acme.atlassian.net/browse/")).toBe(true);
+    }
+    expect(r.items.every((i) => i.snapshot.provider === "jira")).toBe(true);
+    const keyed = await settle(s.searchLinks("jira", "cet-115"));
+    expect(keyed.ok && keyed.items.map((i) => i.url)).toEqual([
+      "https://acme.atlassian.net/browse/CET-115",
+    ]);
+    const bang = await settle(s.searchLinks("jira", "status = Done !!"));
+    expect(bang).toEqual({ ok: false, reason: "invalid" });
+  });
+
+  it("GitHub 연결이 있으면 제목으로 거른 결과를 돌려주고, 검색어 error는 network다", async () => {
+    const s = createMemoryStorage();
+    await settle(s.saveConnection({ kind: "github", token: "t" }));
+    const r = await settle(s.searchLinks("github", "Tiptap"));
+    expect(r.ok && r.items.map((i) => i.url)).toEqual([
+      "https://github.com/acme/notes-app/pull/41",
+    ]);
+    const all = await settle(s.searchLinks("github", ""));
+    expect(all.ok && all.items.length).toBe(5);
+    expect(await settle(s.searchLinks("github", "error"))).toEqual({
+      ok: false,
+      reason: "network",
+    });
+  });
+});

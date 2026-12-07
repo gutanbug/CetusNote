@@ -123,3 +123,44 @@ describe("matching helpers", () => {
     expect(connectRequestFor(GH)).toEqual({ kind: "github" });
   });
 });
+
+describe("EDIT-41 · 검색 출처 연결 표시 · 연결하기 (external-links §5)", () => {
+  it("목록을 아직 읽지 않았으면 두 출처를 연결된 것으로 보고, searchSources는 읽기를 시작하지 않는다", async () => {
+    const { hub } = setup();
+    expect(hub.connections.getState().loaded).toBe(false);
+    const sources = hub.host.searchSources!();
+    expect(sources).toEqual([
+      { source: "jira", connected: true },
+      { source: "github", connected: true },
+    ]);
+    expect(hub.connections.getState().loaded).toBe(false);
+    // 팝오버를 열 때 warmSearch가 읽기를 시작한다
+    hub.host.warmSearch!();
+    await vi.waitFor(() => expect(hub.connections.getState().loaded).toBe(true));
+  });
+
+  it("읽은 뒤에는 저장된 연결만 연결됨으로 보인다", async () => {
+    const { hub } = setup();
+    await hub.connections.getState().load();
+    expect(hub.host.searchSources!()).toEqual([
+      { source: "jira", connected: false },
+      { source: "github", connected: false },
+    ]);
+    await hub.connections.getState().save({ ...atlassian, token: "ok" });
+    expect(hub.host.searchSources!()).toEqual([
+      { source: "jira", connected: true },
+      { source: "github", connected: false },
+    ]);
+  });
+
+  it("연결하기는 출처에 맞는 종류로 설정을 열고, Jira는 atlassian 요청을 남긴다", () => {
+    const { hub, openSettings } = setup();
+    hub.host.connectSource!("jira");
+    expect(hub.connections.getState().pending?.kind).toBe("atlassian");
+    expect(openSettings).toHaveBeenCalledTimes(1);
+
+    hub.host.connectSource!("github");
+    expect(hub.connections.getState().pending?.kind).toBe("github");
+    expect(openSettings).toHaveBeenCalledTimes(2);
+  });
+});

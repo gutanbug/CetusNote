@@ -10,6 +10,7 @@ import {
   CloudOff,
   Copy,
   ExternalLink,
+  Frame,
   Link2,
   RectangleHorizontal,
   RefreshCw,
@@ -31,6 +32,8 @@ export type LinkCardActions = {
   onShowAsCard?: () => void;
   /** 일반 링크 글자로 바꾸기 */
   onShowAsLink?: () => void;
+  /** 임베드로 바꾸기 — 알려진 서비스 주소이고 자리가 맞을 때만 준다 (embeds.md §3.3) */
+  onShowAsEmbed?: () => void;
   onRemove?: () => void;
 };
 
@@ -181,7 +184,8 @@ type MenuProps = {
 /** 카드 ⋯ 메뉴와 우클릭 메뉴의 항목 (표시 형태 항목은 editable일 때만) */
 export function LinkMenuItems({ Item, Separator, actions, editable }: MenuProps) {
   const t = useMessages().editor.linkPreview;
-  const viewGroup = editable && (actions.onShowAsChip || actions.onShowAsLink);
+  const viewGroup =
+    editable && (actions.onShowAsChip || actions.onShowAsLink || actions.onShowAsEmbed);
   return (
     <>
       {actions.onOpen && (
@@ -203,6 +207,11 @@ export function LinkMenuItems({ Item, Separator, actions, editable }: MenuProps)
       {editable && actions.onShowAsChip && (
         <Item icon={<RectangleHorizontal strokeWidth={1.5} />} onSelect={actions.onShowAsChip}>
           {t.asChip}
+        </Item>
+      )}
+      {editable && actions.onShowAsEmbed && (
+        <Item icon={<Frame strokeWidth={1.5} />} onSelect={actions.onShowAsEmbed}>
+          {t.asEmbed}
         </Item>
       )}
       {editable && actions.onShowAsLink && (

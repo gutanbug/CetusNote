@@ -33,7 +33,7 @@
         "font-src": "'self' data:",
         "connect-src": "'self' ipc: http://ipc.localhost asset: http://asset.localhost",
         "object-src": "'none'",
-        "frame-src": "blob:",
+        "frame-src": "blob: https: http://127.0.0.1:*",
         "base-uri": "'none'",
         "form-action": "'none'"
       },
@@ -47,7 +47,7 @@
         "font-src": "'self' data:",
         "connect-src": "'self' ipc: http://ipc.localhost ws://localhost:1420 asset: http://asset.localhost",
         "object-src": "'none'",
-        "frame-src": "blob:",
+        "frame-src": "blob: https: http://127.0.0.1:*",
         "base-uri": "'none'",
         "form-action": "'none'"
       },

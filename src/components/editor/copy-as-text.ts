@@ -10,11 +10,13 @@ export type CopyAsText = (doc: JSONContent) => string;
 /** ProseMirror 기본과 같은 글자 (블록 사이 빈 줄) */
 function plain(slice: Slice) {
   // 외부 링크 칩·카드는 글자가 없으니 식별자 · 제목(없으면 URL)을 쓴다 (external-links §7)
-  return slice.content.textBetween(0, slice.content.size, "\n\n", (leaf) =>
-    leaf.type.name === "linkChip" || leaf.type.name === "linkCard"
+  return slice.content.textBetween(0, slice.content.size, "\n\n", (leaf) => {
+    // 임베드는 제목(없으면 주소)을 쓴다 (embeds §4)
+    if (leaf.type.name === "embed") return String(leaf.attrs.title || leaf.attrs.url || "");
+    return leaf.type.name === "linkChip" || leaf.type.name === "linkCard"
       ? linkNodeText(leaf.attrs as { url?: unknown; snapshot?: unknown })
-      : "",
-  );
+      : "";
+  });
 }
 
 /**

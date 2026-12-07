@@ -1,5 +1,6 @@
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { msg } from "../i18n";
+import type { LinkSearchResult } from "../links/search";
 import { normalizePage, normalizeWorkspace, SchemaError } from "./schema";
 import {
   StorageError,
@@ -170,6 +171,8 @@ export function createTauriStorage(): Storage {
     fetchAsset: (pageId, url, o) =>
       call<string>("asset_fetch", { pageId, url, publicOnly: o?.publicOnly ?? false }),
     fetchLink: (url) => call<LinkFetchResult>("link_fetch", { url }),
+    searchLinks: (source, query) => call<LinkSearchResult>("link_search", { source, query }),
+    embedFrameOrigin: () => call<string>("embed_frame_origin").catch(() => null),
     listConnections: () => call<Connection[]>("connections_list"),
     verifyConnection: (input) => call<ConnectionVerifyResult>("connection_verify", { input }),
     saveConnection: (input) => call<ConnectionSaveResult>("connection_save", { input }),

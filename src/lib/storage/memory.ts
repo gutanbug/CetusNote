@@ -26,7 +26,8 @@ import {
 } from "./types";
 import { isValidId, ulid } from "./ulid";
 import { parseLinkUrl } from "../links/parse-url";
-import type { LinkSnapshot, LinkTarget } from "../links/types";
+import type { JiraIssueType, JiraStatusCategory, LinkSnapshot, LinkTarget } from "../links/types";
+import type { LinkSearchItem, LinkSearchResult, LinkSearchSource } from "../links/search";
 
 type MemoryOptions = {
   pages?: Page[];
@@ -105,6 +106,53 @@ export function contentChars(value: unknown): number {
   return 0;
 }
 const ASSET_PATH = /^assets\/([0-9A-HJKMNP-TV-Z]{26})\/([A-Za-z0-9_-][A-Za-z0-9._-]{0,99})$/;
+
+// 검색(EDIT-41) 샘플. Jira 주소는 연결된 사이트 호스트를 따른다
+const SEARCH_UPDATED = "2026-12-01T09:00:00.000Z";
+const JIRA_SEARCH_ROWS: [string, string, JiraIssueType, string, JiraStatusCategory][] = [
+  ["CET-101", "로그인 화면 오류 수정", "bug", "진행 중", "inProgress"],
+  ["CET-102", "노트 목록 정렬 기준 추가", "story", "해야 할 일", "todo"],
+  ["CET-115", "Markdown 내보내기 회귀 확인", "task", "완료", "done"],
+  ["CET-120", "Export PDF page break", "task", "검토 중", "inProgress"],
+  ["CET-128", "검색 인덱스 재빌드 성능", "task", "해야 할 일", "todo"],
+  ["CET-133", "설정 화면 키보드 이동", "story", "진행 중", "inProgress"],
+  ["CET-140", "백업 복원 실패 메시지", "bug", "완료", "done"],
+  ["CET-147", "링크 카드 미리보기 간격", "task", "해야 할 일", "todo"],
+];
+const GITHUB_SEARCH_ROWS: [
+  string,
+  number,
+  "issue" | "pull",
+  string,
+  "open" | "closed" | "merged" | "draft",
+][] = [
+  ["acme/notes-app", 41, "pull", "Tiptap 3 업그레이드", "open"],
+  ["acme/notes-app", 38, "issue", "백업 폴더 경로 오류", "closed"],
+  ["acme/notes-app", 44, "pull", "링크 칩 레이아웃 정리", "merged"],
+  ["acme/notes-app", 47, "issue", "Windows 단축키 충돌", "open"],
+  ["acme/notes-app", 49, "pull", "검색 인덱스 증분 갱신", "draft"],
+  ["acme/web-clipper", 12, "issue", "Safari 붙여넣기 이미지 누락", "open"],
+  ["acme/web-clipper", 15, "pull", "표 변환 개선", "merged"],
+  ["acme/web-clipper", 17, "issue", "설정 저장 시 토큰 초기화", "closed"],
+];
+
+/** 빈 검색어는 앞 5개, 아니면 키·제목에 글자가 들어간 항목을 최대 10개 */
+function filterSearchItems(items: LinkSearchItem[], query: string): LinkSearchItem[] {
+  const q = query.trim().toLowerCase();
+  if (!q) return items.slice(0, 5);
+  return items
+    .filter((item) => {
+      const s = item.snapshot;
+      const hay =
+        s.provider === "jira"
+          ? `${s.key} ${s.summary}`
+          : s.provider === "github"
+            ? `${s.repo}#${s.number} ${s.title}`
+            : "";
+      return hay.toLowerCase().includes(q);
+    })
+    .slice(0, 10);
+}
 
 /**
  * 스토리·테스트용 메모리 저장소. Rust 커맨드와 같은 규칙을 따른다
@@ -657,6 +705,54 @@ export function createMemoryStorage(options: MemoryOptions = {}): Storage & {
         if (!linked) return { ok: false, reason: "unauthorized" };
       }
       return { ok: true, snapshot: sampleLink(target) };
+    },
+    async embedFrameOrigin(): Promise<string | null> {
+      return null;
+    },
+    async searchLinks(source: LinkSearchSource, query: string): Promise<LinkSearchResult> {
+      await wait(400);
+      if (source === "jira") {
+        const site = connections.find((c) => c.kind === "atlassian" && c.site !== undefined)?.site;
+        if (!site) return { ok: false, reason: "unauthorized" };
+        if (query.includes("error")) return { ok: false, reason: "network" };
+        if (query.includes("=") && query.includes("!!")) return { ok: false, reason: "invalid" };
+        const host = new URL(site).host;
+        const items: LinkSearchItem[] = JIRA_SEARCH_ROWS.map(
+          ([key, summary, issueType, statusName, category]) => ({
+            url: `https://${host}/browse/${key}`,
+            snapshot: {
+              provider: "jira",
+              key,
+              summary,
+              issueType,
+              status: { name: statusName, category },
+              assignee: "샘플 사용자",
+              project: key.split("-")[0],
+              updated: SEARCH_UPDATED,
+            },
+          }),
+        );
+        return { ok: true, items: filterSearchItems(items, query) };
+      }
+      if (!connections.some((c) => c.kind === "github"))
+        return { ok: false, reason: "unauthorized" };
+      if (query.includes("error")) return { ok: false, reason: "network" };
+      const items: LinkSearchItem[] = GITHUB_SEARCH_ROWS.map(
+        ([repo, number, kind, title, state]) => ({
+          url: `https://github.com/${repo}/${kind === "pull" ? "pull" : "issues"}/${number}`,
+          snapshot: {
+            provider: "github",
+            kind,
+            repo,
+            number,
+            title,
+            state,
+            author: "sample-user",
+            updated: SEARCH_UPDATED,
+          },
+        }),
+      );
+      return { ok: true, items: filterSearchItems(items, query) };
     },
     async listConnections() {
       return connections.map((c) => ({ ...c }));

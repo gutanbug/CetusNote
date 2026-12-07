@@ -2,7 +2,7 @@ import type { Attribute } from "@tiptap/core";
 import CodeBlockLowlight from "@tiptap/extension-code-block-lowlight";
 import type { NodeViewRendererProps } from "@tiptap/core";
 import { Plugin } from "@tiptap/pm/state";
-import { Check, ChevronDown, Copy } from "lucide-react";
+import { Check, ChevronDown, Code, Columns2, Copy, Eye, type LucideIcon } from "lucide-react";
 import { createPortal } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { focusRing, press } from "@/components/ui/styles";
@@ -18,8 +18,28 @@ import {
 import { cn } from "@/lib/utils";
 import { incrementalLowlight } from "./code-highlight";
 import { msg } from "@/lib/i18n";
+import {
+  previewKind,
+  registerChartRenderer,
+  renderPreview,
+  type PreviewKind,
+} from "@/lib/diagram/preview";
+import { renderChartPreview } from "./chart-preview";
+
+// 차트 미리보기는 지연 로드되는 차트 컴포넌트를 쓰므로 등록만 여기서 한다
+registerChartRenderer(renderChartPreview);
 
 export { CODE_LANGUAGES, lowlight, normalizeLanguage };
+
+export type CodeView = "code" | "split" | "preview";
+export const CODE_VIEWS: readonly CodeView[] = ["code", "split", "preview"];
+
+/** 저장된 보기 값을 세 가지 중 하나로 맞춘다. 없거나 모르는 값은 코드 보기다 */
+export function normalizeView(value: unknown): CodeView {
+  return value === "split" || value === "preview" ? value : "code";
+}
+
+const VIEW_ICONS: Record<CodeView, LucideIcon> = { code: Code, split: Columns2, preview: Eye };
 
 /**
  * 아이콘(꺾쇠·복사·확인)은 lucide-react로 그리되, React 루트는 블록에 마우스·포커스·선택이 갈 때 한 번만 만든다.
@@ -29,10 +49,12 @@ function BlockChrome({
   copied,
   chevronSlot,
   iconSlot,
+  viewSlots,
 }: {
   copied: boolean;
   chevronSlot: HTMLElement;
   iconSlot: HTMLElement;
+  viewSlots: Record<CodeView, HTMLElement>;
 }) {
   return (
     <>
@@ -52,6 +74,10 @@ function BlockChrome({
         ),
         iconSlot,
       )}
+      {CODE_VIEWS.map((v) => {
+        const Icon = VIEW_ICONS[v];
+        return createPortal(<Icon key={v} strokeWidth={1.5} aria-hidden="true" />, viewSlots[v], v);
+      })}
     </>
   );
 }
@@ -60,13 +86,26 @@ const SELECT_CLASS = cn(
   "col-start-1 row-start-1 h-6 w-full appearance-none rounded-pill bg-transparent pr-6 pl-2 text-label text-secondary hover:bg-hover disabled:opacity-100 force-hover:bg-hover",
   focusRing,
 );
+const VIEW_STEP_KEYS = new Set(["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"]);
 const COPY_CLASS = cn(
-  "inline-grid size-6.5 shrink-0 place-items-center rounded-pill text-secondary",
+  "inline-grid size-6 shrink-0 place-items-center rounded-pill text-secondary",
   "hover:bg-active hover:text-primary force-hover:bg-active force-hover:text-primary",
   "disabled:pointer-events-none disabled:opacity-35 aria-pressed:text-accent data-[on=true]:text-accent",
   "[&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0",
   focusRing,
   press,
+);
+const VIEW_BUTTON_CLASS = cn(
+  "inline-grid size-6 shrink-0 place-items-center rounded-pill text-secondary",
+  "hover:bg-hover hover:text-primary force-hover:bg-hover force-hover:text-primary",
+  "disabled:pointer-events-none disabled:opacity-35 aria-checked:bg-accent-soft aria-checked:text-accent",
+  "[&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0",
+  focusRing,
+  press,
+);
+const PREVIEW_CLASS = cn(
+  "min-w-0 overflow-auto rounded-md border border-subtle bg-elevated p-3 text-secondary outline-none",
+  focusRing,
 );
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string) {
@@ -118,6 +157,52 @@ function queueLanguageFix(
   });
 }
 
+/** 캡션 크기 토큰(px 숫자)을 읽는다. 그림 글자가 이보다 작아지면 안 된다 */
+function captionPx(): number {
+  const raw = getComputedStyle(document.documentElement).getPropertyValue("--fs-caption");
+  return parseFloat(raw) || 13;
+}
+
+/**
+ * Mermaid가 잰 글자 폭이 실제보다 좁을 때(WKWebView에서 10% 안팎) 레이블 끝 글자가 잘린다 —
+ * `foreignObject`는 넘친 부분을 가린다. 그린 뒤에 실제 폭을 재서 모자란 틀만 가운데 기준으로 넓힌다.
+ */
+function widenLabels(host: HTMLElement) {
+  for (const fo of host.querySelectorAll<SVGForeignObjectElement>("svg foreignObject")) {
+    const inner = fo.firstElementChild;
+    const attr = fo.width.baseVal.value;
+    const shown = fo.getBoundingClientRect().width;
+    if (!inner || !attr || !shown) continue;
+    const range = document.createRange();
+    range.selectNodeContents(inner);
+    // 화면 폭 → SVG 좌표 폭
+    const need = (range.getBoundingClientRect().width * attr) / shown;
+    if (need <= attr + 0.5) continue;
+    const grow = Math.ceil(need - attr) + 1;
+    fo.setAttribute("width", String(attr + grow));
+    fo.setAttribute("x", String(fo.x.baseVal.value - grow / 2));
+  }
+}
+
+/**
+ * Mermaid SVG의 표시 폭을 정한다(ED-CodePreview).
+ * - 자연 폭 이하면 자연 크기로 가운데 둔다(줄여서 키우지 않는다).
+ * - 자연 폭이 넓으면 칸 너비에 맞추되, 글자가 캡션 크기 아래로 줄 때만 맞춘다.
+ * - 그 밖에는 자연 크기로 두고 칸을 가로 스크롤한다.
+ * 폭은 viewBox(Mermaid가 잰 자연 크기)에서 읽는다.
+ */
+function fitDiagram(host: HTMLElement) {
+  const svg = host.querySelector("svg");
+  if (!svg) return;
+  const natural = svg.viewBox.baseVal.width;
+  const avail = host.clientWidth;
+  if (!natural || !avail) return;
+  const labelPx = parseFloat(getComputedStyle(svg).fontSize) || captionPx();
+  const scale = Math.min(1, avail / natural);
+  svg.style.maxWidth = "none";
+  svg.style.width = scale < 1 && scale * labelPx >= captionPx() ? "100%" : `${natural}px`;
+}
+
 function codeBlockView({ node: initial, editor, getPos }: NodeViewRendererProps) {
   let node = initial;
   let copyTimer: ReturnType<typeof setTimeout> | undefined;
@@ -128,7 +213,7 @@ function codeBlockView({ node: initial, editor, getPos }: NodeViewRendererProps)
   let destroyed = false;
 
   const selectId = `sn-code-lang-${Math.random().toString(36).slice(2, 10)}`;
-  const dom = el("div", "sn-codeblock");
+  const dom = el("div", "sn-codeblock @container");
   const bar = el("div", "sn-codeblock-bar");
   bar.contentEditable = "false";
   const label = el("label", "sr-only");
@@ -151,16 +236,85 @@ function codeBlockView({ node: initial, editor, getPos }: NodeViewRendererProps)
   copyBtn.type = "button";
   copyBtn.setAttribute("data-press", "");
   copyBtn.setAttribute("aria-label", msg().editor.codeBlock.copy);
+  // 아이콘만 있는 버튼도 보기 버튼처럼 title(툴팁)을 단다
+  copyBtn.title = msg().editor.codeBlock.copy;
   const copyIcon = el("span", "inline-grid place-items-center");
   copyBtn.append(copyIcon);
   const pre = el("pre");
   pre.spellcheck = false;
   const code = el("code");
 
+  // ── 그림 미리보기 (ED-CodePreview): 보기 전환 · 그림 틀 ──
+  const body = el("div", "grid gap-2");
+  const preview = el("div", PREVIEW_CLASS);
+  preview.contentEditable = "false";
+  preview.tabIndex = 0;
+  preview.setAttribute("role", "group");
+  preview.setAttribute("aria-label", msg().editor.codePreview.previewLabel);
+  preview.hidden = true;
+  // 칸은 PREVIEW_CLASS(overflow-auto)가 맡아 키보드로 스크롤된다. 자식은 auto 여백으로 가운데 둔다
+  const svgHost = el("div", "flex [&_svg]:m-auto [&_svg]:h-auto [&_svg]:shrink-0");
+  const fitObserver =
+    typeof ResizeObserver === "undefined"
+      ? undefined
+      : new ResizeObserver(() => {
+          if (svgHost.dataset.fit === "mermaid") fitDiagram(svgHost);
+        });
+  fitObserver?.observe(svgHost);
+  const note = el("p", "text-label text-tertiary");
+  note.setAttribute("role", "status");
+  // 오류 줄은 그림 틀과 연결한다. aria-describedby는 오류가 보일 때만 단다
+  note.id = `sn-code-note-${Math.random().toString(36).slice(2, 10)}`;
+  preview.append(svgHost, note);
+  const viewGroup = el("div", "inline-flex items-center gap-0.5");
+  viewGroup.setAttribute("role", "radiogroup");
+  viewGroup.setAttribute("aria-label", msg().editor.codePreview.viewGroup);
+  viewGroup.hidden = true;
+  const viewSlots = {} as Record<CodeView, HTMLElement>;
+  const viewButtons = CODE_VIEWS.map((v) => {
+    const button = el("button", VIEW_BUTTON_CLASS);
+    button.type = "button";
+    button.setAttribute("role", "radio");
+    button.setAttribute("data-press", "");
+    const name = msg().editor.codePreview.views[v];
+    button.setAttribute("aria-label", name);
+    button.title = name;
+    button.dataset.view = v;
+    const icon = el("span", "inline-grid place-items-center");
+    button.append(icon);
+    viewSlots[v] = icon;
+    button.addEventListener("click", () => setView(v));
+    button.addEventListener("keydown", (e) => {
+      // ↑↓도 ←→와 같이 다음·이전 보기로 옮긴다 (라디오 그룹의 세로 조작 대응)
+      if (!VIEW_STEP_KEYS.has(e.key)) return;
+      e.preventDefault();
+      const step = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : -1;
+      const next =
+        CODE_VIEWS[(CODE_VIEWS.indexOf(v) + step + CODE_VIEWS.length) % CODE_VIEWS.length]!;
+      setView(next);
+      viewGroup.querySelector<HTMLElement>(`[data-view="${next}"]`)?.focus();
+    });
+    viewGroup.append(button);
+    return button;
+  });
+  let view: CodeView = "code";
+  let kind: PreviewKind | null = null;
+  let visible = false;
+  let hasDrawing = false;
+  let renderTimer: ReturnType<typeof setTimeout> | undefined;
+  let renderSeq = 0;
+  let diagramSeq = 0;
+  let lastKey: string | null = null;
+  let unmount: (() => void) | undefined;
+  let io: IntersectionObserver | undefined;
+  let themeObserver: MutationObserver | undefined;
+  const diagramId = `sn-dg-${Math.random().toString(36).slice(2, 10)}`;
+
   wrap.append(sizer, select, chevron);
-  bar.append(label, wrap, spacer, status, copyBtn);
+  bar.append(label, wrap, viewGroup, spacer, status, copyBtn);
   pre.append(code);
-  dom.append(bar, pre);
+  body.append(pre, preview);
+  dom.append(bar, body);
 
   const autoLabel = () =>
     detected
@@ -208,6 +362,52 @@ function codeBlockView({ node: initial, editor, getPos }: NodeViewRendererProps)
     });
   }
 
+  /** 보기 전환은 문서 속성 변경이다. 언어 변경과 같은 일반 트랜잭션(실행 취소 기록에 남는다) */
+  function setView(next: CodeView) {
+    if (!editor.isEditable) return;
+    const pos = getPos();
+    if (typeof pos !== "number") return;
+    editor.commands.command(({ tr }) => {
+      const current = tr.doc.nodeAt(pos);
+      if (!current || normalizeView(current.attrs.view) === next) return false;
+      tr.setNodeMarkup(pos, undefined, { ...current.attrs, view: next });
+      return true;
+    });
+  }
+
+  /** 그림을 두 번 누르거나 Enter: 나란히 보기로 바꾸고 코드에 커서를 둔다 */
+  function editCode() {
+    if (!editor.isEditable) return;
+    const pos = getPos();
+    setView("split");
+    if (typeof pos === "number")
+      editor
+        .chain()
+        .setTextSelection(pos + 1)
+        .focus()
+        .run();
+  }
+  preview.addEventListener("dblclick", editCode);
+  preview.addEventListener("keydown", (e) => {
+    // 넘치는 그림은 화살표 키로 훑는다 (미리보기 칸이 포커스를 받는 스크롤 영역이다)
+    const step = 48;
+    const moves: Record<string, [number, number]> = {
+      ArrowLeft: [-step, 0],
+      ArrowRight: [step, 0],
+      ArrowUp: [0, -step],
+      ArrowDown: [0, step],
+    };
+    const move = moves[e.key];
+    if (move) {
+      e.preventDefault();
+      preview.scrollBy(move[0], move[1]);
+      return;
+    }
+    if (e.key !== "Enter") return;
+    e.preventDefault();
+    editCode();
+  });
+
   function normalizeStoredLanguage() {
     if (!editor.isEditable) return;
     const raw = attrLanguage();
@@ -243,7 +443,12 @@ function codeBlockView({ node: initial, editor, getPos }: NodeViewRendererProps)
     status.textContent = value ? msg().editor.codeBlock.copied : "";
     if (chromeRoot)
       chromeRoot.render(
-        <BlockChrome copied={copiedNow} chevronSlot={chevron} iconSlot={copyIcon} />,
+        <BlockChrome
+          copied={copiedNow}
+          chevronSlot={chevron}
+          iconSlot={copyIcon}
+          viewSlots={viewSlots}
+        />,
       );
   }
 
@@ -252,13 +457,159 @@ function codeBlockView({ node: initial, editor, getPos }: NodeViewRendererProps)
   let copiedNow = false;
   function ensureChrome() {
     if (chromeRoot || destroyed) return;
-    // 루트 컨테이너는 떼어 둔다. 실제 출력은 아래 두 슬롯으로 포털이 보낸다
+    // 루트 컨테이너는 떼어 둔다. 실제 출력은 아래 슬롯으로 포털이 보낸다
     chromeRoot = createRoot(document.createElement("div"));
-    chromeRoot.render(<BlockChrome copied={copiedNow} chevronSlot={chevron} iconSlot={copyIcon} />);
+    chromeRoot.render(
+      <BlockChrome
+        copied={copiedNow}
+        chevronSlot={chevron}
+        iconSlot={copyIcon}
+        viewSlots={viewSlots}
+      />,
+    );
   }
   const onHover = () => ensureChrome();
   dom.addEventListener("pointerenter", onHover);
   dom.addEventListener("focusin", onHover);
+
+  // ── 미리보기: 종류 · 보기 · 감시 ──
+  const currentKind = () => previewKind(normalizeLanguage(attrLanguage()), node.textContent);
+
+  function attachWatchers() {
+    // 읽기 전용(버전 기록 · 인쇄)은 화면 감시 없이 바로 그린다. 인쇄 경로는 스크롤 감시가 발화하지 않을 수 있다
+    // 라이트/다크·강조색이 바뀌면 열린 그림을 새 토큰으로 다시 그린다
+    themeObserver = new MutationObserver(() => {
+      lastKey = null;
+      scheduleRender(0);
+    });
+    themeObserver.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["data-theme", "data-accent"],
+    });
+    if (!editor.isEditable) {
+      visible = true;
+      // 인쇄 · PDF 화면(print-ready.ts)은 data-status="loading"이 없어질 때까지 기다린다
+      if (kind && view !== "code") svgHost.dataset.status = "loading";
+      scheduleRender(0);
+      return;
+    }
+    io = new IntersectionObserver(
+      (entries) => {
+        visible = entries.some((e) => e.isIntersecting);
+        if (visible) scheduleRender(0);
+      },
+      { rootMargin: "240px 0px" },
+    );
+    io.observe(dom);
+  }
+
+  function detachWatchers() {
+    io?.disconnect();
+    io = undefined;
+    themeObserver?.disconnect();
+    themeObserver = undefined;
+    visible = false;
+  }
+
+  function setNote(text: string, danger: boolean) {
+    note.textContent = text;
+    note.classList.toggle("text-danger", danger);
+    note.classList.toggle("text-tertiary", !danger);
+    if (danger) preview.setAttribute("aria-describedby", note.id);
+    else preview.removeAttribute("aria-describedby");
+  }
+
+  /** 보기 · 종류 · 버튼 상태를 노드 속성과 맞춘다. 종류가 바뀌면 그림 상태를 비운다 */
+  function paintView() {
+    const nextKind = currentKind();
+    const kindChanged = nextKind !== kind;
+    if (kindChanged) {
+      kind = nextKind;
+      lastKey = null;
+      hasDrawing = false;
+      unmount?.();
+      unmount = undefined;
+      svgHost.replaceChildren();
+      setNote("", false);
+      detachWatchers();
+      if (kind) attachWatchers();
+    }
+    view = normalizeView(node.attrs.view);
+    const effective: CodeView = kind ? view : "code";
+    dom.dataset.view = effective;
+    pre.hidden = effective === "preview";
+    preview.hidden = effective === "code" || !kind;
+    body.classList.toggle("@md:grid-cols-2", effective === "split");
+    viewGroup.hidden = !kind;
+    if (kind) {
+      ensureChrome();
+      for (const button of viewButtons) {
+        const on = button.dataset.view === effective;
+        button.setAttribute("aria-checked", String(on));
+        button.tabIndex = on ? 0 : -1;
+        button.disabled = !editor.isEditable;
+      }
+    }
+    if (kindChanged && kind) scheduleRender(0);
+  }
+
+  function scheduleRender(delay: number) {
+    clearTimeout(renderTimer);
+    if (destroyed || !kind || view === "code") return;
+    renderTimer = setTimeout(() => void runRender(), delay);
+  }
+
+  /** 화면 근처에 올 때만 그린다. 같은 글자면 다시 그리지 않는다 */
+  async function runRender() {
+    const k = kind;
+    if (destroyed || !k || !visible || view === "code") {
+      delete svgHost.dataset.status;
+      return;
+    }
+    const text = node.textContent;
+    if (text === lastKey) {
+      delete svgHost.dataset.status;
+      return;
+    }
+    if (!text.trim()) {
+      delete svgHost.dataset.status;
+      unmount?.();
+      unmount = undefined;
+      svgHost.replaceChildren();
+      hasDrawing = false;
+      lastKey = text;
+      setNote(msg().editor.codePreview.empty, false);
+      return;
+    }
+    const seq = ++renderSeq;
+    if (!hasDrawing) setNote(msg().editor.codePreview.rendering, false);
+    const result = await renderPreview(k, text, `${diagramId}-${++diagramSeq}`);
+    if (destroyed || seq !== renderSeq) return;
+    lastKey = text;
+    delete svgHost.dataset.status;
+    if (!result.ok) {
+      // 마지막으로 성공한 그림은 흐리게 남긴다
+      svgHost.classList.toggle("opacity-40", hasDrawing);
+      setNote(msg().editor.codePreview.error(result.message), true);
+      return;
+    }
+    svgHost.classList.remove("opacity-40");
+    unmount?.();
+    unmount = undefined;
+    if (result.output.kind === "svg") {
+      // Mermaid(strict)가 만든 SVG만 이 자리에 넣는다. 사용자 글자는 여기서 HTML로 넣지 않는다
+      svgHost.innerHTML = result.output.svg;
+      svgHost.dataset.fit = "mermaid";
+      widenLabels(svgHost);
+      fitDiagram(svgHost);
+    } else {
+      delete svgHost.dataset.fit;
+      svgHost.replaceChildren();
+      unmount = result.output.mount(svgHost);
+    }
+    hasDrawing = true;
+    setNote(result.notice ?? "", false);
+  }
 
   select.addEventListener("pointerdown", fillOptions);
   select.addEventListener("focus", fillOptions);
@@ -283,6 +634,7 @@ function codeBlockView({ node: initial, editor, getPos }: NodeViewRendererProps)
   paintOptions();
   normalizeStoredLanguage();
   if (attrLanguage() === null) scheduleDetect(0);
+  paintView();
 
   return {
     dom,
@@ -290,10 +642,14 @@ function codeBlockView({ node: initial, editor, getPos }: NodeViewRendererProps)
     update(next: typeof node) {
       if (next.type !== node.type) return false;
       const textChanged = next.textContent !== lastText;
+      const viewBefore = view;
       node = next;
       if (textChanged && attrLanguage() === null) scheduleDetect(150);
       paintOptions();
       normalizeStoredLanguage();
+      paintView();
+      if (textChanged) scheduleRender(300);
+      else if (view !== viewBefore) scheduleRender(0);
       return true;
     },
     ignoreMutation(m: { type: string; target: Node }) {
@@ -303,7 +659,7 @@ function codeBlockView({ node: initial, editor, getPos }: NodeViewRendererProps)
     },
     stopEvent(event: Event) {
       const t = event.target;
-      return t instanceof Node && bar.contains(t);
+      return t instanceof Node && (bar.contains(t) || preview.contains(t));
     },
     selectNode() {
       dom.classList.add("ProseMirror-selectednode");
@@ -314,8 +670,13 @@ function codeBlockView({ node: initial, editor, getPos }: NodeViewRendererProps)
     },
     destroy() {
       destroyed = true;
+      fitObserver?.disconnect();
       clearTimeout(copyTimer);
       clearTimeout(detectTimer);
+      clearTimeout(renderTimer);
+      detachWatchers();
+      unmount?.();
+      unmount = undefined;
       const root = chromeRoot;
       chromeRoot = undefined;
       // 편집 중 PM이 노드를 지우는 순서와 React 렌더가 겹치지 않게 한 틱 뒤에 내린다
@@ -354,6 +715,13 @@ export const CodeBlock = CodeBlockLowlight.extend({
           const raw = language.parseHTML ? language.parseHTML.call(this, element) : null;
           return storedLanguage(raw);
         },
+      },
+      // 그림 보기(EDIT-42~44). 없으면 code. 문서 JSON과 HTML 모두 data-view로 남는다
+      view: {
+        default: "code",
+        parseHTML: (element: HTMLElement) => normalizeView(element.getAttribute("data-view")),
+        renderHTML: (attrs) =>
+          attrs.view === "split" || attrs.view === "preview" ? { "data-view": attrs.view } : {},
       },
     };
   },

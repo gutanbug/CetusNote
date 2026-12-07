@@ -3,6 +3,7 @@ mod app_import;
 mod commands;
 mod connections;
 mod double_tap;
+mod embed_frame;
 mod i18n;
 mod links;
 mod mcp;
@@ -115,6 +116,8 @@ pub fn run() {
             commands::asset_save_as,
             commands::asset_src_path,
             links::link_fetch,
+            links::link_search,
+            embed_frame::embed_frame_origin,
             connections::connections_list,
             connections::connection_verify,
             connections::connection_save,

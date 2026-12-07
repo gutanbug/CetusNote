@@ -11,7 +11,7 @@ import { Properties } from "@/components/page/properties";
 import { Breadcrumb } from "@/components/shell/breadcrumb";
 import { TopBar } from "@/components/shell/top-bar";
 import { useAssetUrl } from "@/features/assets";
-import { linkPreviewHost, registerLinkEditor } from "@/features/links";
+import { embedHost, linkPreviewHost, registerLinkEditor } from "@/features/links";
 import { useMeta } from "@/features/meta";
 import { SkyMark } from "@/screens/main/sky-mark";
 import { pagesStore, resolveBodyWidth, usePages } from "@/features/pages";
@@ -346,6 +346,7 @@ export function PageView({ page }: { page: Page }) {
                 onChange={onBodyChange}
                 onOpenLink={openEditorLink}
                 linkPreview={linkPreviewHost}
+                embedHost={embedHost}
                 mentions={mentions}
                 images={images}
                 attachments={attachments}

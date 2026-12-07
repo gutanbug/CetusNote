@@ -153,3 +153,28 @@ describe("하위 페이지 슬래시 항목 (EDIT-29)", () => {
     }
   });
 });
+
+describe("EDIT-42 · 다이어그램 · 차트 · 임베드 검색 낱말", () => {
+  it("다이어그램과 차트 항목을 영어·한국어 낱말로 찾는다", () => {
+    expect(ids("mermaid")).toContain("mermaid");
+    expect(ids("머메이드")).toContain("mermaid");
+    expect(ids("erd")).toContain("erd");
+    expect(ids("관계도")).toContain("erd");
+    expect(ids("mindmap")).toContain("mindmap");
+    expect(ids("마인드맵")).toContain("mindmap");
+    expect(ids("chart")).toContain("chart");
+    expect(ids("차트")).toContain("chart");
+  });
+
+  it("「/embed」는 임베드 항목이 맨 앞이고, 링크 항목은 그 낱말로 걸리지 않는다", () => {
+    const found = ids("embed");
+    expect(found[0]).toBe("embed");
+    expect(found).not.toContain("externalLink");
+  });
+
+  it("「임베드」는 임베드 항목이 맨 앞이고, 링크 항목은 그 낱말로 걸리지 않는다", () => {
+    const found = ids("임베드");
+    expect(found[0]).toBe("embed");
+    expect(found).not.toContain("externalLink");
+  });
+});

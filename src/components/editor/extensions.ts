@@ -39,6 +39,7 @@ import { SubpageBlockNode } from "./subpage-block";
 import { BreadcrumbBlockNode } from "./breadcrumb-block";
 import { DateChipNode } from "./date-chip-node";
 import { LinkCardNode, LinkChipNode } from "./link-nodes";
+import { EmbedNode, NOOP_EMBED_HOST, type EmbedHost } from "./embed-node";
 import type { LinkPreviewHost } from "./link-preview-host";
 import { LinkPasteMenuExtension, type LinkPasteState } from "./link-paste-plugin";
 import { AttachmentBlock, type AttachmentPick } from "./attachment";
@@ -64,6 +65,8 @@ export type EditorExtensionOptions = {
   fetchImage?: ImageSource["fetch"];
   /** 외부 링크 칩·카드의 가져오기 · 열기 계약 (EDIT-39·40). 없으면 읽기 전용으로 그린다 */
   linkPreview?: LinkPreviewHost | null;
+  /** 웹 임베드(EDIT-46)의 열기 · 복사 · 제목 가져오기 계약. 없으면 no-op 호스트 */
+  embedHost?: EmbedHost | null;
   /** 붙여 넣은 URL 메뉴 상태가 바뀔 때 (ED-LinkPasteMenu) */
   linkPasteMenu?: (state: LinkPasteState | null) => void;
   /** 주면 여러 블록을 복사할 때 글자(text/plain)를 이 변환(마크다운)으로 (EDIT-26) */
@@ -110,6 +113,7 @@ export function createExtensions({
   attachments,
   emojiShortcode,
   linkPreview,
+  embedHost,
   linkPasteMenu,
 }: EditorExtensionOptions = {}): AnyExtension[] {
   return [
@@ -167,6 +171,7 @@ export function createExtensions({
     DateChipNode,
     LinkChipNode.configure({ host: linkPreview ?? null }),
     LinkCardNode.configure({ host: linkPreview ?? null }),
+    EmbedNode.configure({ host: embedHost ?? NOOP_EMBED_HOST }),
     Callout,
     TableOfContents,
     CodeBlock,

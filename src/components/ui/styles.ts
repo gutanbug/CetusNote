@@ -16,7 +16,7 @@ export const hitArea = "before:absolute before:-inset-1 before:content-['']";
 
 /** 눌림: scale 0.98 (칩은 0.96). data-press로 움직임 줄이기 설정이 끈다. */
 export const press =
-  "active:scale-98 force-active:scale-98 transition-[background-color,color,border-color,transform]";
+  "active:scale-98 force-active:scale-98 transition-[background-color,color,border-color,transform] motion-reduce:transition-none motion-reduce:active:scale-100 motion-reduce:force-active:scale-100";
 
 /** 메뉴 항목 (OV-Menu, OV-CommandPalette 결과 행) */
 /**

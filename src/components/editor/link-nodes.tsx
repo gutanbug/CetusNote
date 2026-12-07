@@ -1,9 +1,10 @@
 import { getMarkRange, mergeAttributes, Node } from "@tiptap/core";
 import type { CommandProps, Editor } from "@tiptap/core";
 import { NodeViewWrapper, ReactNodeViewRenderer, type ReactNodeViewProps } from "@tiptap/react";
-import type { Node as PMNode, NodeType } from "@tiptap/pm/model";
+import type { Node as PMNode, NodeType, Schema } from "@tiptap/pm/model";
 import { closeHistory } from "@tiptap/pm/history";
-import { TextSelection, type Transaction } from "@tiptap/pm/state";
+import { resolveEmbed } from "@/lib/embeds/providers";
+import { TextSelection, type EditorState, type Transaction } from "@tiptap/pm/state";
 import { useEffect, useSyncExternalStore } from "react";
 import { linkNodeText, parseSnapshotAttr, snapshotLabel } from "@/lib/links/snapshot";
 import type { LinkPreviewAttrs, LinkSnapshot, LinkState } from "@/lib/links/types";
@@ -18,7 +19,7 @@ import type { LinkPreviewHost, LinkRuntime } from "./link-preview-host";
  */
 
 export type LinkNodeOptions = { host: LinkPreviewHost | null };
-export type LinkKind = "chip" | "card" | "link";
+export type LinkKind = "chip" | "card" | "link" | "embed";
 
 const CHIP = "linkChip";
 const CARD = "linkCard";
@@ -28,13 +29,14 @@ declare module "@tiptap/core" {
   interface Commands<ReturnType> {
     linkPreview: {
       /** 커서 자리에 칩을 넣고 가져온다 */
-      insertLinkChip: (url: string) => ReturnType;
+      /** snapshot을 주면(검색에서 고른 항목) 넣자마자 채워져 있다 */
+      insertLinkChip: (url: string, snapshot?: LinkSnapshot) => ReturnType;
       /** 현재 문단 아래(또는 문단 자리)에 카드를 넣는다 */
-      insertLinkCard: (url: string) => ReturnType;
+      insertLinkCard: (url: string, snapshot?: LinkSnapshot) => ReturnType;
       /** 같은 URL의 칩·카드 스냅숏을 바꾼다. 실행 취소 기록에 남기지 않는다 (§4) */
       updateLinkSnapshots: (url: string, snapshot: LinkSnapshot, fetchedAt: string) => ReturnType;
       /** 커서·선택의 링크 표시를 칩 또는 카드로 바꾼다 (§2.1 · §2.3) */
-      convertLinkMarkTo: (kind: "chip" | "card") => ReturnType;
+      convertLinkMarkTo: (kind: "chip" | "card" | "embed") => ReturnType;
       /** 선택한 칩·카드 노드를 다른 표시 형태로 바꾼다 (링크 글자 포함) */
       convertLinkNodeTo: (kind: LinkKind) => ReturnType;
     };
@@ -44,12 +46,36 @@ declare module "@tiptap/core" {
 const isLinkNode = (n: PMNode | null | undefined): n is PMNode =>
   !!n && (n.type.name === CHIP || n.type.name === CARD);
 
+/** 카드 · 임베드 블록 노드. 임베드는 알려진 서비스 주소일 때만 만든다 (embeds.md §3.3) */
+function blockFor(schema: Schema, kind: "card" | "embed", url: string): PMNode | null {
+  if (kind === "card") return schema.nodes[CARD].create(snapshotAttrs({ url }));
+  const embedType = schema.nodes.embed;
+  const resolved = resolveEmbed(url);
+  if (!embedType || !resolved.ok || !resolved.known) return null;
+  return embedType.create({
+    url: resolved.url,
+    provider: resolved.provider,
+    title: null,
+    height: null,
+  });
+}
+
+/** 임베드로 바꿀 수 있는가 (dry run, 문서는 바꾸지 않는다). 알려진 서비스 주소이고 그 자리에 블록이 들어갈 때만 참 */
+export function canConvertLinkNodeToEmbed(state: EditorState, pos: number): boolean {
+  return convertLinkNode(state.tr, pos, "embed");
+}
+
 function snapshotAttrs(attrs: Partial<LinkPreviewAttrs> & { url: string }): LinkPreviewAttrs {
   return {
     url: attrs.url,
     snapshot: attrs.snapshot ?? null,
     fetchedAt: attrs.fetchedAt ?? null,
   };
+}
+
+/** 새로 넣는 노드의 속성. 스냅숏이 있으면 지금 가져온 것으로 적는다 */
+function insertAttrs(url: string, snapshot?: LinkSnapshot): LinkPreviewAttrs {
+  return snapshotAttrs(snapshot ? { url, snapshot, fetchedAt: new Date().toISOString() } : { url });
 }
 
 /**
@@ -83,6 +109,11 @@ export function convertLinkNode(tr: Transaction, pos: number, kind: LinkKind): b
     if (node.type.name === CHIP) return true;
     tr.replaceWith(pos, end, schema.nodes.paragraph.create(null, chip));
     return true;
+  }
+
+  if (kind === "embed") {
+    const block = blockFor(schema, "embed", url);
+    return block ? placeCard(tr, pos, end, block) : false;
   }
 
   // card
@@ -131,7 +162,7 @@ export function convertLinkMark(
   tr: Transaction,
   from: number,
   to: number,
-  kind: "chip" | "card",
+  kind: "chip" | "card" | "embed",
 ): boolean {
   const { schema } = tr.doc.type;
   const linkType = schema.marks.link;
@@ -146,6 +177,8 @@ export function convertLinkMark(
     return true;
   }
   const parent = $from.parent;
+  const block = blockFor(schema, kind, url);
+  if (!block) return false;
   if (
     parent.inlineContent &&
     parent.textContent.trim() === tr.doc.textBetween(from, to).trim() &&
@@ -153,16 +186,14 @@ export function convertLinkMark(
   ) {
     const grand = $from.node($from.depth - 1);
     const gi = $from.index($from.depth - 1);
-    const card = schema.nodes[CARD].create(snapshotAttrs({ url }));
-    if (!grand.canReplaceWith(gi, gi + 1, card.type)) return false;
-    tr.replaceWith($from.before(), $from.after(), card);
+    if (!grand.canReplaceWith(gi, gi + 1, block.type)) return false;
+    tr.replaceWith($from.before(), $from.after(), block);
     return true;
   }
   const after = $from.after();
-  const card = schema.nodes[CARD].create(snapshotAttrs({ url }));
   const $after = tr.doc.resolve(after);
-  if (!$after.parent.canReplaceWith($after.index(), $after.index(), card.type)) return false;
-  tr.insert(after, card);
+  if (!$after.parent.canReplaceWith($after.index(), $after.index(), block.type)) return false;
+  tr.insert(after, block);
   return true;
 }
 
@@ -206,6 +237,10 @@ function useActions(
   editable: boolean,
   deleteNode: () => void,
 ) {
+  const currentPos = getPos();
+  // 알려진 서비스 주소이고 그 자리에 블록이 들어갈 때만 「임베드로 바꾸기」 (embeds.md §3.3)
+  const canEmbed =
+    editable && currentPos !== undefined && canConvertLinkNodeToEmbed(editor.state, currentPos);
   const convert = (kind: LinkKind) => {
     const pos = getPos();
     if (pos === undefined) return;
@@ -225,6 +260,7 @@ function useActions(
     onShowAsChip: editable ? () => convert("chip") : undefined,
     onShowAsCard: editable ? () => convert("card") : undefined,
     onShowAsLink: editable ? () => convert("link") : undefined,
+    onShowAsEmbed: canEmbed ? () => convert("embed") : undefined,
     onRemove: editable ? deleteNode : undefined,
   };
 }
@@ -349,9 +385,9 @@ export const LinkChipNode = Node.create<LinkNodeOptions>({
   addCommands() {
     return {
       insertLinkChip:
-        (url) =>
+        (url, snapshot) =>
         ({ commands }) =>
-          commands.insertContent({ type: CHIP, attrs: snapshotAttrs({ url }) }),
+          commands.insertContent({ type: CHIP, attrs: insertAttrs(url, snapshot) }),
       updateLinkSnapshots: (url, snapshot, fetchedAt) => updateSnapshots(url, snapshot, fetchedAt),
       convertLinkMarkTo:
         (kind) =>
@@ -411,9 +447,9 @@ export const LinkCardNode = Node.create<LinkNodeOptions>({
   addCommands() {
     return {
       insertLinkCard:
-        (url) =>
+        (url, snapshot) =>
         ({ commands }) =>
-          commands.insertContent({ type: CARD, attrs: snapshotAttrs({ url }) }),
+          commands.insertContent({ type: CARD, attrs: insertAttrs(url, snapshot) }),
     };
   },
 });

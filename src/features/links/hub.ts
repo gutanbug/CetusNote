@@ -132,6 +132,25 @@ export function createLinkHub(deps: LinkHubDeps): LinkHub {
       connections.getState().connect(req);
       deps.openSettings();
     },
+    searchSources: () => {
+      // 순수 조회: 목록을 아직 읽지 않았으면 일단 연결된 것으로 보고 검색하게 둔다.
+      // 연결이 없으면 검색 결과가 unauthorized로 와서 「연결하기」가 보인다
+      const { list, loaded } = connections.getState();
+      const has = (kind: ConnectionKind) => !loaded || list.some((c) => c.kind === kind);
+      return [
+        { source: "jira", connected: has("atlassian") },
+        { source: "github", connected: has("github") },
+      ];
+    },
+    warmSearch: () => {
+      // 목록을 아직 읽지 않았으면(설정을 연 적 없음) 읽기를 시작한다. 렌더 밖(팝오버 열림)에서 부른다
+      if (!connections.getState().loaded) void connections.getState().load();
+    },
+    search: (source, query) => deps.storage.searchLinks(source, query),
+    connectSource: (source) => {
+      connections.getState().connect({ kind: source === "jira" ? "atlassian" : "github" });
+      deps.openSettings();
+    },
   };
 
   return {

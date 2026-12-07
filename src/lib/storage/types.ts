@@ -1,5 +1,6 @@
 import type { AttachmentKind } from "../attachments/limits";
 import type { LinkSnapshot } from "../links/types";
+import type { LinkSearchResult, LinkSearchSource } from "../links/search";
 import type {
   Connection,
   ConnectionInput,
@@ -393,6 +394,10 @@ export interface Storage {
   fetchAsset(pageId: string, url: string, options?: { publicOnly?: boolean }): Promise<string>;
   /** 외부 링크 가져오기 (EDIT-39·40, ADR-032). URL을 해석해 맞는 연결로 가져온다. 실패도 ok: false와 사유로 돌려준다 */
   fetchLink(url: string): Promise<LinkFetchResult>;
+  /** 외부 항목 검색 (EDIT-41, external-links.md §2.4). 최대 10개. 실패도 ok: false와 사유로 돌려준다 */
+  searchLinks(source: LinkSearchSource, query: string): Promise<LinkSearchResult>;
+  /** YouTube 틀 페이지의 루프백 주소 `http://127.0.0.1:포트` (EDIT-46, ADR-033). 쓸 수 없으면 null */
+  embedFrameOrigin(): Promise<string | null>;
   /** 연결 목록 (토큰 없음, SET-08) */
   listConnections(): Promise<Connection[]>;
   /** 저장하지 않고 서비스에 "나는 누구인가"만 물어본다 */
