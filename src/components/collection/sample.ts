@@ -11,6 +11,7 @@ export const SAMPLE_RECORDS: RecordItem[] = [
     assignee: "차민석",
     due: { date: "2026-11-24", text: "11월 24일", late: false },
     tags: [{ name: "회의", color: "blue" }],
+    progress: { done: 2, total: 4 },
   },
   {
     id: "r2",
@@ -26,6 +27,7 @@ export const SAMPLE_RECORDS: RecordItem[] = [
     status: "할 일",
     due: { date: "2026-11-28", text: "11월 28일", late: false },
     tags: [{ name: "기획", color: "purple" }],
+    progress: { done: 0, total: 6 },
   },
   {
     id: "r4",
@@ -43,6 +45,7 @@ export const SAMPLE_RECORDS: RecordItem[] = [
     assignee: "차민석",
     due: { date: "2026-11-03", text: "11월 3일", late: true },
     tags: [{ name: "디자인", color: "pink" }],
+    progress: { done: 3, total: 3 },
   },
 ];
 

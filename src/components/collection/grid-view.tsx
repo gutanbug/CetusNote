@@ -8,6 +8,7 @@ import { FileText, Maximize2, Plus, Type } from "lucide-react";
 import * as React from "react";
 import {
   AssigneePicker,
+  ChecklistCount,
   DatePicker,
   EmptyValue,
   StatusPicker,
@@ -723,7 +724,9 @@ const GridRow = React.memo(function GridRow({
             type="button"
             onClick={(e) => ctx.onOpen(r.id, e)}
             className={cn(
-              "flex min-w-0 flex-1 items-center gap-2 rounded-md text-left font-medium",
+              "flex min-w-0 items-center gap-2 rounded-md text-left font-medium",
+              // 체크리스트 개수가 제목 바로 뒤에 붙도록, 없으면 칸을 채워 누르기 쉽게
+              !r.progress && "flex-1",
               !r.title && "text-tertiary",
               focusRing,
             )}
@@ -739,6 +742,7 @@ const GridRow = React.memo(function GridRow({
               {name}
             </span>
           </button>
+          {r.progress ? <ChecklistCount {...r.progress} className="mr-auto" /> : null}
           <IconButton
             label={m.collection.grid.openPage(name)}
             onClick={() => ctx.onOpenPage(r.id)}

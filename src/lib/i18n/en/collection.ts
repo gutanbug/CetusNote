@@ -138,6 +138,7 @@ export const collection: Messages["collection"] = {
   recordDetail: {
     propertyMenu: (name) => `${name} property menu`,
     done: (done, total) => `Done ${done}/${total}`,
+    checklist: (done, total) => `Checklist: ${done} of ${total} done`,
     editTags: "Edit tags",
     prevRecord: "Previous record",
     nextRecord: "Next record",

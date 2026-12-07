@@ -19,7 +19,7 @@ import { focusRing, menuItem } from "@/components/ui/styles";
 import { valueButton } from "./styles";
 import type { SoftColor } from "@/components/ui/tag-chip";
 import { cn } from "@/lib/utils";
-import { CalendarDays, CalendarX, Check, X } from "lucide-react";
+import { CalendarDays, CalendarX, Check, ListChecks, X } from "lucide-react";
 import * as React from "react";
 
 /** 여는 클릭의 보조 키 — ⌘(⌃)면 뒤 탭에 연다 */
@@ -42,6 +42,8 @@ export type RecordItem = {
   /** 마감 — 날짜(YYYY-MM-DD)와 표시 문구 */
   due?: DateValue;
   tags: { name: string; color: SoftColor }[];
+  /** 본문 체크리스트 진행 — 할 일이 하나 이상일 때만 (COLL-05) */
+  progress?: { done: number; total: number };
   /** 보드 카드에 작게 보일 사용자 속성 (COLL-08) — 값이 있는 것만, 글로 */
   extra?: {
     key: string;
@@ -50,6 +52,41 @@ export type RecordItem = {
     chips?: { name: string; color: SoftColor }[];
   }[];
 };
+
+/**
+ * 체크리스트 개수 — 표 제목 칸·보드 카드에 `2/4`로 작게 (COLL-05). 상세의 진행 막대와 같은 값.
+ * 다 끝나면 포인트 색으로 바꿔 끝난 레코드를 훑어 찾게 한다.
+ */
+export function ChecklistCount({
+  done,
+  total,
+  className,
+}: {
+  done: number;
+  total: number;
+  className?: string;
+}) {
+  const m = useMessages();
+  const label = m.collection.recordDetail.checklist(done, total);
+  return (
+    <span
+      data-slot="checklist-count"
+      data-complete={done === total || undefined}
+      title={label}
+      className={cn(
+        "inline-flex shrink-0 items-center gap-1 text-label whitespace-nowrap text-secondary tabular-nums",
+        "data-complete:text-accent",
+        className,
+      )}
+    >
+      <ListChecks aria-hidden strokeWidth={1.5} className="size-3.5 shrink-0" />
+      <span className="sr-only">{label}</span>
+      <span aria-hidden>
+        {done}/{total}
+      </span>
+    </span>
+  );
+}
 
 /** 빈 값 */
 export function EmptyValue() {

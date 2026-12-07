@@ -139,6 +139,7 @@ export const collection = {
   recordDetail: {
     propertyMenu: (name: string) => `${name} 속성 메뉴`,
     done: (done: number, total: number) => `완료 ${done}/${total}`,
+    checklist: (done: number, total: number) => `체크리스트 ${total}개 중 ${done}개 완료`,
     editTags: "태그 편집",
     prevRecord: "이전 레코드",
     nextRecord: "다음 레코드",

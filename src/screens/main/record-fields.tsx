@@ -1,6 +1,13 @@
 import { AssigneePicker, DatePicker, type RecordItem } from "@/components/collection/fields";
 import { PROPERTY_ICONS } from "@/components/collection/property-types";
-import { fieldOf, formatDue, isoDate, nextColor, statusesOf } from "@/features/collection/model";
+import {
+  checklistProgress,
+  fieldOf,
+  formatDue,
+  isoDate,
+  nextColor,
+  statusesOf,
+} from "@/features/collection/model";
 import { pagesStore } from "@/features/pages";
 import { isFieldId, normalizeCollection, type Page, type StatusOption } from "@/lib/storage";
 import { msg } from "@/lib/i18n";
@@ -15,6 +22,7 @@ export function toRecordItem(
   statuses?: StatusOption[],
 ): RecordItem {
   const { status, assignee, start, due, tags } = page.props;
+  const progress = checklistProgress(page.content);
   return {
     id: page.id,
     title: page.title,
@@ -26,6 +34,7 @@ export function toRecordItem(
     ...(start ? { start: { date: start, text: formatDue(start, today).text, late: false } } : {}),
     ...(due ? { due: { date: due, ...formatDue(due, today) } } : {}),
     tags: tags.map((name) => ({ name, color: tagColor(tagColors?.[name]) })),
+    ...(progress.total ? { progress } : {}),
   };
 }
 

@@ -37,7 +37,7 @@ import {
   Trash2,
 } from "lucide-react";
 import * as React from "react";
-import { DateText, Owner, type OpenModifiers, type RecordItem } from "./fields";
+import { ChecklistCount, DateText, Owner, type OpenModifiers, type RecordItem } from "./fields";
 import { PageIcon } from "@/components/ui/page-icon";
 
 const ic = { strokeWidth: 1.5, "aria-hidden": true } as const;
@@ -243,8 +243,18 @@ function MetaRow({ units }: { units: MetaUnit[] }) {
 function Card({ item, dragging, className, ...props }: CardProps) {
   const m = useMessages();
   const extra = item.extra ?? [];
-  const meta = item.tags.length || item.assignee || item.due || extra.length;
+  const meta = item.tags.length || item.assignee || item.due || item.progress || extra.length;
   const units: MetaUnit[] = [
+    // 진행 개수는 접혀 숨지 않도록 맨 앞에 둔다 (COLL-05)
+    ...(item.progress
+      ? [
+          {
+            key: "checklist",
+            label: m.collection.recordDetail.checklist(item.progress.done, item.progress.total),
+            node: <ChecklistCount {...item.progress} />,
+          },
+        ]
+      : []),
     ...item.tags.map((t) => ({
       key: `tag:${t.name}`,
       label: t.name,
