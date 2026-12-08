@@ -378,8 +378,10 @@
   & td p {
     @apply p-0;
   }
-  & .selectedCell::after {
-    @apply pointer-events-none absolute inset-0 bg-selection-bg content-[''];
+  /* 여러 칸 선택: --selection-bg는 불투명 색이라 위에 덮으면 글자가 가려진다.
+     배경 이미지 층으로 칠해 글자 아래 · 칸 배경(제목 행 등) 위에 깐다 */
+  & .selectedCell {
+    background-image: linear-gradient(var(--selection-bg), var(--selection-bg));
   }
   /* 셀마다 하나씩 그려지므로 둥근 끝을 두지 않아야 행을 넘어 한 줄로 이어진다. 칸 경계선 위에 2px로 */
   & .column-resize-handle {
