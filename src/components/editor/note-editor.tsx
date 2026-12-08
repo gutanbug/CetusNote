@@ -383,6 +383,8 @@ export function NoteEditor({
         copyAsText: copyAsText ? (doc) => liveCopy.get()?.(doc) ?? "" : undefined,
         attachments: {
           importFile: (file) => liveAttachments.get()?.importFile(file) ?? Promise.resolve(null),
+          openDropped: (file) =>
+            liveAttachments.get()?.openDropped?.(file) ?? Promise.resolve(null),
         },
         emojiShortcode: emojiMenu.callbacks,
         linkPreview: liveLinkPreviewProxy,

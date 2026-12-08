@@ -1,4 +1,5 @@
-import { mergeAttributes, Node, type Editor } from "@tiptap/core";
+import { mergeAttributes, Node, type Editor, type JSONContent } from "@tiptap/core";
+import { cardAllowedAt } from "./block-placement";
 import { Plugin, PluginKey } from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
 import { NodeViewWrapper, ReactNodeViewRenderer, type ReactNodeViewProps } from "@tiptap/react";
@@ -35,6 +36,8 @@ export type AttachmentSource = {
   pick: (kind: AttachmentPickKind) => Promise<AttachmentPick | null>;
   /** 끌어 놓기·붙여 넣기로 받은 파일 → 첨부. 실패하면 null */
   importFile: (file: File) => Promise<AttachmentPick | null>;
+  /** 끌어 놓기·붙여 넣기 파일을 블록으로 연다(EDIT-49). null이면 첨부 카드로 둔다 */
+  openDropped?: DroppedOpener;
   /** 기본 앱으로 열기 */
   open: (path: string) => void;
   /** Finder·탐색기에서 보기 */
@@ -66,9 +69,13 @@ declare module "@tiptap/core" {
   }
 }
 
+/** 파일 → 넣을 블록들. 열 수 없으면 null */
+export type DroppedOpener = (file: File) => Promise<JSONContent[] | null>;
+
 type AttachmentBlockOptions = {
   /** 끌어 놓기·붙여 넣기 파일을 저장한다(이미지가 아닌 파일). 없어도 파일은 기본 동작을 막는다 */
   importFile: ((file: File) => Promise<AttachmentPick | null>) | null;
+  openDropped: DroppedOpener | null;
 };
 
 /** 이미지가 아닌 파일 (붙여 넣기·끌어 놓기) */
@@ -82,9 +89,24 @@ async function insertFiles(
   files: File[],
   pos: number,
   importFile: NonNullable<AttachmentBlockOptions["importFile"]>,
+  openDropped: DroppedOpener | null,
 ) {
   let at = pos;
   for (const file of files) {
+    // 열 수 있는 파일(문서 · 코드 · 표 · 노트북)은 블록으로 펼친다. 카드를 놓을 수 없는 자리(표 셀·코드 안)는 카드로 둔다
+    const size = editor.state.doc.content.size;
+    const opened =
+      openDropped && cardAllowedAt(editor.state.doc.resolve(Math.min(at, size)))
+        ? await openDropped(file).catch(() => null)
+        : null;
+    if (editor.isDestroyed) return;
+    if (opened?.length) {
+      const before = editor.state.doc.content.size;
+      const from = Math.min(at, before);
+      editor.chain().insertContentAt(from, opened).run();
+      at = from + (editor.state.doc.content.size - before);
+      continue;
+    }
     const info = await importFile(file).catch(() => null);
     if (!info) continue;
     if (editor.isDestroyed) return;
@@ -102,7 +124,7 @@ export const AttachmentBlock = Node.create<AttachmentBlockOptions>({
   selectable: true,
 
   addOptions() {
-    return { importFile: null };
+    return { importFile: null, openDropped: null };
   },
 
   addAttributes() {
@@ -188,6 +210,7 @@ export const AttachmentBlock = Node.create<AttachmentBlockOptions>({
 
   addProseMirrorPlugins() {
     const importFile = this.options.importFile;
+    const openDropped = this.options.openDropped;
     if (!importFile) return [];
     const editor = this.editor;
     return [
@@ -198,7 +221,7 @@ export const AttachmentBlock = Node.create<AttachmentBlockOptions>({
             const files = otherFiles(event.clipboardData);
             if (!files.length) return false;
             event.preventDefault();
-            void insertFiles(editor, files, view.state.selection.from, importFile);
+            void insertFiles(editor, files, view.state.selection.from, importFile, openDropped);
             return true;
           },
           handleDrop(view: EditorView, event: DragEvent, _slice, moved) {
@@ -207,7 +230,13 @@ export const AttachmentBlock = Node.create<AttachmentBlockOptions>({
             if (!files.length) return false;
             event.preventDefault();
             const at = view.posAtCoords({ left: event.clientX, top: event.clientY });
-            void insertFiles(editor, files, at?.pos ?? view.state.selection.from, importFile);
+            void insertFiles(
+              editor,
+              files,
+              at?.pos ?? view.state.selection.from,
+              importFile,
+              openDropped,
+            );
             return true;
           },
         },

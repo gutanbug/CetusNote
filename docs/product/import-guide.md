@@ -72,6 +72,37 @@ AFFiNE 공식 블로그(v0.27.4 기준, 2026-10-09 확인)에서 문서 메뉴�
 - AppFlowy: 공식 문서 색인은 가져오지 못했어요. 커뮤니티 공지(forum.appflowy.com/t/…/2743 「export a document page as an .md file」)와 mintlify 미러로 확인했어요. 공식 메뉴 이름은 미확인.
 - AFFiNE: 공식 블로그 「How to Export and Share Your Online Whiteboard」(affine.pro/blog/how-to-export-and-share-your-online-whiteboard), v0.27.4 기준. 문서 메뉴와 공유 패널의 「Markdown」 항목. 상위 「내보내기」 라벨은 미확인.
 
+## 끌어 놓아 열기 (EDIT-49)
+
+Finder · Windows 탐색기 · Linux 파일 관리자에서 노트로 끌어 놓은 파일은 첨부 카드 대신 놓은 자리에 바로 연다. 파일 종류는 확장자를 먼저 보고, 확장자를 모를 때만 MIME을 본다(아래 「OS별 차이」), 같은 파일을 여러 개 끌어 놓으면 놓은 순서대로 넣는다. 표 셀 · 코드 블록 안에 놓으면 열지 않고 첨부 카드로 둔다.
+
+| 종류                               | 대표 확장자                                                           | 넣는 방법                                                                          |
+| ---------------------------------- | --------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| 마크다운                           | md, markdown, mdx                                                     | 글로 변환. front matter는 뺀다. 상대 경로 그림은 원본 폴더를 몰라 글자로 남는다    |
+| 텍스트                             | txt, text                                                             | 문단으로 넣는다                                                                    |
+| HTML                               | html, htm, xhtml                                                      | HTML 글로 변환 (스크립트·스타일은 버린다)                                          |
+| Word                               | docx                                                                  | 문서 변환 (그림은 data URL만 옮긴다)                                               |
+| 코드 · 설정                        | ts, tsx, js, py, go, rs, java, json, yaml, toml, ini, sql, css, xml … | 언어가 붙은 코드 블록. 목록에 없는 언어(dart, scala, elixir 등)는 일반 텍스트 블록 |
+| 이름으로 정하는 파일               | Makefile, Dockerfile, .gitignore, .env, .env.local                    | 이름으로 언어를 고른다 (Dockerfile·.gitignore는 일반 텍스트)                       |
+| 표                                 | csv, tsv                                                              | 첫 줄을 머리글로 한 표. 따옴표 · 줄바꿈을 읽는다. 500행을 넘으면 첨부 카드         |
+| 주피터 노트북                      | ipynb                                                                 | 마크다운 셀은 글, 코드 셀은 코드 블록 (실행 결과는 버린다)                         |
+| 확장자 없는 텍스트 · 모르는 확장자 | LICENSE, configure, 그 밖                                             | 글이면 코드 블록(첫 줄 `#!`로 언어를 고른다), 아니면 첨부 카드                     |
+| 그림 · PDF · 영상 · 소리           | png, jpg, svg, pdf, mp4, mp3                                          | 기존 블록 (그림 · PDF 미리보기 · 미디어). svg는 그림으로 넣는다                    |
+| 그 밖                              | zip, exe, xlsx, rtf, 1 MiB를 넘는 글                                  | 첨부 카드                                                                          |
+
+### OS별 차이
+
+| 항목                  | macOS (WKWebView)        | Windows (WebView2)                                                                            | Linux (WebKitGTK)                                             | 처리                                                           |
+| --------------------- | ------------------------ | --------------------------------------------------------------------------------------------- | ------------------------------------------------------------- | -------------------------------------------------------------- |
+| 끌어 놓기 받기        | HTML5 drop               | HTML5 drop — `dragDropEnabled: false`여야 받는다                                              | HTML5 drop                                                    | 세 OS 모두 같은 `handleDrop` 경로                              |
+| `.ts` · `.mts` MIME   | 비어 있거나 `video/mp2t` | `video/vnd.dlna.mpeg-tts`                                                                     | `video/mp2t`                                                  | 확장자를 먼저 봐서 코드 블록                                   |
+| `.csv` MIME           | `text/csv`               | Excel이 있으면 `application/vnd.ms-excel`                                                     | `text/csv`                                                    | 확장자를 먼저 봐서 표                                          |
+| 확장자 없는 파일 MIME | 빈 값                    | 빈 값                                                                                         | `application/octet-stream` · `application/x-shellscript` 등   | 빈 값 · `octet-stream` · `application/x-*`는 내용을 본다       |
+| 글 인코딩             | UTF-8                    | UTF-8, UTF-16(BOM, 메모장 「유니코드」 · PowerShell 5), CP949(한국어 메모장 ANSI · Excel CSV) | UTF-8                                                         | UTF-16은 BOM이 있을 때만, CP949는 한글 음절이 있을 때만 읽는다 |
+| 줄바꿈                | LF                       | CRLF                                                                                          | LF                                                            | 코드 블록은 LF로 맞춘다                                        |
+| 파일 이름 대소문자    | 대체로 소문자            | `README.MD`, `MAKEFILE`                                                                       | 대소문자 섞임                                                 | 소문자로 맞춰 비교                                             |
+| OS 설정 파일          | —                        | sln · csproj · vcxproj · props · reg · inf · ps1 · bat                                        | `.service` · `.desktop` · PKGBUILD · `.bashrc` · `.gitconfig` | 코드 블록 (xml · ini · bash)                                   |
+
 ## 제한
 
 | 항목                       | 한도     |

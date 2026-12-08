@@ -42,7 +42,7 @@ import { LinkCardNode, LinkChipNode } from "./link-nodes";
 import { EmbedNode, NOOP_EMBED_HOST, type EmbedHost } from "./embed-node";
 import type { LinkPreviewHost } from "./link-preview-host";
 import { LinkPasteMenuExtension, type LinkPasteState } from "./link-paste-plugin";
-import { AttachmentBlock, type AttachmentPick } from "./attachment";
+import { AttachmentBlock, type AttachmentPick, type DroppedOpener } from "./attachment";
 import { emojiShortcodeSuggestion, type EmojiShortcodeCallbacks } from "./emoji-shortcode";
 import { msg } from "@/lib/i18n";
 
@@ -74,7 +74,10 @@ export type EditorExtensionOptions = {
   /** 주면 여러 블록을 복사할 때 글자(text/plain)를 이 변환(마크다운)으로 (EDIT-26) */
   copyAsText?: CopyAsText;
   /** 파일 첨부 블록(EDIT-31~33). 이미지가 아닌 파일을 붙여 넣거나 끌어 놓으면 이것으로 저장한다 */
-  attachments?: { importFile: (file: File) => Promise<AttachmentPick | null> };
+  attachments?: {
+    importFile: (file: File) => Promise<AttachmentPick | null>;
+    openDropped?: DroppedOpener;
+  };
   /** `:` 단축 코드 목록(EDIT-35). 주면 입력 중에 목록을 보여 준다. 입력 규칙(EDIT-19)은 늘 켜져 있다 */
   emojiShortcode?: EmojiShortcodeCallbacks;
 };
@@ -183,7 +186,10 @@ export function createExtensions({
     CodeBlock,
     ImageBlock.configure({ upload: upload ?? null, fetch: fetchImage ?? null }),
     // 이미지 plugin이 먼저 받는다. 여기서는 이미지가 아닌 파일만 다룬다
-    AttachmentBlock.configure({ importFile: attachments?.importFile ?? null }),
+    AttachmentBlock.configure({
+      importFile: attachments?.importFile ?? null,
+      openDropped: attachments?.openDropped ?? null,
+    }),
     TableKit.configure({ table: { resizable: true, cellMinWidth: 80 } }),
     TableSelectAll,
     ...mathExtensions(onMathClick),

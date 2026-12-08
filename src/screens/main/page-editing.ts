@@ -17,6 +17,7 @@ import { PAGE_LINK_PREFIX, type MentionSource } from "@/components/editor/page-m
 import type { PageTag } from "@/components/page/properties";
 import { toast } from "@/components/ui/toast";
 import { dataUrlToFile } from "@/components/editor/remote-images";
+import { openDroppedFile } from "./open-dropped";
 import { linkConnections } from "@/features/links";
 import { isAtlassianSiteUrl } from "@/features/links/hub";
 import { getStorage } from "@/lib/storage/default";
@@ -94,6 +95,7 @@ export function usePageAttachments(pageId: string): AttachmentSource {
         importAttachmentFile(pageId, file).then(toPick, (e: unknown) =>
           failed(e, attachmentKind(file.name, file.type)),
         ),
+      openDropped: (file) => openDroppedFile(pageId, file),
       open: (path) => void openAttachment(path).catch((e: unknown) => failed(e)),
       reveal: (path) => void revealAttachment(path).catch((e: unknown) => failed(e)),
       saveAs: (path) => void saveAttachmentAs(path).catch((e: unknown) => failed(e)),
