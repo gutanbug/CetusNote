@@ -24,6 +24,10 @@ import {
 } from "./page-mention";
 import { SlashLayer } from "./slash-layer";
 import { LinkPasteLayer } from "./link-paste-layer";
+import { cardAllowedAt } from "./link-paste-plugin";
+import type { Transaction } from "@tiptap/pm/state";
+import { insertLinkContent, mapImportRange } from "./link-content-insert";
+import { toast } from "@/components/ui/toast";
 import { LinkInsertForm, type LinkInsertForm as LinkForm } from "./link-insert-popover";
 import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover";
 import type { LinkPasteState } from "./link-paste-plugin";
@@ -193,7 +197,11 @@ export function NoteEditor({
   );
   const emojiAnchor = React.useMemo(() => caretAnchor(emojiAt ?? 0), [emojiAt, caretAnchor]);
   // 슬래시 「외부 링크」: 방금 지운 `/검색어` 자리에 URL 팝오버를 연다 (§2.2). 빈 줄이면 카드, 아니면 칩
-  const [linkAt, setLinkAt] = React.useState<{ at: number; form: LinkForm } | null>(null);
+  const [linkAt, setLinkAt] = React.useState<{
+    at: number;
+    form: LinkForm;
+    blocks: boolean;
+  } | null>(null);
   const linkAnchor = React.useMemo(() => caretAnchor(linkAt?.at ?? 0), [linkAt, caretAnchor]);
   const linkOpen = linkAt !== null;
   // 링크 팝오버를 열 때 검색 출처 연결 목록을 미리 읽는다 (렌더 중에는 읽지 않는다)
@@ -220,13 +228,54 @@ export function NoteEditor({
     if (!e) return;
     const at = e.state.selection.from;
     const blank = e.state.selection.$from.parent.textContent.trim() === "";
-    setLinkAt({ at, form: blank ? "card" : "chip" });
+    const blocks = cardAllowedAt(e.state.selection.$from);
+    setLinkAt({ at, form: blank && blocks ? "card" : "chip", blocks });
+  };
+  /** 내용 가져오기 (EDIT-48). 가져오는 동안은 아무것도 넣지 않고 안내만 보인다. 성공하면 range를 가져온 블록으로 바꾸고, 실패하면 링크를 남긴다 */
+  const importLinkContent = async (url: string, range: { from: number; to: number }) => {
+    const host = linkPreview;
+    if (!host?.readContent) return;
+    const m = msg().editor.linkPreview;
+    const start = editorRef.current;
+    if (!start) return;
+    toast(m.contentLoading);
+    // 기다리는 동안 문서가 바뀌면(계속 입력 등) 범위를 따라 옮긴다
+    let live = range;
+    const track = ({ transaction }: { transaction: Transaction }) => {
+      if (transaction.docChanged) live = mapImportRange(live, transaction.mapping);
+    };
+    start.on("transaction", track);
+    const res = await host
+      .readContent(url)
+      .catch(() => ({ ok: false as const, reason: "network" as const }))
+      .finally(() => start.off("transaction", track));
+    const e = editorRef.current;
+    if (!e || e.isDestroyed || e !== start) return;
+    if (!res.ok) {
+      if (res.reason === "unauthorized") {
+        toast(m.contentUnauthorized, {
+          action: { label: m.connect, onClick: () => host.connect(url) },
+        });
+      } else {
+        toast.error(m.contentFailed);
+      }
+      return;
+    }
+    if (!insertLinkContent(e, live, url, res.content.doc)) toast.error(m.contentFailed);
+  };
+  const importPasteContent = (state: LinkPasteState) => {
+    void importLinkContent(state.url, { from: state.from, to: state.to });
   };
   const insertLink = (url: string, form: LinkForm, snapshot?: LinkSnapshot) => {
     const e = editorRef.current;
     const at = linkAt?.at;
+    const blocks = linkAt?.blocks ?? false;
     setLinkAt(null);
     if (!e || at === undefined) return;
+    if (form === "content") {
+      if (blocks) void importLinkContent(url, { from: at, to: at });
+      return;
+    }
     const chain = e.chain().focus().setTextSelection(at);
     if (form === "card") chain.insertLinkCard(url, snapshot).run();
     else chain.insertLinkChip(url, snapshot).run();
@@ -307,6 +356,8 @@ export function NoteEditor({
       open: (url) => liveLinkPreview.get()?.open(url),
       copy: (url) => liveLinkPreview.get()?.copy(url),
       connect: (url) => liveLinkPreview.get()?.connect(url),
+      // 읽기 창 (EDIT-47). 호스트에 없으면 false — 노드가 원본 열기로 돌아간다
+      openReader: (url, opts) => liveLinkPreview.get()?.openReader?.(url, opts) ?? false,
     }),
     [liveLinkPreview, linkListeners],
   );
@@ -337,6 +388,7 @@ export function NoteEditor({
         linkPreview: liveLinkPreviewProxy,
         embedHost: liveEmbedHostProxy,
         linkPasteMenu: setLinkPasteMenu,
+        linkPasteCanReadContent: () => !!liveLinkPreview.get()?.readContent,
         fetchImage: images?.fetch
           ? (url) =>
               liveImages.get()?.fetch?.(url) ??
@@ -403,7 +455,9 @@ export function NoteEditor({
         <>
           <FloatingToolbar editor={editor} onOpenLink={onOpenLink} />
           <BlockHandle editor={editor} />
-          {editor ? <LinkPasteLayer editor={editor} state={linkPasteMenu} /> : null}
+          {editor ? (
+            <LinkPasteLayer editor={editor} state={linkPasteMenu} onImport={importPasteContent} />
+          ) : null}
           <SlashLayer
             editor={editor}
             state={slash.state}
@@ -451,6 +505,7 @@ export function NoteEditor({
               >
                 <LinkInsertForm
                   defaultForm={linkAt.form}
+                  allowBlocks={linkAt.blocks}
                   onInsert={insertLink}
                   onCancel={() => setLinkAt(null)}
                   sources={linkPreview?.searchSources?.()}

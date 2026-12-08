@@ -88,7 +88,15 @@ export function LinkCard({
           type="button"
           data-slot="link-card-open"
           aria-describedby={descId}
-          onClick={() => actions.onOpen?.()}
+          onClick={(e) =>
+            e.metaKey || e.ctrlKey ? actions.onOpen?.() : (actions.onRead ?? actions.onOpen)?.()
+          }
+          onKeyDown={(e) => {
+            // Enter는 클릭으로 오는데, ⌘Enter는 원본을 연다 (클릭은 막는다)
+            if (e.key !== "Enter" || !(e.metaKey || e.ctrlKey)) return;
+            e.preventDefault();
+            actions.onOpen?.();
+          }}
           className={cn(
             "flex min-w-0 flex-1 items-start gap-3 rounded-md text-left outline-none",
             "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent focus-visible:outline-solid",

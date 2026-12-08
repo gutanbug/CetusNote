@@ -10,7 +10,10 @@ import { linkNodeText, parseSnapshotAttr, snapshotLabel } from "@/lib/links/snap
 import type { LinkPreviewAttrs, LinkSnapshot, LinkState } from "@/lib/links/types";
 import { LinkCard } from "./link-card";
 import { LinkChipWithPreview } from "./link-hover-card";
-import type { LinkPreviewHost, LinkRuntime } from "./link-preview-host";
+import type { LinkContent, LinkPreviewHost, LinkRuntime } from "./link-preview-host";
+import { parseLinkUrl } from "@/lib/links/parse-url";
+import { isReadableUrlProvider } from "@/lib/links/read";
+import { cardAllowedAt } from "./block-placement";
 
 /**
  * 외부 링크 노드 (EDIT-39 칩 · EDIT-40 카드). 이름 `linkChip`(인라인) · `linkCard`(블록).
@@ -252,8 +255,35 @@ function useActions(
     // 메뉴가 닫히며 (사라진) 트리거로 포커스를 돌리려 한 뒤에 옮긴다
     if (kind === "link") requestAnimationFrame(() => editor.commands.focus());
   };
+  // 읽기 창 (EDIT-47): Jira · Confluence만. 가져온 본문은 이 노드가 든 블록 바로 뒤에 넣는다
+  /** 이 링크 뒤에 블록을 넣을 수 있는가 — 표 셀 · 목록 항목 · 코드 안이면 아니다 (붙여 넣기 · 슬래시와 같은 규칙) */
+  const canImportHere = () => {
+    const pos = getPos();
+    return pos !== undefined && cardAllowedAt(editor.state.doc.resolve(pos));
+  };
+  const importAfter = (content: LinkContent) => {
+    const pos = getPos();
+    // 읽기 창이 열린 동안 링크가 옮겨졌을 수 있다 — 넣는 순간 다시 확인한다
+    if (pos === undefined || !canImportHere()) return;
+    const doc = editor.state.doc;
+    const node = doc.nodeAt(pos);
+    const nodes = content.doc.content ?? [];
+    if (!node || nodes.length === 0) return;
+    // 칩(인라인)은 문단 뒤에, 카드(블록)는 자기 뒤에 넣는다
+    const at = node.isInline ? doc.resolve(pos).after(doc.resolve(pos).depth) : pos + node.nodeSize;
+    editor.commands.insertContentAt(at, nodes);
+  };
+  const readable = !!host?.openReader && isReadableUrlProvider(parseLinkUrl(url)?.provider);
   return {
     onOpen: host ? () => host.open(url) : undefined,
+    onRead: readable
+      ? () => {
+          const opened = host?.openReader?.(url, {
+            onImport: editable && canImportHere() ? importAfter : undefined,
+          });
+          if (!opened) host?.open(url);
+        }
+      : undefined,
     onCopyLink: host ? () => host.copy(url) : undefined,
     onRefresh: host && editable ? () => host.request(url, { force: true }) : undefined,
     onConnect: host && editable ? () => host.connect(url) : undefined,

@@ -1,6 +1,7 @@
 import type { AttachmentKind } from "../attachments/limits";
 import type { LinkSnapshot } from "../links/types";
 import type { LinkSearchResult, LinkSearchSource } from "../links/search";
+import type { LinkImageResult, LinkReadResult } from "../links/read";
 import type {
   Connection,
   ConnectionInput,
@@ -396,6 +397,10 @@ export interface Storage {
   fetchLink(url: string): Promise<LinkFetchResult>;
   /** 외부 항목 검색 (EDIT-41, external-links.md §2.4). 최대 10개. 실패도 ok: false와 사유로 돌려준다 */
   searchLinks(source: LinkSearchSource, query: string): Promise<LinkSearchResult>;
+  /** Jira 이슈 · Confluence 페이지 본문 읽기 (EDIT-47 · 48). 그 밖의 서비스는 unsupported */
+  readLink(url: string): Promise<LinkReadResult>;
+  /** Atlassian 본문 속 이미지 (연결의 사이트 호스트만, 인증 포함) → data URL */
+  fetchLinkImage(url: string): Promise<LinkImageResult>;
   /** YouTube 틀 페이지의 루프백 주소 `http://127.0.0.1:포트` (EDIT-46, ADR-033). 쓸 수 없으면 null */
   embedFrameOrigin(): Promise<string | null>;
   /** 연결 목록 (토큰 없음, SET-08) */

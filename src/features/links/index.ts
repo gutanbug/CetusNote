@@ -8,6 +8,7 @@ import { createLinkHub } from "./hub";
 import type { EmbedHost } from "@/components/editor/embed-node";
 import { snapshotLabel } from "@/lib/links/snapshot";
 import type { ConnectionsState } from "./connections-store";
+import type { LinkReaderState } from "./hub";
 
 /**
  * 외부 링크 기능의 앱 단위 인스턴스 (EDIT-39 · EDIT-40 · SET-08). 화면은 여기서만 가져온다.
@@ -60,6 +61,11 @@ export const registerLinkEditor = hub.registerEditor;
 
 // 앱 시작 때 목록을 읽는다 (설정 › 연결이 열리기 전에 끝나 있도록)
 void linkConnections.getState().load();
+
+export const linkReader = hub.reader;
+export function useLinkReader<T>(selector: (s: LinkReaderState) => T): T {
+  return useStore(hub.reader, selector);
+}
 
 export function useConnections<T>(selector: (s: ConnectionsState) => T): T {
   return useStore(hub.connections, selector);

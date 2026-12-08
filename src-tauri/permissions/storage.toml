@@ -38,6 +38,8 @@ permissions = [
   "allow-asset-fetch",
   "allow-link-fetch",
   "allow-link-search",
+  "allow-link-read",
+  "allow-link-image",
   "allow-embed-frame-origin",
   "allow-connections-list",
   "allow-connection-verify",

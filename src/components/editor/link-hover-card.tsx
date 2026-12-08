@@ -41,6 +41,7 @@ export function LinkHoverCard({
   refreshing = false,
   readOnly = false,
   onOpen,
+  onRead,
   onRefresh,
   onConnect,
   onCopyLink,
@@ -51,9 +52,16 @@ export function LinkHoverCard({
 }: LinkHoverCardProps) {
   const meta = useLinkMeta({ url, snapshot, fetchedAt, state, now });
   const t = meta.t;
+  const r = useMessages().editor.linkReader;
 
+  // Jira · Confluence는 읽기 창이 기본이고 「원본 열기」는 보조가 된다 (EDIT-47)
+  const readButton = onRead ? (
+    <Button size="sm" variant="primary" onClick={onRead}>
+      {r.readLabel}
+    </Button>
+  ) : null;
   const openButton = onOpen ? (
-    <Button size="sm" variant="primary" onClick={onOpen}>
+    <Button size="sm" variant={onRead ? "secondary" : "primary"} onClick={onOpen}>
       {t.open}
     </Button>
   ) : null;
@@ -62,6 +70,7 @@ export function LinkHoverCard({
   if (readOnly) {
     actions = (
       <>
+        {readButton}
         {openButton}
         {onCopyLink ? (
           <Button size="sm" variant="secondary" onClick={onCopyLink}>
@@ -83,13 +92,19 @@ export function LinkHoverCard({
       </Button>
     ) : null;
   } else if (state === "forbidden" || state === "notFound") {
-    actions = openButton;
+    actions = (
+      <>
+        {readButton}
+        {openButton}
+      </>
+    );
   } else if (state !== "loading") {
     const hasMenu = Boolean(
       onCopyLink || onShowAsCard || onShowAsLink || onShowAsEmbed || onRemove,
     );
     actions = (
       <>
+        {readButton}
         {openButton}
         {onRefresh ? (
           <IconButton
@@ -186,6 +201,7 @@ export function LinkChipWithPreview({
   selected,
   className,
   onOpen,
+  onRead,
   onRefresh,
   onConnect,
   onCopyLink,
@@ -243,12 +259,19 @@ export function LinkChipWithPreview({
         }
       : undefined;
 
+  /** Jira · Confluence는 누르면 읽기 창을 바로 연다 (팝오버는 마우스 올림으로만 연다) */
+  const openOrRead = () => {
+    if (!onRead) return openBy(false);
+    close();
+    onRead();
+  };
+
   const handleChipOpen = ({ modifier }: { modifier: boolean }) => {
     if (modifier) {
       onOpen?.({ modifier: true });
       return;
     }
-    openBy(false);
+    openOrRead();
   };
 
   return (
@@ -276,7 +299,7 @@ export function LinkChipWithPreview({
               onOpen?.({ modifier: true });
               return;
             }
-            openBy(false);
+            openOrRead();
           }}
         >
           <LinkChip
@@ -322,6 +345,7 @@ export function LinkChipWithPreview({
           readOnly={readOnly}
           refreshing={refreshing}
           onOpen={after(() => onOpen?.({ modifier: false }))}
+          onRead={after(onRead)}
           onRefresh={onRefresh}
           onConnect={after(onConnect)}
           onCopyLink={onCopyLink}

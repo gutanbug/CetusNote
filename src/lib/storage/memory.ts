@@ -28,6 +28,7 @@ import { isValidId, ulid } from "./ulid";
 import { parseLinkUrl } from "../links/parse-url";
 import type { JiraIssueType, JiraStatusCategory, LinkSnapshot, LinkTarget } from "../links/types";
 import type { LinkSearchItem, LinkSearchResult, LinkSearchSource } from "../links/search";
+import type { LinkImageResult, LinkReadResult } from "../links/read";
 
 type MemoryOptions = {
   pages?: Page[];
@@ -136,6 +137,28 @@ const GITHUB_SEARCH_ROWS: [
   ["acme/web-clipper", 17, "issue", "설정 저장 시 토큰 초기화", "closed"],
 ];
 
+// Confluence 검색(EDIT-48) 샘플: [페이지 id, 제목, 스페이스, 발췌]
+const CONFLUENCE_SEARCH_ROWS: [string, string, string, string][] = [
+  ["98304", "릴리스 체크리스트", "엔지니어링", "배포 전에 확인할 항목과 담당자를 정리합니다."],
+  ["98311", "온보딩 가이드", "엔지니어링", "새로 합류한 사람이 첫 주에 할 일을 모았습니다."],
+  ["98320", "디자인 원칙", "디자인", "콘텐츠가 주인공, 조용한 위계, 키보드 우선."],
+  ["98342", "장애 대응 절차", "운영", "알림을 받으면 상황판을 열고 담당자를 지정합니다."],
+  ["98357", "2026 로드맵", "제품", "분기별 목표와 핵심 지표를 정리한 문서입니다."],
+  ["98365", "API 오류 코드 표", "엔지니어링", "서버가 돌려주는 오류 코드와 뜻."],
+];
+
+/** 읽기 창 견본 본문 (Confluence 내보내기 HTML과 비슷한 모양 — 상대 주소 이미지 · 표 · 코드 포함) */
+const SAMPLE_CONFLUENCE_HTML = `<h2>목적</h2><p>배포 전에 확인할 항목을 한곳에 모읍니다. 자세한 절차는 <a href="/wiki/spaces/ENG/pages/98342">장애 대응 절차</a>를 봅니다.</p>
+<h2>확인 항목</h2><ul><li><p>모든 테스트 통과</p></li><li><p>변경 기록 작성</p></li><li><p>릴리스 노트 검토</p></li></ul>
+<table><tbody><tr><th><p>단계</p></th><th><p>담당</p></th></tr><tr><td><p>빌드</p></td><td><p>샘플 사용자</p></td></tr><tr><td><p>배포</p></td><td><p>운영팀</p></td></tr></tbody></table>
+<pre>pnpm check &amp;&amp; pnpm tauri build</pre>
+<p><img src="/wiki/download/attachments/98304/diagram.png" alt="배포 흐름" width="600"></p>
+<p>문의는 <strong>#release</strong> 채널로 남겨 주세요.</p>`;
+const SAMPLE_JIRA_HTML = `<p>로그인 화면에서 비밀번호를 틀리면 오류 문구가 두 번 나옵니다.</p><h3>재현</h3><ol><li>로그인 화면을 연다</li><li>틀린 비밀번호를 넣는다</li></ol><p>기대: 오류 문구 한 번.</p>`;
+/** 견본 이미지 (1×1 회색 PNG) */
+const SAMPLE_IMAGE =
+  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mN89+7dfwAJZwPh3uRjVgAAAABJRU5ErkJggg==";
+
 /** 빈 검색어는 앞 5개, 아니면 키·제목에 글자가 들어간 항목을 최대 10개 */
 function filterSearchItems(items: LinkSearchItem[], query: string): LinkSearchItem[] {
   const q = query.trim().toLowerCase();
@@ -148,7 +171,9 @@ function filterSearchItems(items: LinkSearchItem[], query: string): LinkSearchIt
           ? `${s.key} ${s.summary}`
           : s.provider === "github"
             ? `${s.repo}#${s.number} ${s.title}`
-            : "";
+            : s.provider === "confluence"
+              ? `${s.title} ${s.space ?? ""}`
+              : "";
       return hay.toLowerCase().includes(q);
     })
     .slice(0, 10);
@@ -706,6 +731,65 @@ export function createMemoryStorage(options: MemoryOptions = {}): Storage & {
       }
       return { ok: true, snapshot: sampleLink(target) };
     },
+    async readLink(url): Promise<LinkReadResult> {
+      await wait(500);
+      const target = parseLinkUrl(url);
+      if (!target) return { ok: false, reason: "invalid" };
+      if (target.provider !== "jira" && target.provider !== "confluence")
+        return { ok: false, reason: "unsupported" };
+      if (url.includes("error")) return { ok: false, reason: "network" };
+      if (url.includes("notfound")) return { ok: false, reason: "notFound" };
+      const linked = connections.some(
+        (c) =>
+          c.kind === "atlassian" &&
+          c.site !== undefined &&
+          new URL(c.site).hostname === target.site,
+      );
+      if (!linked) return { ok: false, reason: "unauthorized" };
+      if (target.provider === "jira") {
+        return {
+          ok: true,
+          snapshot: sampleLink(target),
+          html: SAMPLE_JIRA_HTML,
+          comments: [
+            {
+              author: "샘플 사용자",
+              created: "2026-12-01T10:00:00.000Z",
+              html: "<p>재현했어요.</p>",
+            },
+            {
+              author: "리뷰어",
+              created: "2026-12-02T08:30:00.000Z",
+              html: "<p>수정 확인 부탁해요.</p>",
+            },
+          ],
+        };
+      }
+      const row = CONFLUENCE_SEARCH_ROWS.find(([id]) => id === target.pageId);
+      const snapshot = sampleLink(target);
+      return {
+        ok: true,
+        snapshot:
+          row && snapshot.provider === "confluence"
+            ? { ...snapshot, title: row[1], space: row[2] }
+            : snapshot,
+        html: SAMPLE_CONFLUENCE_HTML,
+      };
+    },
+    async fetchLinkImage(url): Promise<LinkImageResult> {
+      await wait(200);
+      const host = (() => {
+        try {
+          return new URL(url).hostname;
+        } catch {
+          return "";
+        }
+      })();
+      const linked = connections.some(
+        (c) => c.kind === "atlassian" && c.site !== undefined && new URL(c.site).hostname === host,
+      );
+      return linked ? { ok: true, dataUrl: SAMPLE_IMAGE } : { ok: false, reason: "invalid" };
+    },
     async embedFrameOrigin(): Promise<string | null> {
       return null;
     },
@@ -730,6 +814,19 @@ export function createMemoryStorage(options: MemoryOptions = {}): Storage & {
               project: key.split("-")[0],
               updated: SEARCH_UPDATED,
             },
+          }),
+        );
+        return { ok: true, items: filterSearchItems(items, query) };
+      }
+      if (source === "confluence") {
+        const site = connections.find((c) => c.kind === "atlassian" && c.site !== undefined)?.site;
+        if (!site) return { ok: false, reason: "unauthorized" };
+        if (query.includes("error")) return { ok: false, reason: "network" };
+        const host = new URL(site).host;
+        const items: LinkSearchItem[] = CONFLUENCE_SEARCH_ROWS.map(
+          ([id, title, space, excerpt]) => ({
+            url: `https://${host}/wiki/spaces/ENG/pages/${id}`,
+            snapshot: { provider: "confluence", title, space, excerpt, updated: SEARCH_UPDATED },
           }),
         );
         return { ok: true, items: filterSearchItems(items, query) };

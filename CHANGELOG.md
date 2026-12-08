@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Reader window for Jira and Confluence links: clicking a Jira or Confluence chip or card (or pressing Enter on it) opens the item in a window inside the app instead of the browser. Jira shows the description and the 20 most recent comments; Confluence shows the page body with its images. 「Import as note」 puts the content right below the link, and ⌘-click still opens the original page. (EDIT-47)
+- Confluence search and import: the 「External link」 slash command has a Confluence tab that lists the pages you worked on and finds pages by title or text. A Confluence page can be imported as note blocks from that tab, from the paste menu (「Import content」), or from the reader window. Images are downloaded with your Atlassian connection and saved with the page, and one undo removes the whole import. Imported content is a copy and does not follow later changes to the page. (EDIT-48)
+
+### Fixed
+
+- Selecting several table cells no longer hides their text behind the selection colour. (EDIT-21)
+- Collection record pages now offer the same external link search tabs (Jira, Confluence, GitHub), reader window and web embeds as normal pages. (COLL-05)
+- Confluence pages on Data Center servers now load in link cards. Previously only Confluence Cloud pages loaded. (EDIT-40)
+
 ## [0.1.9] - 2026-12-07
 
 ### Added

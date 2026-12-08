@@ -146,7 +146,13 @@ export function LinkSearchPanel({
           autoComplete="off"
           spellCheck={false}
           disabled={!connected}
-          placeholder={source === "jira" ? t.searchPlaceholderJira : t.searchPlaceholderGithub}
+          placeholder={
+            source === "jira"
+              ? t.searchPlaceholderJira
+              : source === "confluence"
+                ? t.searchPlaceholderConfluence
+                : t.searchPlaceholderGithub
+          }
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           onKeyDown={(e) => {
@@ -168,7 +174,14 @@ export function LinkSearchPanel({
           }}
         />
         <p id={hintId} className="text-caption text-tertiary" role={failText ? "alert" : undefined}>
-          {failText ?? (showHint ? (source === "jira" ? t.hintJira : t.hintGithub) : null)}
+          {failText ??
+            (showHint
+              ? source === "jira"
+                ? t.hintJira
+                : source === "confluence"
+                  ? t.hintConfluence
+                  : t.hintGithub
+              : null)}
         </p>
       </div>
 
@@ -223,8 +236,26 @@ export function LinkSearchPanel({
                 )}
               >
                 <LinkIcon glyph={view.glyph} state="resolved" />
-                <span className="shrink-0 font-mono text-code text-secondary">{id}</span>
-                <span className="min-w-0 flex-1 truncate">{view.title}</span>
+                {item.snapshot.provider === "confluence" ? (
+                  <span className="grid min-w-0 flex-1 gap-0.5">
+                    <span className="flex min-w-0 items-baseline gap-2">
+                      <span className="min-w-0 flex-1 truncate">{view.title}</span>
+                      {item.snapshot.space ? (
+                        <span className="shrink-0 font-mono text-code text-secondary">
+                          {item.snapshot.space}
+                        </span>
+                      ) : null}
+                    </span>
+                    {view.excerpt ? (
+                      <span className="truncate text-caption text-tertiary">{view.excerpt}</span>
+                    ) : null}
+                  </span>
+                ) : (
+                  <>
+                    <span className="shrink-0 font-mono text-code text-secondary">{id}</span>
+                    <span className="min-w-0 flex-1 truncate">{view.title}</span>
+                  </>
+                )}
                 {view.status ? (
                   <span
                     className={cn(

@@ -69,6 +69,8 @@ export type EditorExtensionOptions = {
   embedHost?: EmbedHost | null;
   /** 붙여 넣은 URL 메뉴 상태가 바뀔 때 (ED-LinkPasteMenu) */
   linkPasteMenu?: (state: LinkPasteState | null) => void;
+  /** Confluence 내용 가져오기를 쓸 수 있는지 (EDIT-48) */
+  linkPasteCanReadContent?: () => boolean;
   /** 주면 여러 블록을 복사할 때 글자(text/plain)를 이 변환(마크다운)으로 (EDIT-26) */
   copyAsText?: CopyAsText;
   /** 파일 첨부 블록(EDIT-31~33). 이미지가 아닌 파일을 붙여 넣거나 끌어 놓으면 이것으로 저장한다 */
@@ -115,10 +117,14 @@ export function createExtensions({
   linkPreview,
   embedHost,
   linkPasteMenu,
+  linkPasteCanReadContent,
 }: EditorExtensionOptions = {}): AnyExtension[] {
   return [
     // 키 입력을 먼저 받아야 메뉴가 열렸을 때 Enter·↑↓가 기본 동작보다 앞선다
-    LinkPasteMenuExtension.configure({ onChange: linkPasteMenu ?? (() => {}) }),
+    LinkPasteMenuExtension.configure({
+      onChange: linkPasteMenu ?? (() => {}),
+      canReadContent: linkPasteCanReadContent ?? (() => false),
+    }),
     ...(slash ? [slashCommand(slash)] : []),
     ...(mention ? [mentionSuggestion(mention.callbacks, mention.search)] : []),
     PageMention.configure({ resolve: mention?.resolve, open: mention?.open }),

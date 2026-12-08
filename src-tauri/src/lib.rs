@@ -117,6 +117,8 @@ pub fn run() {
             commands::asset_src_path,
             links::link_fetch,
             links::link_search,
+            links::link_read,
+            links::link_image,
             embed_frame::embed_frame_origin,
             connections::connections_list,
             connections::connection_verify,

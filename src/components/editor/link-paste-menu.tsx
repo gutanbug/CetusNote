@@ -1,13 +1,13 @@
 import { popoverSurface } from "@/components/ui/styles";
 import { useMessages } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
-import { Frame, Link2, PanelTop, RectangleHorizontal } from "lucide-react";
+import { FileDown, Frame, Link2, PanelTop, RectangleHorizontal } from "lucide-react";
 import * as React from "react";
 
-/** 붙여 넣은 링크의 표시 형태 (§2.1). embed는 알려진 서비스 주소일 때만 보인다 (embeds.md §3.3) */
-export type PasteChoice = "link" | "chip" | "card" | "embed";
+/** 붙여 넣은 링크의 표시 형태 (§2.1). embed는 알려진 서비스 주소일 때만 보인다 (embeds.md §3.3). content(내용 가져오기)는 Confluence 주소이고 블록을 넣을 자리일 때만 보인다 (EDIT-48) */
+export type PasteChoice = "link" | "chip" | "card" | "embed" | "content";
 
-export const PASTE_CHOICES: readonly PasteChoice[] = ["link", "chip", "card", "embed"];
+export const PASTE_CHOICES: readonly PasteChoice[] = ["link", "chip", "card", "embed", "content"];
 
 export const pasteOptionId = (listId: string, choice: PasteChoice) => `${listId}-${choice}`;
 
@@ -28,6 +28,7 @@ const ICONS: Record<PasteChoice, React.ReactNode> = {
   chip: <RectangleHorizontal strokeWidth={1.5} aria-hidden />,
   card: <PanelTop strokeWidth={1.5} aria-hidden />,
   embed: <Frame strokeWidth={1.5} aria-hidden />,
+  content: <FileDown strokeWidth={1.5} aria-hidden />,
 };
 
 /**

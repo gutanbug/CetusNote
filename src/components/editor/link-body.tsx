@@ -7,6 +7,7 @@ import { fallbackLabel, parseLinkUrl } from "@/lib/links/parse-url";
 import type { LinkSnapshot, LinkState } from "@/lib/links/types";
 import { cn } from "@/lib/utils";
 import {
+  BookOpen,
   CloudOff,
   Copy,
   ExternalLink,
@@ -20,8 +21,10 @@ import { isBlocked, LinkIcon } from "./link-glyph";
 
 /** 카드 · 미리보기 팝오버가 공유하는 동작 */
 export type LinkCardActions = {
-  /** 원본 열기 (카드 본문 Enter·클릭) */
+  /** 원본 열기 (⌘클릭·⌘Enter, 읽기 창이 없을 때의 본문 클릭) */
   onOpen?: () => void;
+  /** 읽기 창으로 보기 (EDIT-47, Jira · Confluence만). 있으면 본문 클릭·Enter의 기본 동작이다 */
+  onRead?: () => void;
   onRefresh?: () => void;
   /** 연결 필요 상태의 「연결하기」 — 설정의 연결 화면을 연다 */
   onConnect?: () => void;
@@ -107,7 +110,18 @@ export function LinkTile({
  * 제목 · 상태 · 요약 · 서비스와 시각 (카드와 미리보기 팝오버가 같이 쓴다).
  * `id`는 카드 버튼의 aria-describedby가 가리킨다.
  */
-export function LinkInfo({ meta, state, id }: { meta: LinkMeta; state: LinkState; id?: string }) {
+export function LinkInfo({
+  meta,
+  state,
+  id,
+  fullTitle = false,
+}: {
+  meta: LinkMeta;
+  state: LinkState;
+  id?: string;
+  /** 제목을 자르지 않는다 (읽기 창 — 긴 제목도 다 읽을 수 있게) */
+  fullTitle?: boolean;
+}) {
   const { t, target, url, view, reason, footer, fetched, provider, blocked } = meta;
   return (
     <span className="grid min-w-0 flex-1 gap-1">
@@ -120,7 +134,10 @@ export function LinkInfo({ meta, state, id }: { meta: LinkMeta; state: LinkState
         {view?.prefix ? (
           <span className="shrink-0 font-mono text-code text-secondary">{view.prefix}</span>
         ) : null}
-        <span className="line-clamp-2 min-w-0 font-medium" title={view?.title}>
+        <span
+          className={cn("min-w-0 font-medium", fullTitle ? "break-words" : "line-clamp-2")}
+          title={fullTitle ? undefined : view?.title}
+        >
           {view ? view.title : fallbackLabel(target, url)}
         </span>
       </span>
@@ -184,10 +201,16 @@ type MenuProps = {
 /** 카드 ⋯ 메뉴와 우클릭 메뉴의 항목 (표시 형태 항목은 editable일 때만) */
 export function LinkMenuItems({ Item, Separator, actions, editable }: MenuProps) {
   const t = useMessages().editor.linkPreview;
+  const r = useMessages().editor.linkReader;
   const viewGroup =
     editable && (actions.onShowAsChip || actions.onShowAsLink || actions.onShowAsEmbed);
   return (
     <>
+      {actions.onRead && (
+        <Item icon={<BookOpen strokeWidth={1.5} />} onSelect={actions.onRead}>
+          {r.readLabel}
+        </Item>
+      )}
       {actions.onOpen && (
         <Item icon={<ExternalLink strokeWidth={1.5} />} onSelect={actions.onOpen}>
           {t.open}

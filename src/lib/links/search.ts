@@ -3,7 +3,7 @@
 import type { LinkSnapshot } from "./types";
 
 /** 검색할 수 있는 서비스 */
-export type LinkSearchSource = "jira" | "github";
+export type LinkSearchSource = "jira" | "confluence" | "github";
 
 /** 검색 결과 한 줄 — 넣을 주소와, 넣자마자 그릴 스냅숏 */
 export type LinkSearchItem = { url: string; snapshot: LinkSnapshot };

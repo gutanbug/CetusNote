@@ -64,6 +64,17 @@ describe("parseLinkUrl", () => {
     expect(
       parseLinkUrl("https://wiki.example.com/wiki/pages/viewpage.action?pageId=55"),
     ).toMatchObject({ provider: "confluence", pageId: "55" });
+    // Data Center 뷰 주소 (/wiki 없음) — 검색 결과 주소
+    expect(parseLinkUrl("https://wiki.example.com/pages/viewpage.action?pageId=42")).toMatchObject({
+      provider: "confluence",
+      site: "wiki.example.com",
+      pageId: "42",
+    });
+    expect(parseLinkUrl("https://wiki.example.com/pages/viewpage.action?pageId=abc")).toMatchObject(
+      {
+        provider: "web",
+      },
+    );
   });
 
   it("reads GitHub issues and pull requests", () => {

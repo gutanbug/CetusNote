@@ -8,6 +8,9 @@ import type { ResolvedPos } from "@tiptap/pm/model";
 import { parseLinkUrl } from "@/lib/links/parse-url";
 import { resolveEmbed } from "@/lib/embeds/providers";
 import { convertLinkMark } from "./link-nodes";
+import { cardAllowedAt, inCodeOrMath } from "./block-placement";
+
+export { cardAllowedAt };
 import { PASTE_CHOICES, stepPasteMenuKey, type PasteChoice } from "./link-paste-menu";
 
 export type LinkPasteState = {
@@ -21,30 +24,12 @@ export type LinkPasteState = {
 type Meta = { open?: LinkPasteState; active?: number; close?: boolean };
 
 const key = new PluginKey<LinkPasteState | null>("linkPasteMenu");
-// 표 셀 · 목록 항목 안에는 블록(카드)을 넣을 수 없다
-const NO_BLOCK_PARENTS = ["tableCell", "tableHeader", "listItem", "taskItem"];
-
-function inCodeOrMath($pos: ResolvedPos): boolean {
-  for (let d = $pos.depth; d >= 0; d--) {
-    const node = $pos.node(d);
-    if (node.type.spec.code || /math/i.test(node.type.name)) return true;
-  }
-  return false;
-}
-
-/** 이 자리에 카드(블록)를 넣을 수 있는가. 표 셀 · 목록 항목 · 코드 · 수식 안에서는 아니다 */
-export function cardAllowedAt($pos: ResolvedPos): boolean {
-  if (inCodeOrMath($pos)) return false;
-  for (let d = $pos.depth; d > 0; d--) {
-    if (NO_BLOCK_PARENTS.includes($pos.node(d).type.name)) return false;
-  }
-  return true;
-}
-
 /** 「카드」와 같은 자리 규칙을 따른다. 「임베드」는 알려진 서비스 주소에서만 더 붙는다 (embeds.md §3.3) */
-function choicesAt($pos: ResolvedPos, embeddable: boolean): PasteChoice[] {
+function choicesAt($pos: ResolvedPos, embeddable: boolean, readable: boolean): PasteChoice[] {
   if (!cardAllowedAt($pos)) return ["link", "chip"];
-  return PASTE_CHOICES.filter((c) => c !== "embed" || embeddable);
+  return PASTE_CHOICES.filter(
+    (c) => (c !== "embed" || embeddable) && (c !== "content" || readable),
+  );
 }
 
 function close(view: EditorView) {
@@ -61,7 +46,8 @@ export function pickLinkPaste(view: EditorView, choice: PasteChoice) {
   const st = key.getState(view.state);
   if (!st) return;
   const tr = view.state.tr.setMeta(key, { close: true } satisfies Meta);
-  if (choice !== "link") convertLinkMark(tr, st.from, st.to, choice);
+  // 「내용」은 노트 쪽이 가져와서 링크를 바꾼다 (link-paste-layer → note-editor)
+  if (choice !== "link" && choice !== "content") convertLinkMark(tr, st.from, st.to, choice);
   view.dispatch(tr);
 }
 
@@ -71,13 +57,16 @@ export function setLinkPasteActive(view: EditorView, index: number) {
 
 export const LinkPasteMenuExtension = Extension.create<{
   onChange: (state: LinkPasteState | null) => void;
+  /** Confluence 내용 가져오기를 쓸 수 있는지 (호스트에 readContent가 있는지) */
+  canReadContent: () => boolean;
 }>({
   name: "linkPasteMenu",
   addOptions() {
-    return { onChange: () => {} };
+    return { onChange: () => {}, canReadContent: () => false };
   },
   addProseMirrorPlugins() {
     const onChange = this.options.onChange;
+    const canReadContent = this.options.canReadContent;
     return [
       new Plugin<LinkPasteState | null>({
         key,
@@ -118,12 +107,13 @@ export const LinkPasteMenuExtension = Extension.create<{
             const from = $from.pos;
             const to = from + text.length;
             const resolved = resolveEmbed(text);
+            const readable = canReadContent() && parseLinkUrl(text)?.provider === "confluence";
             const open: LinkPasteState = {
               from,
               to,
               url: text,
               active: 0,
-              items: choicesAt($from, resolved.ok && resolved.known),
+              items: choicesAt($from, resolved.ok && resolved.known, readable),
             };
             const tr = state.tr
               .insertText(text, from)

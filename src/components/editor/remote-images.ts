@@ -85,7 +85,8 @@ export function transformPastedImages(html: string): string {
   return doc.body.innerHTML;
 }
 
-function dataUrlToFile(url: string): File {
+/** data URL → 파일 (붙여 넣은 그림 · Atlassian 이미지, EDIT-48). CSP가 data: 요청을 막아 fetch 대신 직접 푼다 */
+export function dataUrlToFile(url: string): File {
   const [head, b64 = ""] = url.split(",", 2);
   const type = /^data:([^;]+)/.exec(head!)?.[1] ?? "image/png";
   const bin = atob(b64);

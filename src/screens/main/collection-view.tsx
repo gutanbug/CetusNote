@@ -18,6 +18,7 @@ import { Toolbar, type FilterGroup, type ToolbarFilter } from "@/components/coll
 import { Resizer } from "@/components/shell/resizer";
 import { Button } from "@/components/ui/button";
 import { NoteEditor } from "@/components/editor/note-editor";
+import { embedHost, linkPreviewHost, registerLinkEditor } from "@/features/links";
 import { PageHeader } from "@/components/page/page-header";
 import { Breadcrumb } from "@/components/shell/breadcrumb";
 import { TopBar } from "@/components/shell/top-bar";
@@ -57,7 +58,7 @@ import {
   type Page,
   isFieldId,
 } from "@/lib/storage";
-import type { JSONContent } from "@tiptap/core";
+import type { Editor, JSONContent } from "@tiptap/core";
 import * as React from "react";
 import { intlLocale, msg, useMessages } from "@/lib/i18n";
 import { ancestors, displayTitle, moveToTrash, openPage, toggleFavorite } from "./actions";
@@ -821,6 +822,9 @@ function RecordBody({ page }: { page: Page }) {
   const prefs = useSession((s) => s.editor);
   // 바깥 변경(DATA-07)이면 다시 만든다
   const rev = usePages((s) => s.externalRev[page.id] ?? 0);
+  // 외부 링크(EDIT-41·47·48): 페이지 본문과 같은 호스트 — 스냅숏 갱신을 받도록 편집기를 등록한다
+  const [editor, setEditor] = React.useState<Editor | null>(null);
+  React.useEffect(() => (editor ? registerLinkEditor(editor) : undefined), [editor]);
   return (
     <div
       className={
@@ -839,6 +843,9 @@ function RecordBody({ page }: { page: Page }) {
           pagesStore.getState().update(page.id, { content: content as Page["content"] })
         }
         onOpenLink={openEditorLink}
+        linkPreview={linkPreviewHost}
+        embedHost={embedHost}
+        onEditor={setEditor}
         mentions={mentions}
         images={images}
         attachments={attachments}

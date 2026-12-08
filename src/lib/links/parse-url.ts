@@ -36,7 +36,9 @@ export function parseLinkUrl(input: string): LinkTarget | null {
   const jiraKey = jiraIssueKey(url, host, parts);
   if (jiraKey) return { provider: "jira", site: host, key: jiraKey };
 
-  if (parts[0] === "wiki") {
+  // 뷰 주소 `…/pages/viewpage.action?pageId=` (Cloud `/wiki/…`, Data Center `/pages/…`) — Rust `parse_link_url`과 같은 규칙
+  const viewPage = parts[parts.length - 1] === "viewpage.action";
+  if (parts[0] === "wiki" || viewPage) {
     const fromQuery = url.searchParams.get("pageId");
     if (fromQuery && /^\d+$/.test(fromQuery)) {
       return { provider: "confluence", site: host, pageId: fromQuery };

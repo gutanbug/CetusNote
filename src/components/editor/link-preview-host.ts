@@ -1,7 +1,10 @@
 // 외부 링크 노드(ED-LinkChip · ED-LinkCard)가 바깥과 주고받는 계약 (external-links.md §4).
 // 에디터 계층은 저장·Tauri·스토어를 모른다. 가져오기 · 열기 · 복사 · 연결은 모두 위 계층이 준다.
 
+import type { JSONContent } from "@tiptap/core";
 import type { LinkRuntime } from "@/lib/links/link-loader";
+import type { LinkSearchFailReason } from "@/lib/links/search";
+import type { LinkSnapshot } from "@/lib/links/types";
 import type { LinkSearchResult, LinkSearchSource, LinkSearchSourceInfo } from "@/lib/links/search";
 
 export type { LinkRuntime };
@@ -27,4 +30,16 @@ export interface LinkPreviewHost {
   search?(source: LinkSearchSource, query: string): Promise<LinkSearchResult>;
   /** 그 서비스의 연결을 추가하러 설정 › 연결을 연다 */
   connectSource?(source: LinkSearchSource): void;
+  /**
+   * 읽기 창 (EDIT-47, §3.4). Jira · Confluence 주소만 연다(그 밖은 false — 부르는 쪽이 원본 열기로).
+   * onImport가 있으면 창에 「노트로 가져오기」가 생기고, 고르면 가져온 문서를 넘긴다.
+   */
+  openReader?(url: string, opts?: { onImport?: (content: LinkContent) => void }): boolean;
+  /** 내용 가져오기 (EDIT-48, §2.5). 본문을 노트 문서로 바꿔 돌려준다. 이미지는 `remote` 자리로 남는다 */
+  readContent?(url: string): Promise<LinkContentResult>;
 }
+
+/** 가져온 본문 (노트에 넣을 문서 조각) */
+export type LinkContent = { url: string; snapshot: LinkSnapshot; doc: JSONContent };
+export type LinkContentResult =
+  { ok: true; content: LinkContent } | { ok: false; reason: LinkSearchFailReason };

@@ -1,5 +1,8 @@
 import type { Editor } from "@tiptap/core";
-import type { LinkPreviewHost } from "@/components/editor/link-preview-host";
+import type { LinkContent, LinkPreviewHost } from "@/components/editor/link-preview-host";
+import { atlassianHtmlToDoc, siteBaseOf } from "@/components/editor/atlassian-content";
+import { isReadableUrlProvider } from "@/lib/links/read";
+import { createStore, type StoreApi } from "zustand/vanilla";
 import { createLinkLoader, type LinkLoader } from "@/lib/links/link-loader";
 import type { Connection, ConnectionKind } from "@/lib/links/connections";
 import { parseLinkUrl } from "@/lib/links/parse-url";
@@ -28,8 +31,21 @@ export type LinkHubDeps = {
   sleep?: (ms: number) => Promise<void>;
 };
 
+/** 읽기 창 요청 (EDIT-47). 화면(`LinkReaderDialog`)이 구독해 대화상자를 연다 */
+export type LinkReaderRequest = {
+  url: string;
+  /** 같은 주소를 다시 열어도 새 요청으로 알 수 있게 */
+  seq: number;
+  onImport?: (content: LinkContent) => void;
+};
+export type LinkReaderState = {
+  request: LinkReaderRequest | null;
+  close(): void;
+};
+
 export type LinkHub = {
   host: LinkPreviewHost;
+  reader: StoreApi<LinkReaderState>;
   loader: LinkLoader;
   connections: ConnectionsStore;
   /** 열린 편집기를 등록한다. 스냅숏 갱신은 등록된 모든 편집기에 간다. 해제 함수를 돌려준다 */
@@ -44,6 +60,22 @@ export function matchesConnection(target: LinkTarget | null, conn: Connection): 
   if (conn.kind === "github") return target.provider === "github";
   if (target.provider !== "jira" && target.provider !== "confluence") return false;
   return !!conn.site && hostOf(target.site) === hostOf(conn.site);
+}
+
+/**
+ * 주소의 호스트가 Atlassian 연결의 사이트 호스트와 같은가 (본문 속 첨부 이미지 등 페이지 주소가 아닌 것도 — EDIT-48).
+ * 토큰은 이때만 붙는다(Rust `link_image`도 같은 기준으로 다시 검사한다)
+ */
+export function isAtlassianSiteUrl(url: string, list: readonly Connection[]): boolean {
+  let host: string;
+  try {
+    const u = new URL(url);
+    if (u.protocol !== "https:") return false;
+    host = u.host;
+  } catch {
+    return false;
+  }
+  return list.some((c) => c.kind === "atlassian" && !!c.site && hostOf(c.site) === host);
 }
 
 /** 사이트 호스트 — parse-url은 호스트만(`acme.atlassian.net`), 연결은 주소(`https://…`)로 저장한다 */
@@ -121,6 +153,12 @@ export function createLinkHub(deps: LinkHubDeps): LinkHub {
     },
   });
 
+  let readerSeq = 0;
+  const reader = createStore<LinkReaderState>()((set) => ({
+    request: null,
+    close: () => set({ request: null }),
+  }));
+
   const host: LinkPreviewHost = {
     get: (url) => loader.get(url),
     subscribe: (listener) => loader.subscribe(listener),
@@ -139,6 +177,7 @@ export function createLinkHub(deps: LinkHubDeps): LinkHub {
       const has = (kind: ConnectionKind) => !loaded || list.some((c) => c.kind === kind);
       return [
         { source: "jira", connected: has("atlassian") },
+        { source: "confluence", connected: has("atlassian") },
         { source: "github", connected: has("github") },
       ];
     },
@@ -148,13 +187,27 @@ export function createLinkHub(deps: LinkHubDeps): LinkHub {
     },
     search: (source, query) => deps.storage.searchLinks(source, query),
     connectSource: (source) => {
-      connections.getState().connect({ kind: source === "jira" ? "atlassian" : "github" });
+      connections.getState().connect({ kind: source === "github" ? "github" : "atlassian" });
       deps.openSettings();
+    },
+    openReader: (url, opts) => {
+      if (!isReadableUrlProvider(parseLinkUrl(url)?.provider)) return false;
+      reader.setState({ request: { url, seq: ++readerSeq, onImport: opts?.onImport } });
+      return true;
+    },
+    readContent: async (url) => {
+      if (!isReadableUrlProvider(parseLinkUrl(url)?.provider))
+        return { ok: false, reason: "unsupported" };
+      const result = await deps.storage.readLink(url);
+      if (!result.ok) return { ok: false, reason: result.reason };
+      const doc = atlassianHtmlToDoc(result.html, { base: siteBaseOf(url), mode: "import" });
+      return { ok: true, content: { url, snapshot: result.snapshot, doc } };
     },
   };
 
   return {
     host,
+    reader,
     loader,
     connections,
     registerEditor(editor) {

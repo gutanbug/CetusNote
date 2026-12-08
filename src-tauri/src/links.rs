@@ -23,6 +23,16 @@ const TEXT_MAX: usize = 300;
 const EXCERPT_MAX: usize = 160;
 const USER_AGENT: &str = "CetusNote";
 const JIRA_FIELDS: &str = "summary,status,issuetype,assignee,priority,project,updated";
+/// 읽기 화면 응답 본문 한도 (본문 HTML이 커서 1MB보다 넓게 받는다)
+const READ_MAX: u64 = 8 * 1024 * 1024;
+/// 이미지 본문 한도
+const IMAGE_MAX: u64 = 10 * 1024 * 1024;
+/// 이미지 리다이렉트 최대 횟수 (Confluence 첨부는 Atlassian 미디어 호스트로 한 번 넘어간다)
+const IMAGE_HOPS: u32 = 3;
+/// 읽기 화면에 보여 줄 Jira 댓글 수 (마지막 것부터)
+const COMMENTS_MAX: usize = 20;
+/// Confluence 본문 형식. 앞쪽부터 시도하고 형식이 맞지 않으면 다음으로 넘어간다
+const CONFLUENCE_BODY_FORMATS: [&str; 3] = ["export_view", "view", "storage"];
 
 /// 실패 사유 (ADR-032 · 명세 §6). 프론트엔드 `LinkFailReason`과 같은 문자열이다
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -216,7 +226,9 @@ pub fn parse_link_url(input: &str) -> Option<Target> {
         return Some(Target::Jira { host, key });
     }
 
-    if part(0) == Some("wiki") {
+    // 뷰 주소 `…/pages/viewpage.action?pageId=` (Cloud `/wiki/…`, Data Center `/pages/…`)
+    let view_page = parts.last().map(String::as_str) == Some("viewpage.action");
+    if view_page || part(0) == Some("wiki") {
         if let Some(id) = query("pageId").filter(|p| all_digits(p)) {
             return Some(Target::Confluence {
                 host,
@@ -225,6 +237,9 @@ pub fn parse_link_url(input: &str) -> Option<Target> {
                 title_hint: None,
             });
         }
+    }
+
+    if part(0) == Some("wiki") {
         // /wiki/spaces/KEY/pages/12345/Title · 편집 화면 /wiki/spaces/KEY/pages/edit-v2/12345
         if part(1) == Some("spaces") && part(3) == Some("pages") {
             let at = if matches!(part(4), Some("edit-v2" | "edit")) {
@@ -411,18 +426,32 @@ pub fn jira_snapshot(key: &str, v: &Value) -> LinkSnapshot {
     }
 }
 
-/// Confluence v2 `GET /wiki/api/v2/pages/{id}?body-format=storage` 응답 → 스냅숏.
+/// Confluence 페이지 요청 경로 (순수 함수). Cloud(이메일 있음)는 v2 `/wiki/api/v2/pages`,
+/// Data Center는 `/rest/api/content` — 둘 다 본문이 `body.{fmt}.value`에 온다. `fmt`가 없으면 본문 없이
+pub fn confluence_page_path(cloud: bool, page_id: &str, fmt: Option<&str>) -> String {
+    match (cloud, fmt) {
+        (true, Some(f)) => format!("/wiki/api/v2/pages/{page_id}?body-format={f}"),
+        (true, None) => format!("/wiki/api/v2/pages/{page_id}"),
+        (false, Some(f)) => format!("/rest/api/content/{page_id}?expand=version,body.{f}"),
+        (false, None) => format!("/rest/api/content/{page_id}?expand=version"),
+    }
+}
+
+/// Confluence 페이지 응답(Cloud v2 · Data Center content) → 스냅숏.
 /// 작성자 이름·스페이스 이름은 추가 요청이라 생략한다 (스페이스는 URL의 키를 쓴다)
 pub fn confluence_snapshot(space: Option<&str>, v: &Value) -> Option<LinkSnapshot> {
     let title = str_field(&v["title"], TITLE_MAX)?;
-    let excerpt = v["body"]["storage"]["value"]
-        .as_str()
+    let excerpt = CONFLUENCE_BODY_FORMATS
+        .iter()
+        .find_map(|fmt| v["body"][*fmt]["value"].as_str())
         .map(|h| clip(&strip_tags(h), EXCERPT_MAX))
         .filter(|s| !s.is_empty());
     Some(LinkSnapshot::Confluence {
         title,
         space: space.map(str::to_string),
-        updated: str_field(&v["version"]["createdAt"], 64),
+        // Cloud v2는 version.createdAt, Data Center `/rest/api/content`는 version.when
+        updated: str_field(&v["version"]["createdAt"], 64)
+            .or_else(|| str_field(&v["version"]["when"], 64)),
         excerpt,
     })
 }
@@ -670,8 +699,17 @@ fn agent() -> ureq::Agent {
         .into()
 }
 
-/// JSON `GET`. 헤더 값은 로그·오류에 남기지 않는다
+/// JSON `GET` (본문 1MB 한도). 헤더 값은 로그·오류에 남기지 않는다
 pub(crate) fn get_json(url: &str, headers: &[(&str, &str)]) -> std::result::Result<Value, Failure> {
+    get_json_max(url, headers, JSON_MAX)
+}
+
+/// JSON `GET`과 같지만 본문 한도를 정한다
+fn get_json_max(
+    url: &str,
+    headers: &[(&str, &str)],
+    max: u64,
+) -> std::result::Result<Value, Failure> {
     let mut req = agent().get(url).header("User-Agent", USER_AGENT);
     for (k, v) in headers {
         req = req.header(*k, *v);
@@ -704,7 +742,7 @@ pub(crate) fn get_json(url: &str, headers: &[(&str, &str)]) -> std::result::Resu
     let body = res
         .body_mut()
         .with_config()
-        .limit(JSON_MAX)
+        .limit(max)
         .read_to_vec()
         .map_err(|_| Failure::from(Reason::Invalid))?;
     serde_json::from_slice(&body).map_err(|_| Failure::from(Reason::Invalid))
@@ -727,18 +765,29 @@ fn atlassian_get(
     conn: &Connection,
     path: &str,
 ) -> std::result::Result<Value, Failure> {
+    atlassian_get_max(app, conn, path, JSON_MAX)
+}
+
+/// `atlassian_get`과 같지만 본문 한도를 정한다 (읽기 화면은 `READ_MAX`)
+fn atlassian_get_max(
+    app: &AppHandle,
+    conn: &Connection,
+    path: &str,
+    max: u64,
+) -> std::result::Result<Value, Failure> {
     let site = conn.site.as_deref().ok_or(Reason::Invalid)?;
     let token = connections::token_get(app, &conn.id)
         .ok()
         .flatten()
         .ok_or(Reason::Unauthorized)?;
     let auth = atlassian_auth(conn.email.as_deref(), &token);
-    get_json(
+    get_json_max(
         &format!("{site}{path}"),
         &[
             ("Authorization", auth.as_str()),
             ("Accept", "application/json"),
         ],
+        max,
     )
 }
 
@@ -821,13 +870,14 @@ fn fetch(app: &AppHandle, url: &str) -> std::result::Result<LinkSnapshot, Failur
             let conn = connections::find_for_host(&list, ConnectionKind::Atlassian, &host)
                 .ok_or(Reason::Unauthorized)?;
             // 본문은 발췌에만 쓴다. 본문이 커서 응답이 한도(1MB)를 넘으면 본문 없이 다시 받는다 (제목 · 수정 시각만)
+            let cloud = conn.email.is_some();
             let v = match atlassian_get(
                 app,
                 conn,
-                &format!("/wiki/api/v2/pages/{page_id}?body-format=storage"),
+                &confluence_page_path(cloud, &page_id, Some("storage")),
             ) {
                 Err(f) if f.reason == Reason::Invalid => {
-                    atlassian_get(app, conn, &format!("/wiki/api/v2/pages/{page_id}"))?
+                    atlassian_get(app, conn, &confluence_page_path(cloud, &page_id, None))?
                 }
                 other => other?,
             };
@@ -892,6 +942,312 @@ pub async fn link_fetch(app: AppHandle, url: String) -> Result<LinkFetchResult> 
 }
 
 // ---------------------------------------------------------------------------
+// 읽기 · 이미지 (`link_read`, `link_image` 커맨드)
+// ---------------------------------------------------------------------------
+
+/// Jira 댓글 한 개. `html`은 Jira가 준 렌더링 HTML이다 (프론트엔드가 정화하고 상대 주소를 푼다)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LinkComment {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub author: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub created: Option<String>,
+    pub html: String,
+}
+
+/// `link_read` 결과. 실패도 `ok: false`와 사유로 돌려준다
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LinkReadResult {
+    pub ok: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub snapshot: Option<LinkSnapshot>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub html: Option<String>,
+    /// Jira만 (Confluence 응답에는 없다)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub comments: Option<Vec<LinkComment>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<Reason>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub retry_after: Option<u64>,
+}
+
+impl LinkReadResult {
+    fn ok(read: LinkRead) -> Self {
+        Self {
+            ok: true,
+            snapshot: Some(read.snapshot),
+            html: Some(read.html),
+            comments: read.comments,
+            reason: None,
+            retry_after: None,
+        }
+    }
+
+    fn fail(f: Failure) -> Self {
+        Self {
+            ok: false,
+            snapshot: None,
+            html: None,
+            comments: None,
+            reason: Some(f.reason),
+            retry_after: f.retry_after,
+        }
+    }
+}
+
+/// 읽기 한 번의 결과 (커맨드 응답 전 단계)
+struct LinkRead {
+    snapshot: LinkSnapshot,
+    html: String,
+    comments: Option<Vec<LinkComment>>,
+}
+
+/// `link_image` 결과. `dataUrl`은 `data:{mime};base64,…`
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LinkImageResult {
+    pub ok: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub data_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<Reason>,
+}
+
+/// Jira 읽기 응답 → (설명 HTML, 마지막 댓글 최대 `COMMENTS_MAX`개, 오래된 순) (테스트 대상).
+/// 댓글 HTML은 `renderedFields`, 작성자·시각은 `fields`에서 같은 위치(인덱스)의 댓글로 맞춘다.
+/// 설명이 없으면(null) 빈 문자열
+pub fn jira_read_parts(v: &Value) -> (String, Vec<LinkComment>) {
+    let html = v["renderedFields"]["description"]
+        .as_str()
+        .unwrap_or("")
+        .to_string();
+    let rendered: &[Value] = match v["renderedFields"]["comment"]["comments"].as_array() {
+        Some(list) => list,
+        None => &[],
+    };
+    let raw = v["fields"]["comment"]["comments"].as_array();
+    let start = rendered.len().saturating_sub(COMMENTS_MAX);
+    let comments = rendered
+        .iter()
+        .enumerate()
+        .skip(start)
+        .map(|(i, c)| {
+            let meta = raw.and_then(|list| list.get(i));
+            LinkComment {
+                author: meta.and_then(|m| str_field(&m["author"]["displayName"], 120)),
+                created: meta.and_then(|m| str_field(&m["created"], 64)),
+                html: c["body"].as_str().unwrap_or("").to_string(),
+            }
+        })
+        .collect();
+    (html, comments)
+}
+
+/// Confluence 페이지 응답 → (스냅숏, `fmt` 형식의 본문) (테스트 대상). 그 형식의 본문 값이 없으면 `None`
+pub fn confluence_read_parts(
+    space: Option<&str>,
+    v: &Value,
+    fmt: &str,
+) -> Option<(LinkSnapshot, String)> {
+    let html = v["body"][fmt]["value"].as_str()?.to_string();
+    let snapshot = confluence_snapshot(space, v)?;
+    Some((snapshot, html))
+}
+
+/// Confluence 본문: 내보내기 형식부터 시도한다. 형식이 맞지 않을 때(400·모양 불일치)만 다음 형식으로 넘어간다
+fn confluence_read(
+    app: &AppHandle,
+    conn: &Connection,
+    page_id: &str,
+    space: Option<&str>,
+) -> std::result::Result<(LinkSnapshot, String), Failure> {
+    let cloud = conn.email.is_some();
+    for fmt in CONFLUENCE_BODY_FORMATS {
+        let parsed = atlassian_get_max(
+            app,
+            conn,
+            &confluence_page_path(cloud, page_id, Some(fmt)),
+            READ_MAX,
+        )
+        .and_then(|v| confluence_read_parts(space, &v, fmt).ok_or(Failure::from(Reason::Invalid)));
+        match parsed {
+            Ok(parts) => return Ok(parts),
+            Err(f) if f.reason == Reason::Invalid => continue,
+            Err(f) => return Err(f),
+        }
+    }
+    Err(Reason::Invalid.into())
+}
+
+/// URL 하나를 읽는다. 연결이 없으면 요청하지 않고 `unauthorized`. GitHub·웹 링크는 `unsupported`
+fn read(app: &AppHandle, url: &str) -> std::result::Result<LinkRead, Failure> {
+    let target = parse_link_url(url).ok_or(Reason::Invalid)?;
+    let list = connections::read_list(app).map_err(|_| Failure::from(Reason::Invalid))?;
+    match target {
+        Target::Jira { host, key } => {
+            let conn = connections::find_for_host(&list, ConnectionKind::Atlassian, &host)
+                .ok_or(Reason::Unauthorized)?;
+            let ver = if conn.email.is_some() { "3" } else { "2" };
+            let v = atlassian_get_max(
+                app,
+                conn,
+                &format!(
+                    "/rest/api/{ver}/issue/{key}?fields={JIRA_FIELDS},description,comment&expand=renderedFields"
+                ),
+                READ_MAX,
+            )?;
+            let (html, comments) = jira_read_parts(&v);
+            Ok(LinkRead {
+                snapshot: jira_snapshot(&key, &v),
+                html,
+                comments: Some(comments),
+            })
+        }
+        Target::Confluence {
+            host,
+            page_id,
+            space,
+            ..
+        } => {
+            let conn = connections::find_for_host(&list, ConnectionKind::Atlassian, &host)
+                .ok_or(Reason::Unauthorized)?;
+            let (snapshot, html) = confluence_read(app, conn, &page_id, space.as_deref())?;
+            Ok(LinkRead {
+                snapshot,
+                html,
+                comments: None,
+            })
+        }
+        Target::GitHub { .. } | Target::Web { .. } => Err(Reason::Unsupported.into()),
+    }
+}
+
+/// 붙여 넣은 링크의 본문을 읽는다 (Jira 설명 · 댓글, Confluence 페이지). 실패도 `ok: false`와 사유로 돌려준다
+#[tauri::command]
+pub async fn link_read(app: AppHandle, url: String) -> Result<LinkReadResult> {
+    tauri::async_runtime::spawn_blocking(move || match read(&app, &url) {
+        Ok(r) => LinkReadResult::ok(r),
+        Err(f) => LinkReadResult::fail(f),
+    })
+    .await
+    .map_err(|e| StorageError::new("read_failed", e.to_string()))
+}
+
+/// 이미지 요청 한 단계에 인증 헤더를 보낼지 정한다: https이고 호스트가 연결 사이트 호스트와 같을 때만 (테스트 대상)
+pub fn image_hop_sends_auth(hop: &url::Url, site_host: &str) -> bool {
+    hop.scheme() == "https"
+        && hop
+            .host_str()
+            .is_some_and(|h| h.eq_ignore_ascii_case(site_host))
+}
+
+/// `Content-Type`의 미디어 타입만 (소문자, 매개변수 뺌)
+fn media_type(content_type: Option<&str>) -> String {
+    content_type
+        .unwrap_or("")
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase()
+}
+
+/// 연결 사이트의 이미지 한 장을 data URL로 가져온다. 다른 호스트는 인증 없이, 공개 주소일 때만 따라간다
+fn image(app: &AppHandle, raw: &str) -> std::result::Result<String, Failure> {
+    let mut current = url::Url::parse(raw.trim()).map_err(|_| Failure::from(Reason::Invalid))?;
+    if current.scheme() != "https" {
+        return Err(Reason::Invalid.into());
+    }
+    let host = current
+        .host_str()
+        .ok_or(Failure::from(Reason::Invalid))?
+        .to_ascii_lowercase();
+    let list = connections::read_list(app).map_err(|_| Failure::from(Reason::Invalid))?;
+    // 토큰은 연결의 사이트 호스트로만 보낸다. 연결에 없는 호스트의 주소는 요청하지 않는다
+    let conn = connections::find_for_host(&list, ConnectionKind::Atlassian, &host)
+        .ok_or(Failure::from(Reason::Invalid))?;
+    let token = connections::token_get(app, &conn.id)
+        .ok()
+        .flatten()
+        .ok_or(Reason::Unauthorized)?;
+    let auth = atlassian_auth(conn.email.as_deref(), &token);
+    let agent = agent();
+    for _ in 0..=IMAGE_HOPS {
+        let sends_auth = image_hop_sends_auth(&current, &host);
+        // 인증 없이 따라가는 단계: https이고 공개 주소여야 한다 (웹 링크와 같은 검사)
+        if !sends_auth
+            && (current.scheme() != "https" || crate::commands::check_public(&current).is_err())
+        {
+            return Err(Reason::Invalid.into());
+        }
+        let mut req = agent
+            .get(current.as_str())
+            .header("User-Agent", USER_AGENT)
+            .header("Accept", "image/*");
+        if sends_auth {
+            req = req.header("Authorization", auth.as_str());
+        }
+        let mut res = req.call().map_err(|_| Failure::from(Reason::Network))?;
+        let status = res.status().as_u16();
+        if (300..400).contains(&status) {
+            let location = res
+                .headers()
+                .get("location")
+                .and_then(|v| v.to_str().ok())
+                .ok_or(Failure::from(Reason::Invalid))?;
+            current = current
+                .join(location)
+                .map_err(|_| Failure::from(Reason::Invalid))?;
+            continue;
+        }
+        if let Some(reason) = status_reason(status) {
+            return Err(reason.into());
+        }
+        let mime = media_type(
+            res.headers()
+                .get("content-type")
+                .and_then(|v| v.to_str().ok()),
+        );
+        if !mime.starts_with("image/") {
+            return Err(Reason::Invalid.into());
+        }
+        let bytes = res
+            .body_mut()
+            .with_config()
+            .limit(IMAGE_MAX)
+            .read_to_vec()
+            .map_err(|_| Failure::from(Reason::Invalid))?;
+        return Ok(format!(
+            "data:{mime};base64,{}",
+            base64::engine::general_purpose::STANDARD.encode(bytes)
+        ));
+    }
+    Err(Reason::Network.into())
+}
+
+/// Atlassian 첨부 이미지를 data URL로 가져온다 (읽기 화면용). 실패도 `ok: false`와 사유로 돌려준다
+#[tauri::command]
+pub async fn link_image(app: AppHandle, url: String) -> Result<LinkImageResult> {
+    tauri::async_runtime::spawn_blocking(move || match image(&app, &url) {
+        Ok(data_url) => LinkImageResult {
+            ok: true,
+            data_url: Some(data_url),
+            reason: None,
+        },
+        Err(f) => LinkImageResult {
+            ok: false,
+            data_url: None,
+            reason: Some(f.reason),
+        },
+    })
+    .await
+    .map_err(|e| StorageError::new("image_failed", e.to_string()))
+}
+
+// ---------------------------------------------------------------------------
 // 검색 (EDIT-41, external-links.md §2.4 · §6). `link_search` 커맨드
 // ---------------------------------------------------------------------------
 
@@ -910,6 +1266,7 @@ const JQL_RESERVED: &[char] = &[
 pub enum SearchSource {
     Jira,
     GitHub,
+    Confluence,
 }
 
 /// 검색 결과 한 줄 (`LinkSearchItem`)
@@ -1210,6 +1567,155 @@ fn jira_search(
     Ok(dedupe_hits(hits))
 }
 
+/// 빈 검색어: 내가 기여한 페이지 중 최근 수정순 (JQL의 `JQL_EMPTY`와 같은 뜻)
+const CQL_EMPTY: &str = "type = page AND contributor = currentUser() ORDER BY lastmodified DESC";
+
+/// Confluence 검색어 → CQL (순수 함수). 빈 검색어는 기본값, CQL 모양이면 그대로, 텍스트면 제목·본문 검색
+pub fn cql_for_query(query: &str) -> String {
+    let q = query.trim();
+    if q.is_empty() {
+        return CQL_EMPTY.to_string();
+    }
+    if is_cql(q) {
+        return q.to_string();
+    }
+    let t = jql_text(q);
+    if t.is_empty() {
+        return CQL_EMPTY.to_string();
+    }
+    format!(r#"type = page AND (title ~ "{t}*" OR text ~ "{t}") ORDER BY lastmodified DESC"#)
+}
+
+/// CQL 필드 이름 (검색어가 CQL인지 가릴 때만 쓴다)
+const CQL_FIELDS: [&str; 14] = [
+    "type",
+    "title",
+    "text",
+    "space",
+    "label",
+    "creator",
+    "contributor",
+    "lastmodified",
+    "created",
+    "id",
+    "ancestor",
+    "parent",
+    "mention",
+    "favourite",
+];
+
+/// CQL 모양인가: 알려진 필드 바로 뒤에 연산자(`=` `!=` `~` `!~` `<` `>` `in` `not in`)가 오거나 `order by`가 있을 때만.
+/// `a<b` · `x=y` 같은 평범한 검색어는 텍스트로 찾는다
+fn is_cql(q: &str) -> bool {
+    let lower = q.to_ascii_lowercase();
+    if lower.starts_with("order by") || lower.contains(" order by ") {
+        return true;
+    }
+    let bytes = lower.as_bytes();
+    CQL_FIELDS.iter().any(|f| {
+        lower.match_indices(f).any(|(i, _)| {
+            let before_ok =
+                i == 0 || !(bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'.');
+            let rest = lower[i + f.len()..].trim_start();
+            let gap = lower.len() - (i + f.len()) - rest.len();
+            before_ok
+                && (["!=", "!~", "<=", ">=", "=", "~", "<", ">"]
+                    .iter()
+                    .any(|op| rest.starts_with(op))
+                    || (gap > 0
+                        && (rest.starts_with("in ")
+                            || rest.starts_with("in(")
+                            || rest.starts_with("not in"))))
+        })
+    })
+}
+
+/// Confluence 검색 강조 표시(`@@@hl@@@`·`@@@endhl@@@`)를 뺀다
+fn clean_highlight(s: &str) -> String {
+    s.replace("@@@hl@@@", "").replace("@@@endhl@@@", "")
+}
+
+/// Confluence 검색 결과 한 건 → (페이지 id, 항목). 페이지가 아니거나 id·제목이 없으면 건너뛴다
+fn confluence_item(site: &str, cloud: bool, r: &Value) -> Option<(String, LinkSearchItem)> {
+    let content = &r["content"];
+    if content["type"].as_str().is_some_and(|t| t != "page") {
+        return None;
+    }
+    let id = match &content["id"] {
+        Value::String(s) => s.clone(),
+        Value::Number(n) => n.to_string(),
+        _ => return None,
+    };
+    if !all_digits(&id) {
+        return None;
+    }
+    let raw_title = content["title"].as_str().or_else(|| r["title"].as_str())?;
+    let title = clip(&clean_highlight(raw_title), TITLE_MAX);
+    if title.is_empty() {
+        return None;
+    }
+    let space = str_field(&r["resultGlobalContainer"]["title"], 120);
+    let updated =
+        str_field(&r["lastModified"], 64).or_else(|| str_field(&content["version"]["when"], 64));
+    let excerpt = r["excerpt"]
+        .as_str()
+        .map(|e| clip(&strip_tags(&clean_highlight(e)), EXCERPT_MAX))
+        .filter(|s| !s.is_empty());
+    let url = match (cloud, content["_links"]["webui"].as_str()) {
+        (true, Some(webui)) => format!("{site}/wiki{webui}"),
+        (true, None) => format!("{site}/wiki/pages/viewpage.action?pageId={id}"),
+        // Data Center의 webui는 /display/… 형태라 링크 해석이 안 된다. 뷰 주소로 통일한다
+        (false, _) => format!("{site}/pages/viewpage.action?pageId={id}"),
+    };
+    Some((
+        id,
+        LinkSearchItem {
+            url,
+            snapshot: LinkSnapshot::Confluence {
+                title,
+                space,
+                updated,
+                excerpt,
+            },
+        },
+    ))
+}
+
+/// Confluence 검색 응답 전체 → (페이지 id, 항목) 목록 (테스트 대상)
+fn confluence_hits(
+    site: &str,
+    cloud: bool,
+    body: &Value,
+) -> std::result::Result<Vec<(String, LinkSearchItem)>, Failure> {
+    let results = body["results"]
+        .as_array()
+        .ok_or(Failure::from(Reason::Invalid))?;
+    Ok(results
+        .iter()
+        .filter_map(|r| confluence_item(site, cloud, r))
+        .collect())
+}
+
+/// Confluence 검색. Cloud(이메일 있음)는 `/wiki/rest/api`, Data Center는 `/rest/api`
+fn confluence_search(
+    app: &AppHandle,
+    conn: &Connection,
+    query: &str,
+) -> std::result::Result<Vec<LinkSearchItem>, Failure> {
+    let site = conn.site.as_deref().ok_or(Reason::Invalid)?;
+    let cloud = conn.email.is_some();
+    let cql = cql_for_query(query);
+    let max = SEARCH_MAX.to_string();
+    let qs = query_string(&[("cql", cql.as_str()), ("limit", max.as_str())]);
+    let base = if cloud {
+        "/wiki/rest/api/search"
+    } else {
+        "/rest/api/search"
+    };
+    let body = atlassian_get(app, conn, &format!("{base}?{qs}"))?;
+    Ok(dedupe_hits(confluence_hits(site, cloud, &body)?))
+}
+
 /// 연결을 고른 뒤 검색한다. 연결이 없으면 요청하지 않고 `unauthorized`
 fn search(
     app: &AppHandle,
@@ -1224,6 +1730,13 @@ fn search(
                 .find(|c| c.kind == ConnectionKind::Atlassian)
                 .ok_or(Reason::Unauthorized)?;
             jira_search(app, conn, query)
+        }
+        SearchSource::Confluence => {
+            let conn = list
+                .iter()
+                .find(|c| c.kind == ConnectionKind::Atlassian)
+                .ok_or(Reason::Unauthorized)?;
+            confluence_search(app, conn, query)
         }
         SearchSource::GitHub => {
             let conn = list
@@ -1365,6 +1878,159 @@ mod search_tests {
         assert_eq!(items.len(), 1);
         let snap = serde_json::to_value(&items[0].snapshot).unwrap();
         assert_eq!(snap["summary"], "first");
+    }
+
+    #[test]
+    fn cql_for_query_builds_or_passes_through() {
+        assert_eq!(cql_for_query("  "), CQL_EMPTY);
+        assert_eq!(cql_for_query("+-\"\""), CQL_EMPTY);
+        assert_eq!(
+            cql_for_query(r#"회의 "노트"-2024"#),
+            r#"type = page AND (title ~ "회의 노트 2024*" OR text ~ "회의 노트 2024") ORDER BY lastmodified DESC"#
+        );
+        assert_eq!(cql_for_query("title ~ roadmap"), "title ~ roadmap");
+        assert_eq!(
+            cql_for_query("type = page ORDER BY title"),
+            "type = page ORDER BY title"
+        );
+    }
+
+    #[test]
+    fn cql_plain_text_with_operators_is_text_search() {
+        // 연산자 글자가 있어도 필드 뒤가 아니면 텍스트 검색
+        for q in ["a<b", "x=y", "paid=1", "~home"] {
+            assert!(
+                cql_for_query(q).starts_with("type = page AND (title ~"),
+                "{q}"
+            );
+        }
+        assert_eq!(cql_for_query("space = DOC"), "space = DOC");
+        assert_eq!(cql_for_query("label in (a, b)"), "label in (a, b)");
+        assert_eq!(cql_for_query("Title~plan"), "Title~plan");
+    }
+
+    #[test]
+    fn confluence_page_path_by_deployment() {
+        assert_eq!(
+            confluence_page_path(true, "42", Some("view")),
+            "/wiki/api/v2/pages/42?body-format=view"
+        );
+        assert_eq!(
+            confluence_page_path(true, "42", None),
+            "/wiki/api/v2/pages/42"
+        );
+        assert_eq!(
+            confluence_page_path(false, "42", Some("export_view")),
+            "/rest/api/content/42?expand=version,body.export_view"
+        );
+        assert_eq!(
+            confluence_page_path(false, "42", None),
+            "/rest/api/content/42?expand=version"
+        );
+    }
+
+    #[test]
+    fn confluence_data_center_content_reads_body_and_when() {
+        let v = json!({
+            "id": "42", "title": "배포 안내",
+            "version": {"when": "2026-12-01T10:00:00.000+09:00"},
+            "body": {"export_view": {"value": "<p>본문</p>"}}
+        });
+        let (snap, html) = confluence_read_parts(None, &v, "export_view").unwrap();
+        assert_eq!(html, "<p>본문</p>");
+        match snap {
+            LinkSnapshot::Confluence { title, updated, .. } => {
+                assert_eq!(title, "배포 안내");
+                assert_eq!(updated.as_deref(), Some("2026-12-01T10:00:00.000+09:00"));
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn confluence_cloud_search_maps_pages_and_skips_others() {
+        let body = json!({"results": [
+            {
+                "content": {"id": "12345", "type": "page", "title": "Hello @@@hl@@@World@@@endhl@@@",
+                    "_links": {"webui": "/spaces/ENG/pages/12345/Hello+World"}},
+                "title": "Hello @@@hl@@@World@@@endhl@@@",
+                "excerpt": "Say @@@hl@@@hello@@@endhl@@@ to <b>the</b> team",
+                "resultGlobalContainer": {"title": "Engineering"},
+                "lastModified": "2026-11-20T09:00:00.000Z"
+            },
+            {
+                "content": {"id": "777", "type": "blogpost", "title": "News",
+                    "_links": {"webui": "/spaces/ENG/blog/2026/news"}},
+                "title": "News"
+            },
+            {
+                "content": {"id": "12345", "type": "page", "title": "Duplicate"},
+                "title": "Duplicate"
+            },
+            {
+                "content": {"id": "888", "type": "page", "version": {"when": "2026-11-01T00:00:00.000Z"}},
+                "title": "No Link"
+            }
+        ]});
+        let items =
+            dedupe_hits(confluence_hits("https://acme.atlassian.net", true, &body).unwrap());
+        assert_eq!(items.len(), 2);
+        assert_eq!(
+            items[0].url,
+            "https://acme.atlassian.net/wiki/spaces/ENG/pages/12345/Hello+World"
+        );
+        assert_eq!(
+            items[0].snapshot,
+            LinkSnapshot::Confluence {
+                title: "Hello World".into(),
+                space: Some("Engineering".into()),
+                updated: Some("2026-11-20T09:00:00.000Z".into()),
+                excerpt: Some("Say hello to the team".into()),
+            }
+        );
+        // 웹 주소는 Confluence 대상으로 다시 읽혀야 한다
+        assert!(matches!(
+            parse_link_url(&items[0].url),
+            Some(Target::Confluence { page_id, .. }) if page_id == "12345"
+        ));
+        // webui가 없으면 뷰 주소, 제목이 content에 없으면 최상위 제목, 수정 시각은 version.when
+        assert_eq!(
+            items[1].url,
+            "https://acme.atlassian.net/wiki/pages/viewpage.action?pageId=888"
+        );
+        assert_eq!(
+            items[1].snapshot,
+            LinkSnapshot::Confluence {
+                title: "No Link".into(),
+                space: None,
+                updated: Some("2026-11-01T00:00:00.000Z".into()),
+                excerpt: None,
+            }
+        );
+    }
+
+    #[test]
+    fn confluence_dc_search_uses_view_address_and_rejects_bad_shape() {
+        let body = json!({"results": [
+            {"content": {"id": "42", "type": "page", "title": "Plan",
+                "_links": {"webui": "/display/ENG/Plan"}}, "title": "Plan"}
+        ]});
+        let items = dedupe_hits(confluence_hits("https://wiki.example.com", false, &body).unwrap());
+        assert_eq!(
+            items[0].url,
+            "https://wiki.example.com/pages/viewpage.action?pageId=42"
+        );
+        assert_eq!(
+            parse_link_url(&items[0].url),
+            Some(Target::Confluence {
+                host: "wiki.example.com".into(),
+                page_id: "42".into(),
+                space: None,
+                title_hint: None,
+            })
+        );
+        let err = confluence_hits("https://wiki.example.com", false, &json!({})).unwrap_err();
+        assert_eq!(err.reason, Reason::Invalid);
     }
 
     #[test]
@@ -1726,5 +2392,159 @@ mod tests {
             )
         );
         assert_eq!(atlassian_auth(None, "tok"), "Bearer tok");
+    }
+
+    #[test]
+    fn parses_confluence_view_address_and_rejects_non_numeric_ids() {
+        assert_eq!(
+            parse_link_url("https://wiki.example.com/pages/viewpage.action?pageId=42"),
+            Some(Target::Confluence {
+                host: "wiki.example.com".into(),
+                page_id: "42".into(),
+                space: None,
+                title_hint: None,
+            })
+        );
+        assert!(matches!(
+            parse_link_url("https://wiki.example.com/pages/viewpage.action?pageId=abc"),
+            Some(Target::Web { .. })
+        ));
+    }
+
+    #[test]
+    fn jira_read_keeps_last_twenty_comments_in_order() {
+        let raw: Vec<Value> = (0..22)
+            .map(|i| {
+                json!({
+                    "author": {"displayName": format!("user{i}")},
+                    "created": format!("2026-01-{:02}T00:00:00.000+0900", i + 1)
+                })
+            })
+            .collect();
+        let rendered: Vec<Value> = (0..22)
+            .map(|i| json!({"body": format!("<p>c{i}</p>")}))
+            .collect();
+        let v = json!({
+            "fields": {"comment": {"comments": raw}},
+            "renderedFields": {"description": null, "comment": {"comments": rendered}}
+        });
+        let (html, comments) = jira_read_parts(&v);
+        assert_eq!(html, "");
+        assert_eq!(comments.len(), 20);
+        assert_eq!(
+            comments[0],
+            LinkComment {
+                author: Some("user2".into()),
+                created: Some("2026-01-03T00:00:00.000+0900".into()),
+                html: "<p>c2</p>".into(),
+            }
+        );
+        assert_eq!(comments[19].html, "<p>c21</p>");
+        assert_eq!(comments[19].author.as_deref(), Some("user21"));
+    }
+
+    #[test]
+    fn jira_read_reads_description_without_comments() {
+        let v = json!({
+            "fields": {"comment": {"comments": []}},
+            "renderedFields": {"description": "<p>Hi</p>", "comment": {"comments": []}}
+        });
+        let (html, comments) = jira_read_parts(&v);
+        assert_eq!(html, "<p>Hi</p>");
+        assert!(comments.is_empty());
+    }
+
+    #[test]
+    fn confluence_read_parts_uses_requested_body_only() {
+        let v = json!({
+            "title": "Doc",
+            "version": {"createdAt": "2026-11-02T10:00:00.000Z"},
+            "body": {"export_view": {"value": "<p>Hi <a href=\"/x\">there</a></p>"}}
+        });
+        let (snapshot, html) = confluence_read_parts(Some("ENG"), &v, "export_view").unwrap();
+        assert_eq!(html, "<p>Hi <a href=\"/x\">there</a></p>");
+        assert_eq!(
+            snapshot,
+            LinkSnapshot::Confluence {
+                title: "Doc".into(),
+                space: Some("ENG".into()),
+                updated: Some("2026-11-02T10:00:00.000Z".into()),
+                excerpt: Some("Hi there".into()),
+            }
+        );
+        // 요청한 형식의 본문이 없으면 모양이 틀린 것으로 보고 다음 형식으로 넘어간다
+        assert!(confluence_read_parts(None, &v, "storage").is_none());
+    }
+
+    #[test]
+    fn read_result_omits_absent_fields() {
+        let snapshot = LinkSnapshot::Confluence {
+            title: "T".into(),
+            space: None,
+            updated: None,
+            excerpt: None,
+        };
+        let ok = serde_json::to_value(LinkReadResult::ok(LinkRead {
+            snapshot,
+            html: "<p>x</p>".into(),
+            comments: None,
+        }))
+        .unwrap();
+        assert_eq!(
+            ok,
+            json!({"ok": true, "snapshot": {"provider": "confluence", "title": "T"}, "html": "<p>x</p>"})
+        );
+        let fail = serde_json::to_value(LinkReadResult::fail(Reason::Unsupported.into())).unwrap();
+        assert_eq!(fail, json!({"ok": false, "reason": "unsupported"}));
+    }
+
+    #[test]
+    fn image_auth_only_for_site_host_over_https() {
+        let site = "acme.atlassian.net";
+        let u = |s: &str| url::Url::parse(s).unwrap();
+        assert!(image_hop_sends_auth(
+            &u("https://acme.atlassian.net/wiki/download/attachments/1/a.png"),
+            site
+        ));
+        assert!(!image_hop_sends_auth(
+            &u("https://api.media.atlassian.com/file/abc/image"),
+            site
+        ));
+        assert!(!image_hop_sends_auth(
+            &u("http://acme.atlassian.net/a.png"),
+            site
+        ));
+        assert!(!image_hop_sends_auth(
+            &u("https://acme.atlassian.net.example.com/a.png"),
+            site
+        ));
+    }
+
+    #[test]
+    fn image_media_type_drops_parameters() {
+        assert_eq!(media_type(Some("Image/PNG; charset=x")), "image/png");
+        assert_eq!(media_type(Some("text/html")), "text/html");
+        assert_eq!(media_type(None), "");
+    }
+
+    #[test]
+    fn image_result_shape_has_data_url_or_reason() {
+        let ok = serde_json::to_value(LinkImageResult {
+            ok: true,
+            data_url: Some("data:image/png;base64,AAAA".into()),
+            reason: None,
+        })
+        .unwrap();
+        assert_eq!(
+            ok,
+            json!({"ok": true, "dataUrl": "data:image/png;base64,AAAA"})
+        );
+        let fail = serde_json::to_value(LinkImageResult {
+            ok: false,
+            data_url: None,
+            reason: Some(Reason::Invalid),
+        })
+        .unwrap();
+        assert_eq!(fail, json!({"ok": false, "reason": "invalid"}));
     }
 }

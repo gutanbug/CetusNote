@@ -1,4 +1,4 @@
-import type { LinkSearchItem } from "@/lib/links/search";
+import type { LinkSearchItem, LinkSearchSource } from "@/lib/links/search";
 import type { LinkSnapshot } from "@/lib/links/types";
 
 // ED-LinkChip · ED-LinkCard 스토리 견본. 실제 노트에 붙일 법한 항목으로 쓴다. (i18n-ignore-file: 견본 데이터)
@@ -95,6 +95,19 @@ export const searchItems = {
       },
     },
   ],
+  confluence: [
+    { url: urls.confluence, snapshot: snapshots.confluence },
+    {
+      url: "https://cetus.atlassian.net/wiki/spaces/PEOPLE/pages/221184/Onboarding+Checklist",
+      snapshot: {
+        provider: "confluence" as const,
+        title: "신규 입사 체크리스트",
+        space: "People",
+        updated: minutesAgo(60 * 26),
+        excerpt: "첫 주에 계정·장비·권한을 확인하고 팀 채널에 인사를 남긴다.",
+      },
+    },
+  ],
   github: [
     { url: urls.githubPr, snapshot: snapshots.githubPr },
     { url: urls.githubIssue, snapshot: snapshots.githubIssue },
@@ -112,4 +125,4 @@ export const searchItems = {
       },
     },
   ],
-} satisfies Record<"jira" | "github", LinkSearchItem[]>;
+} satisfies Record<LinkSearchSource, LinkSearchItem[]>;

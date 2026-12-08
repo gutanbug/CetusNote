@@ -28,7 +28,9 @@ const fakeSearch = async (source: LinkSearchSource, query: string): Promise<Link
         ? `${s.key} ${s.summary}`
         : s.provider === "github"
           ? `${s.repo}#${s.number} ${s.title}`
-          : "";
+          : s.provider === "confluence"
+            ? `${s.title} ${s.space ?? ""}`
+            : "";
     return !q || text.toLowerCase().includes(q);
   });
   return ok(items);
@@ -222,5 +224,76 @@ export const StaleResultEnter: Story = {
     await waitFor(() =>
       expect(args.onInsert).toHaveBeenCalledWith(urls.jiraBug, "card", snapshots.jiraBug),
     );
+  },
+};
+
+const confluenceConnected = [
+  { source: "jira" as const, connected: true },
+  { source: "confluence" as const, connected: true },
+  { source: "github" as const, connected: true },
+];
+
+/** Confluence 탭은 내용을 기본 형태로 고른다. 첫 결과에서 Enter로 넣으면 주소·내용·스냅숏이 넘어간다 */
+export const ConfluenceResults: Story = {
+  args: {
+    sources: confluenceConnected,
+    defaultTab: "confluence",
+    onSearch: stub(ok(searchItems.confluence)),
+  },
+  render: (args) => form(args),
+  play: async ({ canvasElement, args }) => {
+    const c = within(canvasElement);
+    await c.findByRole("option", { name: /릴리스 체크리스트/ });
+    await waitFor(() => expect(c.getByRole("listbox")).not.toHaveAttribute("aria-busy"));
+    await userEvent.keyboard("{Enter}");
+    expect(args.onInsert).toHaveBeenCalledWith(urls.confluence, "content", snapshots.confluence);
+  },
+};
+
+/** 주소 탭에 Confluence 주소를 붙여 넣으면 내용을 고를 수 있다 */
+export const ConfluenceUrl: Story = {
+  args: {
+    sources: confluenceConnected,
+    defaultTab: "url",
+    defaultForm: "content",
+    onSearch: fn(fakeSearch),
+  },
+  render: (args) => form(args),
+  play: async ({ canvasElement, args }) => {
+    const c = within(canvasElement);
+    await userEvent.type(c.getByRole("textbox"), `${urls.confluence}{Enter}`);
+    expect(args.onInsert).toHaveBeenCalledWith(urls.confluence, "content");
+  },
+};
+
+/** 블록을 넣을 수 없는 자리(표 셀 등)에서는 내용 형태가 보이지 않는다 */
+export const ConfluenceNoBlocks: Story = {
+  args: {
+    sources: confluenceConnected,
+    defaultTab: "confluence",
+    allowBlocks: false,
+    onSearch: stub(ok(searchItems.confluence)),
+  },
+  render: (args) => form(args),
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement);
+    await c.findByRole("option", { name: /릴리스 체크리스트/ });
+    expect(c.queryByText("내용")).toBeNull();
+  },
+};
+
+export const ConfluenceNotConnected: Story = {
+  args: {
+    sources: [{ source: "confluence", connected: false }],
+    defaultTab: "confluence",
+    onSearch: fn(async () => ok([])),
+    onConnect: fn(),
+  },
+  render: (args) => form(args),
+  play: async ({ canvasElement, args }) => {
+    const c = within(canvasElement);
+    await userEvent.click(await c.findByRole("button", { name: "연결하기" }));
+    expect(args.onConnect).toHaveBeenCalledWith("confluence");
+    expect(args.onSearch).not.toHaveBeenCalled();
   },
 };

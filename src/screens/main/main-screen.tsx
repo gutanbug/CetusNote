@@ -27,6 +27,7 @@ import { ImportDestinationDialog } from "./import-destination-dialog";
 import { TagDialogs } from "./tag-dialogs";
 import { TagMenu } from "./tag-menu";
 import { VersionHistoryDialog } from "./version-history-dialog";
+import { LinkReaderDialog } from "./link-reader-dialog";
 import { onAppMenu } from "@/lib/storage/app-menu";
 import { importDocuments } from "./import-document";
 import { ImportAppDialog } from "./import-app-dialog";
@@ -250,6 +251,7 @@ export function MainScreen() {
       <ImportDestinationDialog />
       <ImportAppDialog />
       <VersionHistoryDialog />
+      <LinkReaderDialog />
       <PdfExportDialog />
       <PrintView />
       <TagMenu />

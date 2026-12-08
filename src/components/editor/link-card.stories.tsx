@@ -114,6 +114,22 @@ export const KeyboardOpen: Story = {
   },
 };
 
+/** Jira 카드: 본문 클릭은 읽기 창(onRead), ⌘클릭은 원본(onOpen) */
+export const ReadOrOpen: Story = {
+  args: { onRead: fn() },
+  play: async ({ canvasElement, args }) => {
+    const c = within(canvasElement);
+    const card = await c.findByRole("button", { name: /NOTE-142/ });
+    await userEvent.click(card);
+    await expect(args.onRead).toHaveBeenCalledTimes(1);
+    await expect(args.onOpen).not.toHaveBeenCalled();
+    // user-event는 클릭에 ⌘ 상태를 싣지 않으므로 metaKey를 단 클릭을 직접 보낸다
+    card.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, metaKey: true }));
+    await expect(args.onOpen).toHaveBeenCalledTimes(1);
+    await expect(args.onRead).toHaveBeenCalledTimes(1);
+  },
+};
+
 /** 연결 필요: 「연결하기」로 설정을 연다 */
 export const ConnectAction: Story = {
   args: { snapshot: null, state: "unauthorized" },

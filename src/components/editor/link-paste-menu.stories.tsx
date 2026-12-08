@@ -81,6 +81,12 @@ export const States: Story = {
         {menu({ active: 1 })}
       </Row>
       <Row name="in table cell (카드 없음)">{menu({ items: ["link", "chip"], active: 1 })}</Row>
+      <Row name="Confluence 주소 (내용 가져오기)">
+        {menu({ items: ["link", "chip", "card", "content"], active: 3 })}
+      </Row>
+      <Row name="hover: 내용 가져오기" force="hover">
+        {menu({ items: ["link", "chip", "card", "content"], active: 0 })}
+      </Row>
     </Sheet>
   ),
 };
@@ -100,6 +106,60 @@ export const KeyboardPick: Story = {
     await userEvent.keyboard("{Enter}");
     await waitFor(() => expect(args.onPick).toHaveBeenCalledWith("chip"));
     // 포커스는 에디터에 남는다
+    expect(document.activeElement).toBe(editor);
+  },
+};
+
+/** Confluence 주소 (EDIT-48): 「내용 가져오기」가 끝에 붙는다. ↑ 한 번으로 끝에서 감싸 고르기 */
+export const ConfluenceContent: Story = {
+  args: { items: ["link", "chip", "card", "content"] },
+  render: (args) => {
+    const items = args.items;
+    function Keys() {
+      const [active, setActive] = React.useState(0);
+      return (
+        <div
+          role="textbox"
+          aria-multiline
+          aria-label="에디터 견본"
+          tabIndex={0}
+          className="grid gap-2"
+          onKeyDown={(e) => {
+            const r = stepPasteMenuKey(e.key, active, items.length);
+            if (!r) return;
+            e.preventDefault();
+            if (r.type === "move") setActive(r.index);
+            else if (r.type === "pick") args.onPick(items[r.index]!);
+          }}
+        >
+          <p className="text-ui text-primary">
+            https://cetus.atlassian.net/wiki/spaces/ENG/pages/98304/Release
+          </p>
+          <LinkPasteMenu
+            items={items}
+            active={active}
+            onActiveChange={setActive}
+            onPick={args.onPick}
+          />
+        </div>
+      );
+    }
+    return <Keys />;
+  },
+  play: async ({ canvasElement, args }) => {
+    const c = within(canvasElement);
+    const editor = await c.findByRole("textbox", { name: "에디터 견본" });
+    editor.focus();
+    expect(c.queryByRole("option", { name: "임베드" })).toBeNull();
+    await userEvent.keyboard("{ArrowUp}");
+    await waitFor(() =>
+      expect(c.getByRole("option", { name: "내용 가져오기" })).toHaveAttribute(
+        "aria-selected",
+        "true",
+      ),
+    );
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() => expect(args.onPick).toHaveBeenCalledWith("content"));
     expect(document.activeElement).toBe(editor);
   },
 };

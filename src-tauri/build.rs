@@ -36,6 +36,8 @@ const COMMANDS: &[&str] = &[
     "asset_fetch",
     "link_fetch",
     "link_search",
+    "link_read",
+    "link_image",
     "embed_frame_origin",
     "connections_list",
     "connection_verify",

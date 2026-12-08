@@ -16,7 +16,7 @@ import { cn } from "@/lib/utils";
 import * as React from "react";
 import { LinkSearchPanel } from "./link-search-panel";
 
-export type LinkInsertForm = "chip" | "card";
+export type LinkInsertForm = "chip" | "card" | "content";
 
 export type LinkInsertFormProps = {
   /** 입력 칸 기본값 (빈 줄이 아니면 부르는 쪽이 채운다) */
@@ -35,6 +35,8 @@ export type LinkInsertFormProps = {
   /** 처음 여는 탭 (기본 "url") */
   defaultTab?: "url" | LinkSearchSource;
   onTabChange?: (tab: "url" | LinkSearchSource) => void;
+  /** 블록을 넣을 수 있는 자리인지. 아니면 카드·내용은 보이지 않는다 (EDIT-48) */
+  allowBlocks?: boolean;
 };
 
 type Tab = "url" | LinkSearchSource;
@@ -54,6 +56,7 @@ export function LinkInsertForm({
   onConnect,
   defaultTab = "url",
   onTabChange,
+  allowBlocks = true,
 }: LinkInsertFormProps) {
   const t = useMessages().editor.linkPreview.insert;
   const baseId = React.useId();
@@ -64,7 +67,9 @@ export function LinkInsertForm({
     defaultTab !== "url" && sources.some((s) => s.source === defaultTab) ? defaultTab : "url",
   );
   const [url, setUrl] = React.useState(initialUrl);
-  const [form, setForm] = React.useState<LinkInsertForm>(defaultForm);
+  const [form, setForm] = React.useState<LinkInsertForm>(() =>
+    tab === "confluence" && allowBlocks ? "content" : defaultForm,
+  );
   const [invalid, setInvalid] = React.useState(false);
   const [activeItem, setActiveItem] = React.useState<LinkSearchItem | null>(null);
   const tabRefs = React.useRef<Partial<Record<Tab, HTMLButtonElement | null>>>({});
@@ -75,10 +80,23 @@ export function LinkInsertForm({
   const panelId = (value: Tab) => `${baseId}-panel-${value}`;
   const sourceInfo = sources.find((s) => s.source === tab);
 
+  // 내용 가져오기는 Confluence 주소이고 블록을 넣을 자리일 때만 (EDIT-48). Confluence 탭은 내용을 기본으로 고른다
+  const confluenceTarget =
+    tab === "confluence" || (tab === "url" && parseLinkUrl(url.trim())?.provider === "confluence");
+  const contentOffered = allowBlocks && confluenceTarget;
+  const shownForm: LinkInsertForm =
+    (form === "content" && !contentOffered) || (form === "card" && !allowBlocks) ? "chip" : form;
+  const formOptions: { value: LinkInsertForm; label: string }[] = [
+    { value: "chip", label: t.chip },
+    ...(allowBlocks ? [{ value: "card" as const, label: t.card }] : []),
+    ...(contentOffered ? [{ value: "content" as const, label: t.content }] : []),
+  ];
+
   const selectTab = (next: Tab) => {
     if (next === tab) return;
     setTab(next);
     setActiveItem(null);
+    if (next === "confluence" && allowBlocks) setForm("content");
     onTabChange?.(next);
   };
 
@@ -88,10 +106,10 @@ export function LinkInsertForm({
       setInvalid(true);
       return;
     }
-    onInsert(value, form);
+    onInsert(value, shownForm);
   };
 
-  const insertItem = (item: LinkSearchItem) => onInsert(item.url, form, item.snapshot);
+  const insertItem = (item: LinkSearchItem) => onInsert(item.url, shownForm, item.snapshot);
 
   const urlField = (
     <div className="grid gap-1.5">
@@ -202,12 +220,9 @@ export function LinkInsertForm({
       <div className="flex items-center justify-between gap-2">
         <Segmented<LinkInsertForm>
           label={t.form}
-          value={form}
+          value={shownForm}
           onValueChange={setForm}
-          options={[
-            { value: "chip", label: t.chip },
-            { value: "card", label: t.card },
-          ]}
+          options={formOptions}
         />
         <div className="flex items-center gap-1">
           <Button size="sm" variant="ghost" onClick={onCancel}>

@@ -13,7 +13,7 @@ export type ImageResolver = (src: string) => Promise<string>;
 
 let schema: Schema | null = null;
 /** 에디터와 같은 스키마 (처음 쓸 때 한 번 만든다) */
-function editorSchema() {
+export function editorSchema() {
   schema ??= getSchema(createExtensions());
   return schema;
 }
@@ -64,7 +64,7 @@ const DROP =
 /** 링크는 웹·메일·전화만 살린다 (javascript:, data:, 상대 주소 등은 글자만 남긴다) */
 const SAFE_HREF = /^(https?:|mailto:|tel:)/i;
 
-function sanitizeBody(body: HTMLElement): void {
+export function sanitizeBody(body: HTMLElement): void {
   for (const el of body.querySelectorAll(DROP)) el.remove();
   for (const el of body.querySelectorAll("*")) {
     for (const attr of [...el.attributes]) {

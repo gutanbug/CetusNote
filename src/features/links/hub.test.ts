@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { Editor } from "@tiptap/core";
 import { createMemoryStorage } from "@/lib/storage/memory";
-import { connectRequestFor, createLinkHub, matchesConnection } from "./hub";
+import { connectRequestFor, createLinkHub, isAtlassianSiteUrl, matchesConnection } from "./hub";
 
 const SITE = "https://cetus.atlassian.net";
 const JIRA = `${SITE}/browse/NOTE-1`;
@@ -131,6 +131,7 @@ describe("EDIT-41 · 검색 출처 연결 표시 · 연결하기 (external-links
     const sources = hub.host.searchSources!();
     expect(sources).toEqual([
       { source: "jira", connected: true },
+      { source: "confluence", connected: true },
       { source: "github", connected: true },
     ]);
     expect(hub.connections.getState().loaded).toBe(false);
@@ -144,11 +145,13 @@ describe("EDIT-41 · 검색 출처 연결 표시 · 연결하기 (external-links
     await hub.connections.getState().load();
     expect(hub.host.searchSources!()).toEqual([
       { source: "jira", connected: false },
+      { source: "confluence", connected: false },
       { source: "github", connected: false },
     ]);
     await hub.connections.getState().save({ ...atlassian, token: "ok" });
     expect(hub.host.searchSources!()).toEqual([
       { source: "jira", connected: true },
+      { source: "confluence", connected: true },
       { source: "github", connected: false },
     ]);
   });
@@ -162,5 +165,25 @@ describe("EDIT-41 · 검색 출처 연결 표시 · 연결하기 (external-links
     hub.host.connectSource!("github");
     expect(hub.connections.getState().pending?.kind).toBe("github");
     expect(openSettings).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("isAtlassianSiteUrl (EDIT-48 첨부 이미지)", () => {
+  const list = [
+    { id: "a", kind: "atlassian" as const, site: "https://acme.atlassian.net", email: "a@b.c" },
+    { id: "g", kind: "github" as const },
+  ];
+  it("연결 사이트 호스트의 https 주소면 페이지 주소가 아니어도 참", () => {
+    expect(
+      isAtlassianSiteUrl("https://acme.atlassian.net/wiki/download/attachments/1/a.png", list),
+    ).toBe(true);
+  });
+  it("다른 호스트 · http · 잘못된 주소는 거짓", () => {
+    expect(isAtlassianSiteUrl("https://evil.example.com/acme.atlassian.net/a.png", list)).toBe(
+      false,
+    );
+    expect(isAtlassianSiteUrl("http://acme.atlassian.net/a.png", list)).toBe(false);
+    expect(isAtlassianSiteUrl("not a url", list)).toBe(false);
+    expect(isAtlassianSiteUrl("https://acme.atlassian.net/a.png", [])).toBe(false);
   });
 });

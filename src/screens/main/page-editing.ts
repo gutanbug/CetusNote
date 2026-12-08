@@ -16,6 +16,10 @@ import type { SubpageRef, SubpageSource } from "@/components/editor/subpage-bloc
 import { PAGE_LINK_PREFIX, type MentionSource } from "@/components/editor/page-mention";
 import type { PageTag } from "@/components/page/properties";
 import { toast } from "@/components/ui/toast";
+import { dataUrlToFile } from "@/components/editor/remote-images";
+import { linkConnections } from "@/features/links";
+import { isAtlassianSiteUrl } from "@/features/links/hub";
+import { getStorage } from "@/lib/storage/default";
 import {
   assetErrorMessage,
   assetUrl,
@@ -51,7 +55,14 @@ export function usePageImages(pageId: string): ImageSource {
         }),
       // 붙여 넣은 웹 이미지 — 실패하면 에디터가 링크로 남기고 한 번 알린다
       // 웹 글 속 주소라 내부망(루프백·사설)은 거절한다
-      fetch: (url) => fetchImage(pageId, url, undefined, { publicOnly: true }),
+      // 연결된 Atlassian 사이트의 이미지는 인증이 필요해 연결 토큰으로 받는다 (EDIT-48). 호스트가 맞을 때만
+      fetch: async (url) => {
+        if (!isAtlassianSiteUrl(url, linkConnections.getState().list))
+          return fetchImage(pageId, url, undefined, { publicOnly: true });
+        const res = await getStorage().fetchLinkImage(url);
+        if (!res.ok) throw new Error(res.reason);
+        return saveImageFile(pageId, dataUrlToFile(res.dataUrl));
+      },
       pick: () =>
         pickImage(pageId).catch((e: unknown) => {
           toast.error(assetErrorMessage(e));

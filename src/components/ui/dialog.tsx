@@ -86,7 +86,7 @@ function DialogContent({
           <div
             data-slot="dialog-body"
             tabIndex={0}
-            className="grid min-h-0 content-start gap-4 overflow-y-auto p-6"
+            className="grid min-h-0 content-start gap-4 overflow-y-auto p-6 outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent focus-visible:outline-solid"
           >
             {children}
           </div>

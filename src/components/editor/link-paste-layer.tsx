@@ -13,9 +13,12 @@ import { LinkPasteMenu, pasteOptionId } from "./link-paste-menu";
 export function LinkPasteLayer({
   editor,
   state,
+  onImport,
 }: {
   editor: Editor;
   state: LinkPasteState | null;
+  /** 「내용 가져오기」를 고르면 붙여 넣은 링크 범위를 넘긴다 (EDIT-48) */
+  onImport?: (state: LinkPasteState) => void;
 }) {
   const listId = React.useId().replace(/:/g, "") + "-paste";
   const open = state !== null;
@@ -47,7 +50,14 @@ export function LinkPasteLayer({
         items={state.items}
         active={state.active}
         onActiveChange={(index) => setLinkPasteActive(editor.view, index)}
-        onPick={(choice) => pickLinkPaste(editor.view, choice)}
+        onPick={(choice) => {
+          if (choice !== "content") {
+            pickLinkPaste(editor.view, choice);
+            return;
+          }
+          closeLinkPaste(editor.view);
+          onImport?.(state);
+        }}
       />
     </CaretPopup>
   );

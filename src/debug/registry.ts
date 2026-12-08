@@ -272,6 +272,7 @@ export const registry = {
   "ED-CalcLine": { layer: "L4", name: "계산 줄", status: "ready", priority: "P2" },
   "ED-LinkChip": { layer: "L4", name: "외부 링크 칩", status: "ready", priority: "P2" },
   "ED-LinkCard": { layer: "L4", name: "외부 링크 카드", status: "ready", priority: "P2" },
+  "ED-LinkReader": { layer: "L4", name: "외부 링크 읽기 창", status: "ready", priority: "P2" },
   "ED-LinkHoverCard": {
     layer: "L4",
     name: "링크 미리보기 팝오버",
