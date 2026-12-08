@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.10] - 2026-12-08
+
 ### Added
 
 - Reader window for Jira and Confluence links: clicking a Jira or Confluence chip or card (or pressing Enter on it) opens the item in a window inside the app instead of the browser. Jira shows the description and the 20 most recent comments; Confluence shows the page body with its images. 「Import as note」 puts the content right below the link, and ⌘-click still opens the original page. (EDIT-47)
@@ -236,7 +238,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Initial development version. Not released publicly.
 
-[Unreleased]: https://github.com/gutanbug/CetusNote/compare/v0.1.9...HEAD
+[Unreleased]: https://github.com/gutanbug/CetusNote/compare/v0.1.10...HEAD
+[0.1.10]: https://github.com/gutanbug/CetusNote/compare/v0.1.9...v0.1.10
 [0.1.9]: https://github.com/gutanbug/CetusNote/compare/v0.1.8...v0.1.9
 [0.1.8]: https://github.com/gutanbug/CetusNote/compare/v0.1.7...v0.1.8
 [0.1.7]: https://github.com/gutanbug/CetusNote/compare/v0.1.6...v0.1.7
