@@ -1,3 +1,4 @@
+mod ai_keys;
 mod app_icon;
 mod app_import;
 mod commands;
@@ -124,6 +125,10 @@ pub fn run() {
             connections::connection_verify,
             connections::connection_save,
             connections::connection_remove,
+            ai_keys::ai_providers_list,
+            ai_keys::ai_provider_save,
+            ai_keys::ai_provider_test,
+            ai_keys::ai_provider_remove,
             commands::backup_export,
             commands::backup_auto,
             commands::backup_list,
@@ -139,6 +144,7 @@ pub fn run() {
             commands::pages_read,
             commands::app_executable_path,
             commands::mcp_status,
+            commands::mcp_access_set,
             i18n::set_locale,
             commands::reminders_read,
             commands::reminders_write,

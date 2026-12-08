@@ -6,7 +6,14 @@ import { mcpDetail, type McpStatusValue } from "./mcp-status-model";
 const meta = {
   title: "L5 페이지/PG-McpStatus",
   component: McpStatus,
-  args: { status: { clients: ["claude-code"], claudeCode: true, claudeDesktop: false } },
+  args: {
+    status: {
+      clients: ["claude-code"],
+      claudeCode: true,
+      claudeDesktop: false,
+      accessAllowed: true,
+    },
+  },
 } satisfies Meta<typeof McpStatus>;
 export default meta;
 type Story = StoryObj<typeof meta>;
@@ -17,13 +24,33 @@ const CASES: { name: string; status: McpStatusValue | null }[] = [
   { name: "확인 중", status: null },
   {
     name: "연결됨",
-    status: { clients: ["claude-code", "claude-ai"], claudeCode: true, claudeDesktop: true },
+    status: {
+      clients: ["claude-code", "claude-ai"],
+      claudeCode: true,
+      claudeDesktop: true,
+      accessAllowed: true,
+    },
   },
-  { name: "설정됨", status: { clients: [], claudeCode: true, claudeDesktop: false } },
-  { name: "연결 안 됨", status: { clients: [], claudeCode: false, claudeDesktop: false } },
+  {
+    name: "설정됨",
+    status: { clients: [], claudeCode: true, claudeDesktop: false, accessAllowed: true },
+  },
+  {
+    name: "연결 안 됨",
+    status: { clients: [], claudeCode: false, claudeDesktop: false, accessAllowed: true },
+  },
+  {
+    name: "꺼짐",
+    status: {
+      clients: ["claude-code"],
+      claudeCode: true,
+      claudeDesktop: false,
+      accessAllowed: false,
+    },
+  },
 ];
 
-/** 네 상태 — 뱃지와 한 줄 설명 */
+/** 다섯 상태 — 뱃지와 한 줄 설명 (꺼짐은 연결돼 있어도 도구 호출을 막는다) */
 export const States: Story = {
   render: () => (
     <Sheet>

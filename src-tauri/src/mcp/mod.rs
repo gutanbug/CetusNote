@@ -5,6 +5,7 @@
 //! 워크스페이스를 생략하면 앱이 마지막으로 연 워크스페이스(`app-state.json`의 `workspace`)를 쓴다.
 //! stdout은 프로토콜 전용이다. 로그는 모두 stderr로 쓴다.
 
+pub mod access;
 pub mod cache;
 pub mod markdown;
 pub mod presence;
@@ -94,7 +95,12 @@ fn run(args: &[String], app_identifier: &str) -> Result<(), (i32, String)> {
     };
     let ws = Workspace::attach(root.clone()).map_err(|e| (2, e.message))?;
     eprintln!("cetusnote --mcp: 워크스페이스 {}", root.display());
-    serve_stdio(ws).map_err(|m| (1, m))
+    let config = dirs::config_dir()
+        .map(|c| c.join(app_identifier))
+        .unwrap_or_default();
+    // 설정 폴더를 못 찾으면 경로가 비어 있어 읽기가 실패하고, 그러면 꺼진 것으로 본다
+    let access_file = access::access_path(&config);
+    serve_stdio(ws, access_file).map_err(|m| (1, m))
 }
 
 /// 앱이 마지막으로 연 워크스페이스 (앱 설정 폴더의 app-state.json, `src-tauri/src/commands.rs`의 APP_STATE_FILE과 같은 파일)
@@ -126,6 +132,8 @@ struct CetusServer {
     ws: Arc<Workspace>,
     /// 도구·리소스 호출을 한 번에 하나씩 처리한다. 같은 페이지를 두 호출이 동시에 읽고 쓰면 변경이 사라지므로
     gate: Arc<std::sync::Mutex<()>>,
+    /// 접근 허용 파일 (DATA-12). 호출마다 읽는다 — 설정에서 바꾸면 에이전트를 다시 시작하지 않아도 된다
+    access_file: PathBuf,
 }
 
 impl CetusServer {
@@ -136,11 +144,12 @@ impl CetusServer {
     }
 }
 
-fn serve_stdio(ws: Workspace) -> Result<(), String> {
+fn serve_stdio(ws: Workspace, access_file: PathBuf) -> Result<(), String> {
     let root = ws.root.clone();
     let server = CetusServer {
         ws: Arc::new(ws),
         gate: Arc::new(std::sync::Mutex::new(())),
+        access_file,
     };
     tauri::async_runtime::block_on(async move {
         let running = rmcp::serve_server(server, rmcp::transport::stdio())
@@ -207,6 +216,7 @@ impl ServerHandler for CetusServer {
         .with_instructions(INSTRUCTIONS)
     }
 
+    /// 꺼져 있으면 도구 목록은 그대로 두고 (클라이언트가 깨지지 않게) 호출만 막는다
     async fn list_tools(
         &self,
         _request: Option<PaginatedRequestParams>,
@@ -220,6 +230,9 @@ impl ServerHandler for CetusServer {
         request: CallToolRequestParams,
         _context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, McpError> {
+        if !access::is_allowed_at(&self.access_file) {
+            return err_result(access::DENIED_MESSAGE.to_string());
+        }
         let args = request.arguments;
         let name = request.name.to_string();
         self.locked(|ws| dispatch(ws, &name, args))
@@ -240,6 +253,9 @@ impl ServerHandler for CetusServer {
         _request: Option<PaginatedRequestParams>,
         _context: RequestContext<RoleServer>,
     ) -> Result<ListResourcesResult, McpError> {
+        if !access::is_allowed_at(&self.access_file) {
+            return Ok(ListResourcesResult::with_all_items(Vec::new()));
+        }
         let mut resources = vec![Resource::new(URI_TREE, "tree").with_mime_type("text/markdown")];
         let listed = tools::list(
             self.ws.as_ref(),
@@ -266,6 +282,12 @@ impl ServerHandler for CetusServer {
         request: ReadResourceRequestParams,
         _context: RequestContext<RoleServer>,
     ) -> Result<ReadResourceResponse, McpError> {
+        if !access::is_allowed_at(&self.access_file) {
+            return Err(McpError::resource_not_found(
+                access::DENIED_MESSAGE.to_string(),
+                None,
+            ));
+        }
         let uri = request.uri.as_str();
         let text = if uri == URI_TREE {
             tools::tree_resource_text(self.ws.as_ref())

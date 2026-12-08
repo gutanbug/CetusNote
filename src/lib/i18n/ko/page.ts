@@ -123,7 +123,15 @@ export const page = {
     hintAfter: "를 입력하면 블록 메뉴가 열려요.",
   },
   mcp: {
-    state: { loading: "확인 중", connected: "연결됨", configured: "설정됨", none: "연결 안 됨" },
+    state: {
+      loading: "확인 중",
+      disabled: "꺼짐",
+      connected: "연결됨",
+      configured: "설정됨",
+      none: "연결 안 됨",
+    },
+    disabledHint:
+      "에이전트 연결이 꺼져 있어요. 아래 「에이전트 연결 허용」을 켜면 AI 도구가 노트에 접근할 수 있어요.",
     unknownClient: "알 수 없는 도구",
     checking: "연결 상태를 확인하고 있어요.",
     connectedFrom: (names: string) => `${names}에서 이 워크스페이스에 연결돼 있어요.`,

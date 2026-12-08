@@ -11,12 +11,12 @@ import { ThemeCardGroup } from "@/components/page/theme-card";
 import { McpStatus } from "@/components/page/mcp-status";
 import { SettingsConnections } from "./settings-connections";
 import { mcpDetail, type McpStatusValue } from "@/components/page/mcp-status-model";
-import { StatusChip } from "@/components/ui/status-chip";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
   DialogContent,
   DialogDescription,
+  DialogFooter,
   DialogHeaderRow,
   DialogTitle,
 } from "@/components/ui/dialog";
@@ -33,6 +33,7 @@ import { pagesStore, usePages } from "@/features/pages";
 import { sessionStore, useSession, type FontScale, type StartScreen } from "@/features/session";
 import { useWorkspace, workspaceStore } from "@/features/workspace";
 import type { PageFont, RecordOpenMode } from "@/lib/storage";
+import type { AiProvider, AiProviderKind, AiReason } from "@/lib/storage/types";
 import { getStorage } from "@/lib/storage/default";
 import { UpdateSection } from "./update-section";
 import { LOCALE_NAMES, useMessages, type LanguagePref, type Messages } from "@/lib/i18n";
@@ -544,7 +545,10 @@ function General() {
 /** MCP 상태를 몇 초마다 다시 읽는다 — AI 도구가 연결하거나 끊으면 뱃지가 따라 바뀐다 */
 const MCP_POLL_MS = 3000;
 
-function useMcpStatus(): McpStatusValue | null {
+function useMcpStatus(): {
+  status: McpStatusValue | null;
+  patch: (next: Partial<McpStatusValue>) => void;
+} {
   const [status, setStatus] = React.useState<McpStatusValue | null>(null);
   React.useEffect(() => {
     let alive = true;
@@ -558,12 +562,27 @@ function useMcpStatus(): McpStatusValue | null {
             prev &&
             prev.claudeCode === s.claudeCode &&
             prev.claudeDesktop === s.claudeDesktop &&
+            prev.accessAllowed === s.accessAllowed &&
             prev.clients.join("\n") === clients.join("\n")
               ? prev
-              : { clients, claudeCode: s.claudeCode, claudeDesktop: s.claudeDesktop },
+              : {
+                  clients,
+                  claudeCode: s.claudeCode,
+                  claudeDesktop: s.claudeDesktop,
+                  accessAllowed: s.accessAllowed,
+                },
           );
         })
-        .catch(() => alive && setStatus({ clients: [], claudeCode: false, claudeDesktop: false }));
+        .catch(
+          () =>
+            alive &&
+            setStatus({
+              clients: [],
+              claudeCode: false,
+              claudeDesktop: false,
+              accessAllowed: false,
+            }),
+        );
     void read();
     const id = window.setInterval(read, MCP_POLL_MS);
     window.addEventListener("focus", read);
@@ -573,16 +592,26 @@ function useMcpStatus(): McpStatusValue | null {
       window.removeEventListener("focus", read);
     };
   }, []);
-  return status;
+  const patch = React.useCallback(
+    (next: Partial<McpStatusValue>) => setStatus((prev) => (prev ? { ...prev, ...next } : prev)),
+    [],
+  );
+  return { status, patch };
 }
 
 /**
- * Agent / MCP (DATA-12). MCP 서버 연결 상태와 등록 방법, 그리고 앞으로 넣을 개인 AI 에이전트·API 키 자리.
- * 에이전트 연결(검색·내용 분석)은 아직 없다 — 준비 중이라고만 알린다.
+ * Agent / MCP (DATA-12 · SET-09). MCP 서버 연결 상태와 등록 방법, 그리고 AI 제공자 API 키 등록(저장만, AI 기능은 아직 없다).
  */
 function AgentSettings() {
   const m = useMessages();
-  const status = useMcpStatus();
+  const { status, patch } = useMcpStatus();
+  const [confirming, setConfirming] = React.useState(false);
+  // 끄는 것은 바로, 켜는 것은 확인 뒤에 한다 (DATA-12)
+  const setAccess = (allowed: boolean) =>
+    getStorage()
+      .setMcpAccess(allowed)
+      .then(() => patch({ accessAllowed: allowed }))
+      .catch(() => toast(m.settings.agent.accessFail));
   return (
     <div className="grid gap-6">
       <section aria-labelledby="settings-mcp-title">
@@ -590,18 +619,48 @@ function AgentSettings() {
           {m.settings.agent.mcpTitle}
         </h3>
         <p className="mt-1 text-caption text-tertiary">{m.settings.agent.mcpDesc}</p>
+        <SettingsRow
+          name={m.settings.agent.accessName}
+          description={m.settings.agent.accessDesc}
+          controlId="mcp-access"
+        >
+          <Switch
+            id="mcp-access"
+            checked={status?.accessAllowed ?? false}
+            disabled={status === null}
+            onCheckedChange={(next) => (next ? setConfirming(true) : void setAccess(false))}
+          />
+        </SettingsRow>
         <SettingsRow name={m.settings.agent.statusName} description={mcpDetail(status)}>
           <McpStatus status={status} />
         </SettingsRow>
         <McpRow />
+        <Dialog open={confirming} onOpenChange={setConfirming}>
+          <DialogContent>
+            <DialogTitle>{m.settings.agent.accessConfirmTitle}</DialogTitle>
+            <DialogDescription>{m.settings.agent.accessConfirmBody}</DialogDescription>
+            <DialogFooter>
+              <Button variant="secondary" onClick={() => setConfirming(false)}>
+                {m.settings.agent.accessCancel}
+              </Button>
+              <Button
+                onClick={() => {
+                  setConfirming(false);
+                  void setAccess(true);
+                }}
+              >
+                {m.settings.agent.accessConfirm}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
       </section>
       <section aria-labelledby="settings-agent-title" className="border-t border-line pt-4">
         <h3 id="settings-agent-title" className="text-ui font-medium">
           {m.settings.agent.aiTitle}
         </h3>
-        <SettingsRow name={m.settings.agent.keyName} description={m.settings.agent.keyDesc}>
-          <StatusChip status={m.settings.agent.preparing} color="gray" />
-        </SettingsRow>
+        <p className="mt-1 text-caption text-tertiary">{m.settings.agent.aiDesc}</p>
+        <AiProviderSection />
       </section>
     </div>
   );
@@ -677,6 +736,236 @@ function McpRow() {
         ) : null}
       </div>
     </SettingsRow>
+  );
+}
+
+type AgentCopy = Messages["settings"]["agent"];
+
+/** 저장·확인 실패 사유를 문구로. 키는 사유 분류로만 다루고 원문을 보이지 않는다 */
+function aiErrorText(a: AgentCopy, reason?: AiReason, status?: number): string {
+  if (reason === "unexpected") return a.aiErr.unexpected(status);
+  return a.aiErr[reason ?? "invalid"];
+}
+
+/**
+ * AI 제공자 API 키 (SET-09, ADR-029): 등록·키 교체·삭제·연결 확인. 키는 저장 요청에서만 Rust로 가고,
+ * 화면에는 「등록됨 · ••••끝 4자리」만 남는다. 입력란은 저장 요청을 보내자마자 비운다.
+ */
+function AiProviderSection() {
+  const m = useMessages();
+  const a = m.settings.agent;
+  const [list, setList] = React.useState<AiProvider[] | null>(null);
+  // "new"는 새 제공자, 객체는 그 제공자의 키 교체
+  const [editing, setEditing] = React.useState<"new" | AiProvider | null>(null);
+  const [testing, setTesting] = React.useState<string | null>(null);
+  const reload = React.useCallback(
+    () =>
+      getStorage()
+        .listAiProviders()
+        .then(setList, () => setList([])),
+    [],
+  );
+  React.useEffect(() => {
+    void reload();
+  }, [reload]);
+  const test = (p: AiProvider) => {
+    setTesting(p.id);
+    void getStorage()
+      .testAiProvider(p.id)
+      .then(
+        (r) => toast(r.ok ? a.aiTestOk : aiErrorText(a, r.reason, r.status)),
+        () => toast(a.aiErr.network),
+      )
+      .finally(() => {
+        setTesting(null);
+        void reload();
+      });
+  };
+  const remove = (p: AiProvider) =>
+    void getStorage()
+      .removeAiProvider(p.id)
+      .then(
+        () => {
+          toast(a.aiRemoved);
+          void reload();
+        },
+        () => toast(a.aiRemoveFail),
+      );
+  return (
+    <div className="mt-3 grid gap-3">
+      {list === null ? null : list.length === 0 ? (
+        <p className="text-caption text-secondary">{a.aiEmpty}</p>
+      ) : (
+        <ul className="grid gap-2" aria-label={a.aiTitle}>
+          {list.map((p) => (
+            <li
+              key={p.id}
+              className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-md border border-line px-3 py-2"
+            >
+              <div className="min-w-0 flex-1">
+                <p className="text-ui">
+                  {p.label}{" "}
+                  <span className="text-caption text-tertiary">{a.aiKind[p.provider]}</span>
+                </p>
+                <p className="text-caption text-secondary">
+                  {p.hasKey ? a.aiRegistered(p.last4) : a.aiNoKeyLabel}
+                  {p.baseUrl ? ` · ${p.baseUrl}` : ""}
+                </p>
+                {p.lastTested ? (
+                  <p className="text-caption text-tertiary">
+                    {p.lastTested.ok ? a.aiTestOk : aiErrorText(a, p.lastTested.reason)}
+                  </p>
+                ) : null}
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={testing !== null}
+                  onClick={() => test(p)}
+                >
+                  {testing === p.id ? a.aiTesting : a.aiTest}
+                </Button>
+                <Button variant="secondary" size="sm" onClick={() => setEditing(p)}>
+                  {a.aiKeyReplace}
+                </Button>
+                <Button variant="secondary" size="sm" onClick={() => remove(p)}>
+                  {a.aiRemove}
+                </Button>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+      {editing ? (
+        <AiProviderForm
+          key={editing === "new" ? "new" : editing.id}
+          initial={editing === "new" ? null : editing}
+          onDone={() => {
+            setEditing(null);
+            void reload();
+          }}
+          onCancel={() => setEditing(null)}
+        />
+      ) : (
+        <div>
+          <Button variant="secondary" size="sm" onClick={() => setEditing("new")}>
+            {a.aiAdd}
+          </Button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function AiProviderForm({
+  initial,
+  onDone,
+  onCancel,
+}: {
+  initial: AiProvider | null;
+  onDone: () => void;
+  onCancel: () => void;
+}) {
+  const m = useMessages();
+  const a = m.settings.agent;
+  const [kind, setKind] = React.useState<AiProviderKind>(initial?.provider ?? "anthropic");
+  const [label, setLabel] = React.useState(initial?.label ?? "");
+  const [baseUrl, setBaseUrl] = React.useState(initial?.baseUrl ?? "");
+  const [apiKey, setApiKey] = React.useState("");
+  const [saving, setSaving] = React.useState(false);
+  const isNew = initial === null;
+  const needsKey = kind !== "compatible";
+  const submit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const key = apiKey;
+    // 저장 요청이 끝나기 전에 입력란을 비운다. 키는 이 요청 밖에 남지 않는다
+    setApiKey("");
+    setSaving(true);
+    void getStorage()
+      .saveAiProvider({
+        ...(initial ? { id: initial.id } : {}),
+        provider: kind,
+        label,
+        ...(kind === "compatible" ? { baseUrl } : {}),
+        ...(key.trim() ? { apiKey: key } : {}),
+      })
+      .then(
+        (r) => {
+          if (r.ok) {
+            toast(a.aiSaved);
+            onDone();
+          } else toast(aiErrorText(a, r.reason));
+        },
+        () => toast(a.aiSaveFail),
+      )
+      .finally(() => setSaving(false));
+  };
+  const field = "grid gap-1 text-caption text-secondary";
+  return (
+    <form
+      onSubmit={submit}
+      className="grid gap-3 rounded-md border border-line p-3"
+      aria-label={isNew ? a.aiAdd : a.aiKeyReplace}
+    >
+      <label className={field}>
+        {a.aiKindLabel}
+        <select
+          className="h-8 rounded-md border border-line bg-app px-2 text-ui disabled:opacity-40"
+          value={kind}
+          disabled={!isNew}
+          onChange={(e) => setKind(e.target.value as AiProviderKind)}
+        >
+          {(["anthropic", "openai", "compatible"] as const).map((k) => (
+            <option key={k} value={k}>
+              {a.aiKind[k]}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label className={field}>
+        {a.aiLabel}
+        <Input value={label} maxLength={40} required onChange={(e) => setLabel(e.target.value)} />
+      </label>
+      {kind === "compatible" ? (
+        <label className={field}>
+          {a.aiBaseUrl}
+          <Input
+            value={baseUrl}
+            placeholder="http://localhost:11434/v1"
+            required
+            spellCheck={false}
+            onChange={(e) => setBaseUrl(e.target.value)}
+            aria-describedby="ai-base-hint"
+          />
+          <span id="ai-base-hint" className="text-tertiary">
+            {a.aiBaseUrlHint}
+          </span>
+        </label>
+      ) : null}
+      <label className={field}>
+        {a.aiKeyLabel}
+        <Input
+          type="password"
+          autoComplete="off"
+          spellCheck={false}
+          value={apiKey}
+          required={isNew && needsKey}
+          placeholder={
+            initial?.hasKey ? a.aiKeyReplaceHint : needsKey ? a.aiKeyNew : a.aiKeyOptional
+          }
+          onChange={(e) => setApiKey(e.target.value)}
+        />
+      </label>
+      <div className="flex gap-2">
+        <Button type="submit" size="sm" disabled={saving}>
+          {a.aiSave}
+        </Button>
+        <Button type="button" variant="secondary" size="sm" onClick={onCancel}>
+          {a.aiCancel}
+        </Button>
+      </div>
+    </form>
   );
 }
 

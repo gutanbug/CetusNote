@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Drag-and-drop open (EDIT-49): files dropped from Finder or Explorer into a note open at the drop position instead of becoming attachment cards when the app can read them — documents as text, code and config files as language-tagged code blocks, CSV/TSV as tables, and Jupyter notebooks cell by cell. Images, PDFs and media keep their existing blocks.
+- AI provider API keys (SET-09): register Anthropic, OpenAI, or an OpenAI-compatible server (custom base URL, key optional, for local Ollama or LM Studio) in Settings › Agent / MCP. Keys are stored only in the OS keychain; the screen shows "Saved · ••••last 4". "Test connection" loads the model list. No AI feature uses the keys yet.
+
+### Changed
+
+- Agent access to notes over MCP (DATA-12) is now off by default. Turn on "Allow agent connections" in Settings › Agent / MCP; turning it on asks for confirmation. While it is off, AI tools can still connect, but their tool calls are refused.
+
 ## [0.1.10] - 2026-12-08
 
 ### Added

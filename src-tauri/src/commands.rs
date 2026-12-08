@@ -625,13 +625,17 @@ pub struct McpStatus {
     pub sessions: Vec<crate::mcp::presence::Session>,
     pub claude_code: bool,
     pub claude_desktop: bool,
+    /// 에이전트 연결 허용 (DATA-12, 기본 꺼짐). 꺼져 있으면 `--mcp` 서버는 도구 호출을 막는다
+    pub access_allowed: bool,
 }
 
 #[tauri::command]
-pub fn mcp_status(state: State<AppState>) -> Result<McpStatus> {
+pub fn mcp_status(app: AppHandle, state: State<AppState>) -> Result<McpStatus> {
     use crate::mcp::presence;
     let sessions =
         with_workspace(&state, |ws| Ok(presence::live_sessions(&ws.root))).unwrap_or_default();
+    let access_allowed =
+        crate::mcp::access::is_allowed_at(&crate::mcp::access::access_path(&config_dir(&app)?));
     let exe = std::env::current_exe()
         .map(|p| p.to_string_lossy().into_owned())
         .unwrap_or_default();
@@ -641,7 +645,17 @@ pub fn mcp_status(state: State<AppState>) -> Result<McpStatus> {
         sessions,
         claude_code: has(presence::claude_code_config()),
         claude_desktop: has(presence::claude_desktop_config()),
+        access_allowed,
     })
+}
+
+/// 에이전트 연결 허용을 켜거나 끈다 (DATA-12). 설정 화면의 스위치와 첫 허용 확인에서만 부른다
+#[tauri::command]
+pub fn mcp_access_set(app: AppHandle, allowed: bool) -> Result<()> {
+    crate::mcp::access::write_allowed_to(
+        &crate::mcp::access::access_path(&config_dir(&app)?),
+        allowed,
+    )
 }
 
 /// 앱 설정(테마, 포인트 색, 사이드바 폭 …). 내용은 프론트엔드가 정한다.

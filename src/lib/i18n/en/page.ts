@@ -129,10 +129,13 @@ export const page: Messages["page"] = {
   mcp: {
     state: {
       loading: "Checking",
+      disabled: "Off",
       connected: "Connected",
       configured: "Configured",
       none: "Not connected",
     },
+    disabledHint:
+      'Agent access is off. Turn on "Allow agent connections" in settings so AI tools can reach your notes.',
     unknownClient: "Unknown tool",
     checking: "Checking the connection status.",
     connectedFrom: (names) => `Connected to this workspace from ${names}.`,

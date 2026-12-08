@@ -142,11 +142,11 @@ pub(crate) fn token_get(app: &AppHandle, id: &str) -> Result<Option<String>> {
     }
 }
 
-fn token_set(app: &AppHandle, id: &str, token: &str) -> Result<()> {
+pub(crate) fn token_set(app: &AppHandle, id: &str, token: &str) -> Result<()> {
     entry(app, id)?.set_password(token).map_err(keychain_error)
 }
 
-fn token_delete(app: &AppHandle, id: &str) -> Result<()> {
+pub(crate) fn token_delete(app: &AppHandle, id: &str) -> Result<()> {
     match entry(app, id)?.delete_credential() {
         Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
         Err(e) => Err(keychain_error(e)),

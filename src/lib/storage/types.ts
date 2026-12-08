@@ -327,6 +327,8 @@ export interface Storage {
   appExecutablePath(): Promise<string>;
   /** MCP 연결 상태 (DATA-12): 이 워크스페이스에 붙은 `--mcp` 서버와 Claude 설정 등록 여부. 미리보기는 가짜 값 */
   mcpStatus(): Promise<McpStatusInfo>;
+  /** 에이전트 연결 허용 (DATA-12, 기본 꺼짐). 켜거나 끈다. 미리보기에서는 메모리에만 남는다 */
+  setMcpAccess(allowed: boolean): Promise<void>;
   /**
    * 저장 대화상자 → 파일 쓰기(DATA-04). 이미지는 저장 위치 옆 `assets/`에 복사한다.
    * 취소하면 null, 저장하면 파일 이름과 복사하지 못해 건너뛴 이미지 수.
@@ -411,6 +413,11 @@ export interface Storage {
   saveConnection(input: ConnectionInput): Promise<ConnectionSaveResult>;
   /** 연결 목록과 키체인에서 지운다. 본문의 칩·카드는 남는다 */
   removeConnection(id: string): Promise<void>;
+  /** AI 제공자 목록 (키 없음, SET-09) */
+  listAiProviders(): Promise<AiProvider[]>;
+  saveAiProvider(input: AiProviderInput): Promise<AiSaveResult>;
+  testAiProvider(id: string): Promise<AiTestResult>;
+  removeAiProvider(id: string): Promise<void>;
   /** 백업(DATA-05): 저장 대화상자 → 워크스페이스 전체 zip. 취소하면 null, 저장하면 파일 이름 */
   exportBackup(fileName: string, createdAt: string): Promise<string | null>;
   /** 하루 한 번 자동 백업(.backups/, 최근 7개). today는 지역 날짜 YYYY-MM-DD. 오늘 것이 있으면 null */
@@ -498,6 +505,8 @@ export type McpStatusInfo = {
   sessions: { pid: number; client: string; since: number }[];
   claudeCode: boolean;
   claudeDesktop: boolean;
+  /** 에이전트 연결 허용 값 (DATA-12). 꺼져 있으면 `--mcp` 서버가 도구 호출을 막는다 */
+  accessAllowed: boolean;
 };
 
 // ---- 외부 링크 연결 · 가져오기 (ADR-032, 명세 docs/product/external-links.md §4·§5·§6)
@@ -513,3 +522,40 @@ export type ConnectionVerifyResult =
 
 export type ConnectionSaveResult =
   { ok: true; connection: Connection } | { ok: false; reason: LinkFailReason };
+
+// ---- AI 제공자 API 키 (SET-09, ADR-029). 목록에는 키가 없다(키체인에만). 키는 저장 요청에서만 나간다
+export type AiProviderKind = "anthropic" | "openai" | "compatible";
+
+/** 실패 사유 (원문 없음). `invalid`는 입력 검증, `noKey`는 키가 없어 확인하지 못함 */
+export type AiReason = "invalid" | "notFound" | "noKey" | "unauthorized" | "network" | "unexpected";
+
+export type AiProvider = {
+  id: string;
+  provider: AiProviderKind;
+  label: string;
+  /** 호환 서버 기본 주소. 상용 제공자는 없다 */
+  baseUrl?: string;
+  hasKey: boolean;
+  /** 키 끝 4자리. 짧은 키는 빈 문자열 */
+  last4: string;
+  lastTested?: { ok: boolean; at: string; reason?: AiReason };
+};
+
+export type AiProviderInput = {
+  id?: string;
+  provider: AiProviderKind;
+  label: string;
+  baseUrl?: string;
+  /** 저장할 때만 보낸다. 비면 기존 키를 그대로 둔다 */
+  apiKey?: string;
+};
+
+export type AiSaveResult = { ok: true; provider: AiProvider } | { ok: false; reason: AiReason };
+
+export type AiTestResult = {
+  ok: boolean;
+  reason?: AiReason;
+  /** `unexpected`일 때의 HTTP 상태 코드 */
+  status?: number;
+  testedAt: string;
+};

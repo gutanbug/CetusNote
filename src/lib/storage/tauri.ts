@@ -26,6 +26,9 @@ import {
   type Connection,
   type ConnectionSaveResult,
   type ConnectionVerifyResult,
+  type AiProvider,
+  type AiSaveResult,
+  type AiTestResult,
   type LinkFetchResult,
 } from "./types";
 
@@ -117,6 +120,7 @@ export function createTauriStorage(): Storage {
     setLocale: (locale) => call("set_locale", { locale }),
     appExecutablePath: () => call<string>("app_executable_path"),
     mcpStatus: () => call<McpStatusInfo>("mcp_status"),
+    setMcpAccess: (allowed) => call<void>("mcp_access_set", { allowed }),
     exportCsv: (fileName, text) => call<string | null>("export_csv", { fileName, text }),
     exportMarkdown: (fileName, text, assets = []) =>
       call<MarkdownExportResult | null>("export_markdown", { fileName, text, assets }),
@@ -180,6 +184,10 @@ export function createTauriStorage(): Storage {
     verifyConnection: (input) => call<ConnectionVerifyResult>("connection_verify", { input }),
     saveConnection: (input) => call<ConnectionSaveResult>("connection_save", { input }),
     removeConnection: (id) => call<void>("connection_remove", { id }),
+    listAiProviders: () => call<AiProvider[]>("ai_providers_list"),
+    saveAiProvider: (input) => call<AiSaveResult>("ai_provider_save", { input }),
+    testAiProvider: (id) => call<AiTestResult>("ai_provider_test", { id }),
+    removeAiProvider: (id) => call<void>("ai_provider_remove", { id }),
     exportBackup: (fileName, createdAt) =>
       call<string | null>("backup_export", { fileName, createdAt }),
     autoBackup: (today, createdAt) => call<string | null>("backup_auto", { today, createdAt }),

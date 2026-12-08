@@ -13,6 +13,9 @@ import {
   type ConnectionInput,
   type ConnectionSaveResult,
   type ConnectionVerifyResult,
+  type AiProvider,
+  type AiSaveResult,
+  type AiTestResult,
   type LinkFetchResult,
   type AttachmentPickKind,
   type DocumentFile,
@@ -237,8 +240,25 @@ export function createMemoryStorage(options: MemoryOptions = {}): Storage & {
       return null;
     }
   };
+  /** 호환 서버 주소 검증 (Rust `validate_base_url`과 같은 규칙): https, 또는 로컬 http만 */
+  const aiBaseUrl = (raw: string | undefined): string | undefined => {
+    try {
+      const u = new URL((raw ?? "").trim());
+      const local = ["localhost", "127.0.0.1", "[::1]"].includes(u.hostname);
+      if (!(u.protocol === "https:" || (u.protocol === "http:" && local))) return undefined;
+      if (u.username || u.password || u.search || u.hash) return undefined;
+      return `${u.protocol}//${u.host}${u.pathname.replace(/\/+$/, "")}`;
+    } catch {
+      return undefined;
+    }
+  };
   const connections: Connection[] = [];
+  /** 미리보기의 에이전트 연결 허용 값 (DATA-12). 기본은 꺼짐 */
+  let mcpAccessAllowed = false;
   const connectionTokens = new Map<string, string>();
+  // AI 제공자 (SET-09): 목록은 키 없이, 키는 별도 맵(키체인 자리)에 둔다
+  const aiProviders: AiProvider[] = [];
+  const aiKeys = new Map<string, string>();
   const checkConnection = async (input: ConnectionInput): Promise<ConnectionVerifyResult> => {
     await wait(400);
     if (input.kind === "atlassian" && !siteOf(input.site ?? ""))
@@ -562,13 +582,23 @@ export function createMemoryStorage(options: MemoryOptions = {}): Storage & {
         typeof location === "undefined"
           ? null
           : new URLSearchParams(location.search).get("fakeMcp");
+      const accessAllowed = mcpAccessAllowed || fake === "connected";
       if (fake === "connected")
         return {
           sessions: [{ pid: 1, client: "claude-code", since: 0 }],
           claudeCode: true,
           claudeDesktop: false,
+          accessAllowed,
         };
-      return { sessions: [], claudeCode: fake === "configured", claudeDesktop: false };
+      return {
+        sessions: [],
+        claudeCode: fake === "configured",
+        claudeDesktop: false,
+        accessAllowed,
+      };
+    },
+    async setMcpAccess(allowed: boolean) {
+      mcpAccessAllowed = allowed;
     },
     async exportCsv(fileName, text) {
       exports.push({ fileName, text });
@@ -879,6 +909,55 @@ export function createMemoryStorage(options: MemoryOptions = {}): Storage & {
       if (at >= 0) connections[at] = connection;
       else connections.push(connection);
       return { ok: true, connection: { ...connection } };
+    },
+    async listAiProviders() {
+      return aiProviders.map((p) => ({ ...p }));
+    },
+    async saveAiProvider(input): Promise<AiSaveResult> {
+      await wait(200);
+      const label = input.label.trim();
+      if (!label || label.length > 40) return { ok: false, reason: "invalid" };
+      const baseUrl = input.provider === "compatible" ? aiBaseUrl(input.baseUrl) : undefined;
+      if (input.provider === "compatible" && !baseUrl) return { ok: false, reason: "invalid" };
+      const existing = input.id ? aiProviders.find((p) => p.id === input.id) : undefined;
+      if (input.id && !existing) return { ok: false, reason: "notFound" };
+      if (existing && existing.provider !== input.provider) return { ok: false, reason: "invalid" };
+      const key = input.apiKey?.trim() || undefined;
+      if (!existing && input.provider !== "compatible" && !key)
+        return { ok: false, reason: "invalid" };
+      const id = existing?.id ?? ulid();
+      if (key) aiKeys.set(id, key);
+      const lastTested = key ? undefined : existing?.lastTested;
+      const provider: AiProvider = {
+        id,
+        provider: input.provider,
+        label,
+        ...(baseUrl ? { baseUrl } : {}),
+        hasKey: key ? true : (existing?.hasKey ?? false),
+        last4: key ? (key.length >= 8 ? key.slice(-4) : "") : (existing?.last4 ?? ""),
+        ...(lastTested ? { lastTested } : {}),
+      };
+      const at = aiProviders.findIndex((p) => p.id === id);
+      if (at >= 0) aiProviders[at] = provider;
+      else aiProviders.push(provider);
+      return { ok: true, provider: { ...provider } };
+    },
+    async testAiProvider(id): Promise<AiTestResult> {
+      await wait(400);
+      const testedAt = new Date().toISOString();
+      const p = aiProviders.find((x) => x.id === id);
+      if (!p) return { ok: false, reason: "notFound", testedAt };
+      // 미리보기는 네트워크를 쓰지 않는다. 키 유무로만 결과를 흉내 낸다
+      const noKey = p.provider !== "compatible" && !aiKeys.has(id);
+      p.lastTested = noKey
+        ? { ok: false, at: testedAt, reason: "noKey" }
+        : { ok: true, at: testedAt };
+      return noKey ? { ok: false, reason: "noKey", testedAt } : { ok: true, testedAt };
+    },
+    async removeAiProvider(id) {
+      aiKeys.delete(id);
+      const at = aiProviders.findIndex((p) => p.id === id);
+      if (at >= 0) aiProviders.splice(at, 1);
     },
     async removeConnection(id) {
       connectionTokens.delete(id);

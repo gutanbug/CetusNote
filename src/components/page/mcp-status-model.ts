@@ -8,9 +8,11 @@ type McpStatusValue = {
   /** Claude Code · Claude Desktop 설정에 이 앱 항목이 있는가 */
   claudeCode: boolean;
   claudeDesktop: boolean;
+  /** 에이전트 연결 허용 (DATA-12). 꺼져 있으면 연결돼 있어도 도구 호출은 막힌다 */
+  accessAllowed: boolean;
 };
 
-type McpState = "loading" | "connected" | "configured" | "none";
+type McpState = "loading" | "disabled" | "connected" | "configured" | "none";
 
 /** 클라이언트가 알린 이름 → 보여 줄 이름 */
 function clientLabel(name: string): string {
@@ -22,6 +24,7 @@ function clientLabel(name: string): string {
 
 function mcpState(status: McpStatusValue | null): McpState {
   if (!status) return "loading";
+  if (!status.accessAllowed) return "disabled";
   if (status.clients.length) return "connected";
   if (status.claudeCode || status.claudeDesktop) return "configured";
   return "none";
@@ -30,6 +33,9 @@ function mcpState(status: McpStatusValue | null): McpState {
 const LABEL: Record<McpState, string> = {
   get loading() {
     return msg().page.mcp.state.loading;
+  },
+  get disabled() {
+    return msg().page.mcp.state.disabled;
   },
   get connected() {
     return msg().page.mcp.state.connected;
@@ -44,6 +50,7 @@ const LABEL: Record<McpState, string> = {
 
 const COLOR: Record<McpState, SoftColor> = {
   loading: "gray",
+  disabled: "brown",
   connected: "green",
   configured: "blue",
   none: "gray",
@@ -53,6 +60,7 @@ const COLOR: Record<McpState, SoftColor> = {
 function mcpDetail(status: McpStatusValue | null): string {
   const state = mcpState(status);
   if (!status || state === "loading") return msg().page.mcp.checking;
+  if (state === "disabled") return msg().page.mcp.disabledHint;
   if (state === "connected") {
     const names = [...new Set(status.clients.map(clientLabel))];
     return msg().page.mcp.connectedFrom(names.join(" · "));
