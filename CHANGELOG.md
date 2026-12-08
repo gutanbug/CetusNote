@@ -7,9 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.11] - 2026-12-08
+
 ### Added
 
-- Drag-and-drop open (EDIT-49): files dropped from Finder or Explorer into a note open at the drop position instead of becoming attachment cards when the app can read them — documents as text, code and config files as language-tagged code blocks, CSV/TSV as tables, and Jupyter notebooks cell by cell. Images, PDFs and media keep their existing blocks.
+- Drag-and-drop open (EDIT-49): files dropped from Finder, Windows Explorer or a Linux file manager into a note open at the drop position instead of becoming attachment cards when the app can read them — documents as text, code and config files as language-tagged code blocks, CSV/TSV as tables, and Jupyter notebooks cell by cell. Images, PDFs and media keep their existing blocks. UTF-16 and Korean CP949 text files (Notepad, Excel CSV) are read too.
 - AI provider API keys (SET-09): register Anthropic, OpenAI, or an OpenAI-compatible server (custom base URL, key optional, for local Ollama or LM Studio) in Settings › Agent / MCP. Keys are stored only in the OS keychain; the screen shows "Saved · ••••last 4". "Test connection" loads the model list. No AI feature uses the keys yet.
 
 ### Changed
@@ -247,7 +249,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Initial development version. Not released publicly.
 
-[Unreleased]: https://github.com/gutanbug/CetusNote/compare/v0.1.10...HEAD
+[Unreleased]: https://github.com/gutanbug/CetusNote/compare/v0.1.11...HEAD
+[0.1.11]: https://github.com/gutanbug/CetusNote/compare/v0.1.10...v0.1.11
 [0.1.10]: https://github.com/gutanbug/CetusNote/compare/v0.1.9...v0.1.10
 [0.1.9]: https://github.com/gutanbug/CetusNote/compare/v0.1.8...v0.1.9
 [0.1.8]: https://github.com/gutanbug/CetusNote/compare/v0.1.7...v0.1.8
