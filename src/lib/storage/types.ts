@@ -251,6 +251,8 @@ export type StorageErrorCode =
   | "sync_bad_name"
   | "sync_not_connected"
   | "sync_unreachable"
+  | "sync_not_initialized"
+  | "sync_timeout"
   | "io";
 
 /** Rust 커맨드가 돌려주는 오류 */
@@ -484,6 +486,11 @@ export interface Storage {
   syncFirstPlan(): Promise<SyncFirstPlan>;
   /** 처음 맞추기 실행 (SYNC-02). 원격 내용을 로컬 페이지로 받고 이 기기 내용을 올린다 */
   syncFirstRun(args: { maxSchema: number; conflictSuffix: string }): Promise<SyncFirstResult>;
+  /**
+   * 지금 동기화 (SYNC-03): 받기 → 중복 기본 템플릿 정리 → 올리기. 처음 맞추기를 끝낸 뒤에만 한다(아니면 sync_not_initialized).
+   * 원격 내용으로 덮기 전에는 버전 기록에 남긴다. 갈라지면 원격 내용을 충돌 사본 페이지로 만든다
+   */
+  syncNow(args: { maxSchema: number; conflictSuffix: string }): Promise<SyncNowResult>;
   /** 이 기기 이름을 바꾼다 (원격 devices 파일도 고친다) */
   syncRenameDevice(name: string): Promise<SyncStatus>;
   /** 연결을 끊는다. 로컬 상태 파일만 지운다 — 원격과 페이지는 그대로 */
@@ -516,6 +523,8 @@ export interface SyncStatus {
   devices: SyncDevice[];
   /** 처음 맞추기를 끝냈는지 (SYNC-02). 연결하지 않았으면 false */
   initialized: boolean;
+  /** 마지막으로 동기화를 끝낸 시각(ISO). 아직 없으면 null (SYNC-03) */
+  lastSyncAt: string | null;
 }
 
 /** 원격 폴더 안에 있는 워크스페이스 하나 (SYNC-02 검사 결과) */
@@ -570,6 +579,31 @@ export interface SyncFirstResult {
   /** 이번에 새로 쓴 페이지 id(받은 것·충돌 사본). 동기화가 쓴 파일은 바깥 변경 확인이 잡지 않으므로 이 목록을 읽어 반영한다 */
   written: string[];
   /** 이번에 지운 페이지 id(중복 기본 템플릿) */
+  removed: string[];
+}
+
+/** 지금 동기화 한 번의 결과 (SYNC-03) */
+export interface SyncNowResult {
+  /** 원격 내용으로 바꾼 페이지 수 (되살린 것 포함) */
+  downloaded: number;
+  /** 올린 페이지 수 (영구 삭제 표시 제외) */
+  uploaded: number;
+  /** 원격의 영구 삭제를 적용해 지운 페이지 수 */
+  deleted: number;
+  /** 이 기기에서 영구 삭제한 페이지를 원격에 알린 수 */
+  tombstonesUploaded: number;
+  conflictCopies: number;
+  templatesRemoved: number;
+  /** 이 앱보다 새 버전이라 보류한 페이지 수 */
+  blocked: number;
+  /** 아직 읽지 못해 다음 번으로 미룬 페이지 수 */
+  held: number;
+  invalid: number;
+  assetsUploaded: number;
+  assetsDownloaded: number;
+  /** 새로 쓰거나 바꾼 페이지 id. 바깥 변경 확인이 잡지 않으므로 이 목록을 읽어 반영한다 */
+  written: string[];
+  /** 지운 페이지 id */
   removed: string[];
 }
 

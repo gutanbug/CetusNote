@@ -34,6 +34,7 @@ import {
   type OpenedFiles,
   type SyncFirstPlan,
   type SyncFirstResult,
+  type SyncNowResult,
   type SyncProbe,
   type SyncStatus,
 } from "./types";
@@ -233,6 +234,7 @@ export function createTauriStorage(): Storage {
       }),
     syncFirstPlan: () => call<SyncFirstPlan>("sync_first_plan"),
     syncFirstRun: (args) => call<SyncFirstResult>("sync_first_run", { ...args }),
+    syncNow: (args) => call<SyncNowResult>("sync_now", { ...args }),
     syncRenameDevice: (name) => call<SyncStatus>("sync_rename_device", { name }),
     syncDisconnect: () => call<SyncStatus>("sync_disconnect"),
   };

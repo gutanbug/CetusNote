@@ -651,6 +651,29 @@ impl Workspace {
         let _ = self.delete_history(id);
         Ok(())
     }
+
+    /// 동기화가 받은 영구 삭제·중복 템플릿 지우기 (SYNC-03): 페이지 파일과 `assets/<id>`를 지운다.
+    /// 휴지통 여부는 보지 않고, 버전 기록은 남긴다(지우기 전 스냅숏으로 되돌릴 수 있게). 없으면 아무것도 하지 않는다
+    pub fn remove_page_synced(&self, id: &str) -> Result<()> {
+        check_id(id)?;
+        let path = self.page_path(id);
+        match fs::symlink_metadata(&path) {
+            Ok(m) if m.file_type().is_symlink() => {
+                return Err(StorageError::new("symlink", "링크 파일은 지우지 않아요"));
+            }
+            Ok(_) => fs::remove_file(&path)?,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e.into()),
+        }
+        self.stamps.forget(&format!("{PAGES_DIR}/{id}.json"));
+        let assets = self.root.join(ASSETS_DIR).join(id);
+        match fs::symlink_metadata(&assets) {
+            Ok(m) if m.file_type().is_symlink() => fs::remove_file(&assets)?,
+            Ok(m) if m.is_dir() => fs::remove_dir_all(&assets)?,
+            _ => {}
+        }
+        Ok(())
+    }
 }
 
 /// 이미지 한 장의 최대 크기 (EDIT-14, PAGE-03)

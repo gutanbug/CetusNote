@@ -1,7 +1,8 @@
 //! 폴더 동기화 설정 커맨드 (SYNC-01, docs/product/sync.md §9·§13): 원격 폴더 연결·기기 이름·기기 목록.
-//! 페이지를 올리고 받는 일은 SYNC-03에서 한다.
+//! 처음 맞추기는 `first.rs`(SYNC-02), 페이지 받기·올리기는 `cycle.rs`(SYNC-03)가 한다.
 
 pub mod assets;
+pub mod cycle;
 pub mod first;
 pub mod pages;
 pub mod remote;
@@ -31,6 +32,8 @@ pub struct SyncStatus {
     pub reachable: bool,
     /// 처음 맞추기(SYNC-02)를 끝냈는가
     pub initialized: bool,
+    /// 마지막으로 동기화를 끝낸 시각 (SYNC-03)
+    pub last_sync_at: Option<String>,
     pub devices: Vec<SyncDevice>,
 }
 
@@ -62,6 +65,7 @@ fn disconnected_status() -> SyncStatus {
         device_name: remote::default_device_name(),
         reachable: false,
         initialized: false,
+        last_sync_at: None,
         devices: Vec::new(),
     }
 }
@@ -87,6 +91,7 @@ pub fn status(root: &Path) -> Result<SyncStatus> {
         device_name: st.device_name,
         reachable,
         initialized: st.initialized,
+        last_sync_at: st.last_sync_at,
         devices,
     })
 }
@@ -249,6 +254,17 @@ pub async fn sync_first_run(
 ) -> Result<first::FirstResult> {
     let ws = commands::with_workspace(&state, |ws| Ok(ws.clone()))?;
     blocking(move || first::run(&ws, max_schema, &conflict_suffix)).await
+}
+
+/// 「지금 동기화」 (SYNC-03): 받기 → 중복 기본 템플릿 정리 → 올리기
+#[tauri::command]
+pub async fn sync_now(
+    state: State<'_, AppState>,
+    max_schema: u64,
+    conflict_suffix: String,
+) -> Result<cycle::CycleResult> {
+    let ws = commands::with_workspace(&state, |ws| Ok(ws.clone()))?;
+    blocking(move || cycle::run(&ws, max_schema, &conflict_suffix)).await
 }
 
 async fn blocking<T: Send + 'static>(

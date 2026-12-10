@@ -5,6 +5,7 @@ import {
   type SyncDevice,
   type SyncFirstPlan,
   type SyncFirstResult,
+  type SyncNowResult,
   type SyncProbe,
   type SyncProbeProblem,
   type SyncRemoteWorkspace,
@@ -34,6 +35,25 @@ export type MemorySyncOptions = {
   remoteWorkspaces?: MemoryRemoteWorkspace[];
   /** 처음 맞추기 개수 흉내 (SYNC-02). 원격 페이지가 0이면 upload, 이 기기가 0이면 download, 아니면 merge */
   firstCounts?: { localPages: number; remotePages: number };
+  /** 지금 동기화 결과 흉내 (SYNC-03). 없으면 할 일 없음 */
+  nowResult?: Partial<SyncNowResult>;
+};
+
+/** 할 일이 없던 동기화 결과 */
+export const EMPTY_NOW_RESULT: SyncNowResult = {
+  downloaded: 0,
+  uploaded: 0,
+  deleted: 0,
+  tombstonesUploaded: 0,
+  conflictCopies: 0,
+  templatesRemoved: 0,
+  blocked: 0,
+  held: 0,
+  invalid: 0,
+  assetsUploaded: 0,
+  assetsDownloaded: 0,
+  written: [],
+  removed: [],
 };
 
 const ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
@@ -70,6 +90,7 @@ export function createMemorySync(options: MemorySyncOptions = {}) {
     deviceId: string;
     deviceName: string;
     initialized: boolean;
+    lastSyncAt?: string | null;
   } | null = null;
   /** 경로 → 그 원격 폴더의 워크스페이스들 */
   const remotes = new Map<string, MemWorkspace[]>();
@@ -119,6 +140,7 @@ export function createMemorySync(options: MemorySyncOptions = {}) {
     reachable: !!local,
     devices: devicesOf(),
     initialized: local?.initialized ?? false,
+    lastSyncAt: local?.lastSyncAt ?? null,
   });
 
   const requireName = (name: string) => {
@@ -223,6 +245,13 @@ export function createMemorySync(options: MemorySyncOptions = {}) {
         downloaded: plan.mode === "upload" ? 0 : plan.remotePages,
         backup: plan.mode === "merge" ? "/memory/backup/before-first-sync.zip" : null,
       };
+    },
+    async syncNow(): Promise<SyncNowResult> {
+      const current = requireLocal();
+      if (!current.initialized)
+        throw new StorageError("sync_not_initialized", "first sync is not done");
+      local = { ...current, lastSyncAt: new Date().toISOString() };
+      return { ...EMPTY_NOW_RESULT, ...options.nowResult };
     },
     async syncRenameDevice(name: string): Promise<SyncStatus> {
       const current = requireLocal();

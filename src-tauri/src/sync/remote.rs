@@ -12,7 +12,9 @@ use sha2::{Digest, Sha256};
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::mpsc;
+use std::thread;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// 사용자가 고른 폴더 아래에 만드는 동기화 폴더 이름
 pub const REMOTE_DIR: &str = "CetusNote-sync";
@@ -153,8 +155,38 @@ fn write_probe(dir: &Path) -> bool {
 // 읽기·쓰기 기본 (심볼릭 링크 거부 · 상한 · 불변 쓰기)
 // ---------------------------------------------------------------------------
 
-/// 원격 파일 읽기. 없으면 None. 심볼릭 링크와 상한 초과는 오류로 돌려준다
+/// 원격 파일 하나를 읽는 시간 상한 (§6.4·§10: 파일 온디맨드·느린 NAS). 넘으면 `sync_timeout`
+pub const READ_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// 일을 다른 스레드에서 돌리고 `limit`까지만 기다린다. 넘으면 `sync_timeout`을 돌려주고
+/// 그 스레드는 끝날 때까지 혼자 돌게 둔다(멈춘 파일 시스템 호출은 중간에 끊을 수 없다)
+pub fn with_timeout<T: Send + 'static>(
+    limit: Duration,
+    job: impl FnOnce() -> Result<T> + Send + 'static,
+) -> Result<T> {
+    let (tx, rx) = mpsc::channel();
+    thread::Builder::new()
+        .name("sync-read".to_owned())
+        .spawn(move || {
+            let _ = tx.send(job());
+        })
+        .map_err(StorageError::from)?;
+    match rx.recv_timeout(limit) {
+        Ok(r) => r,
+        Err(_) => Err(StorageError::new(
+            "sync_timeout",
+            "원격 파일을 읽는 데 너무 오래 걸려요",
+        )),
+    }
+}
+
+/// 원격 파일 읽기. 없으면 None. 심볼릭 링크와 상한 초과는 오류로 돌려준다. 10초 넘게 걸리면 `sync_timeout`
 pub fn read_capped(path: &Path, cap: u64) -> Result<Option<Vec<u8>>> {
+    let path = path.to_path_buf();
+    with_timeout(READ_TIMEOUT, move || read_capped_now(&path, cap))
+}
+
+fn read_capped_now(path: &Path, cap: u64) -> Result<Option<Vec<u8>>> {
     let meta = match fs::symlink_metadata(path) {
         Ok(m) => m,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
@@ -846,6 +878,17 @@ mod tests {
             read_rev(&ws, PAGE, &rev).unwrap_err().code,
             "sync_bad_remote"
         );
+    }
+
+    #[test]
+    fn slow_read_times_out() {
+        let fast = with_timeout(Duration::from_millis(500), || Ok(7)).unwrap();
+        assert_eq!(fast, 7);
+        let slow = with_timeout(Duration::from_millis(20), || {
+            std::thread::sleep(Duration::from_millis(300));
+            Ok(1)
+        });
+        assert_eq!(slow.unwrap_err().code, "sync_timeout");
     }
 
     #[test]

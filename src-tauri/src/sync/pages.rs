@@ -25,6 +25,10 @@ pub struct PageSync {
     /// 기준을 쓸 때 페이지 파일의 수정 시각(ms)과 크기 — 바뀌었는지 빠르게 보는 데 쓴다
     pub file_mtime: u64,
     pub file_size: u64,
+    /// 보류(§6.5) 때의 원격 후보 rev들 — 이 앱보다 새 스키마가 섞여 받지 못했다.
+    /// 있으면 그 페이지는 받지도 올리지도 않고, 동기화할 때마다 다시 읽어 본다
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub blocked: Vec<String>,
 }
 
 /// 정규화 내용 해시 (§6.1): `updatedAt`을 뺀 페이지를 키 순서가 정해진 JSON으로 직렬화해 sha256을 구한다.
@@ -115,8 +119,68 @@ impl LocalPages {
                 base_hash: hash.to_owned(),
                 file_mtime,
                 file_size,
+                blocked: Vec::new(),
             },
         );
+        Ok(())
+    }
+
+    /// 기준이 있는 페이지 id 전부
+    pub fn ids(&self) -> Vec<String> {
+        self.entries.keys().cloned().collect()
+    }
+
+    /// 기준본 사본을 읽는다. 없거나 읽지 못하면 None
+    pub fn base_page(&self, id: &str) -> Option<Value> {
+        check_id(id).ok()?;
+        storage::read_json_opt(
+            &self
+                .root
+                .join(SYNC_DIR)
+                .join(BASE_DIR)
+                .join(format!("{id}.json")),
+        )
+        .ok()
+        .flatten()
+    }
+
+    /// 페이지 파일의 크기·수정 시각이 기준을 쓸 때와 같은가 (같으면 해시를 다시 구하지 않는다, §5)
+    pub fn file_unchanged(&self, id: &str) -> bool {
+        let Some(entry) = self.entries.get(id) else {
+            return false;
+        };
+        let (mtime, size) = file_stat(&self.page_file(id));
+        size > 0 && entry.file_mtime == mtime && entry.file_size == size
+    }
+
+    /// 파일 상태만 다시 적는다 (내용은 기준과 같은데 파일만 다시 쓰인 경우)
+    pub fn touch(&mut self, id: &str) {
+        let (mtime, size) = file_stat(&self.page_file(id));
+        if let Some(entry) = self.entries.get_mut(id) {
+            entry.file_mtime = mtime;
+            entry.file_size = size;
+        }
+    }
+
+    /// 보류할 원격 후보 rev들을 적거나(비어 있지 않음) 푼다(빈 목록). 기준이 없는 페이지면 빈 기준을 만든다
+    pub fn set_blocked(&mut self, id: &str, revs: &[String]) -> Result<()> {
+        check_id(id)?;
+        match self.entries.get_mut(id) {
+            Some(entry) => entry.blocked = revs.to_vec(),
+            None if !revs.is_empty() => {
+                self.entries.insert(
+                    id.to_owned(),
+                    PageSync {
+                        base_rev: None,
+                        base_hash: String::new(),
+                        file_mtime: 0,
+                        file_size: 0,
+                        blocked: revs.to_vec(),
+                    },
+                );
+            }
+            None => {}
+        }
         Ok(())
     }
 

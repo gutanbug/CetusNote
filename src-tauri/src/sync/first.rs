@@ -3,6 +3,7 @@
 //! 쓰는 순서: 자산 → rev → 일지 조각 → 기기 파일 (§4). 다시 실행해도 같은 결과가 나온다.
 
 use super::assets;
+use super::cycle::{Upload, publish};
 use super::pages::{LocalPages, content_hash};
 use super::remote::{self, SMALL_JSON_CAP};
 use super::state::{self, LocalState};
@@ -19,11 +20,14 @@ use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// 일지 조각 한 개의 항목 수 (§4: 조각은 1MB 이하로 나눈다)
-const ENTRIES_PER_FRAGMENT: usize = 500;
+pub(super) const ENTRIES_PER_FRAGMENT: usize = 500;
 /// 충돌 사본 표기 최대 글자 수
-const CONFLICT_SUFFIX_MAX: usize = 100;
+pub(super) const CONFLICT_SUFFIX_MAX: usize = 100;
 /// 충돌 사본 표기 속 기기 이름 자리
-const DEVICE_PLACEHOLDER: &str = "{device}";
+pub(super) const DEVICE_PLACEHOLDER: &str = "{device}";
+/// 합치기 전 자동 백업을 몇 개까지 두는가 (사용자 결정 2026-12-10)
+const MERGE_BACKUP_KEEP: usize = 3;
+const MERGE_BACKUP_PREFIX: &str = "CetusNote-sync-";
 
 /// 처음 연결의 방식 (§9 표)
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -79,6 +83,30 @@ struct Head {
     parents: Vec<String>,
 }
 
+/// 일지 항목 한 개 (어느 기기의 몇 번 조각에서 읽었는지 함께 둔다)
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct LogEntry {
+    pub device: String,
+    pub seq: u64,
+    pub page_id: String,
+    pub rev: String,
+    pub parents: Vec<String>,
+}
+
+/// 원격 일지를 커서 뒤부터 읽은 결과 (§4.1)
+#[derive(Debug, Default)]
+pub(super) struct LogRead {
+    pub entries: Vec<LogEntry>,
+    /// 기기 id → 기기 파일의 lastSeq (내 기기 포함)
+    pub device_last: BTreeMap<String, u64>,
+    /// 기기 id → 실제로 읽은 마지막 연속 seq (커서)
+    pub cursors: BTreeMap<String, u64>,
+    /// 기기 id → 기기 이름
+    pub device_names: BTreeMap<String, String>,
+    /// 형식이 맞지 않아 버린 일지 항목 수
+    pub invalid: u64,
+}
+
 /// 원격 일지를 읽은 결과
 #[derive(Debug, Default)]
 struct Remote {
@@ -95,21 +123,25 @@ struct Remote {
 }
 
 /// 원격 head 내용 한 개
-struct RemotePage {
-    page_id: String,
-    rev: String,
-    hash: String,
-    page: Value,
+pub(super) struct RemotePage {
+    pub page_id: String,
+    pub rev: String,
+    pub hash: String,
+    pub page: Value,
     /// rev의 `assets` 대응표 (로컬 키 → sha256)
-    assets: Map<String, Value>,
-    device_id: String,
+    pub assets: Map<String, Value>,
+    pub device_id: String,
+    pub parents: Vec<String>,
+    /// 영구 삭제 표시 (§7.1). `page`는 지우기 직전 내용이다
+    pub tombstone: bool,
 }
 
 /// head 내용을 읽지 못한 이유
-enum ReadErr {
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) enum ReadErr {
     /// 이 앱이 모르는 스키마 (§6.5)
     Blocked,
-    /// 깨졌거나 형식이 틀림
+    /// 깨졌거나 형식이 틀림, 아직 도착하지 않음, 읽기 시간 초과
     Invalid,
 }
 
@@ -121,7 +153,7 @@ fn invalid_data(msg: &str) -> StorageError {
     StorageError::new("invalid_json", msg.to_owned())
 }
 
-fn new_rev(device_id: &str) -> Result<String> {
+pub(super) fn new_rev(device_id: &str) -> Result<String> {
     let short = device_id
         .get(..6)
         .ok_or_else(|| StorageError::new("invalid_id", "잘못된 기기 id"))?
@@ -131,7 +163,7 @@ fn new_rev(device_id: &str) -> Result<String> {
 }
 
 /// 연결 상태와 원격 워크스페이스 폴더를 읽는다
-fn connected(root: &Path) -> Result<(LocalState, std::path::PathBuf)> {
+pub(super) fn connected(root: &Path) -> Result<(LocalState, std::path::PathBuf)> {
     let st = state::read(root)?.ok_or_else(not_connected)?;
     let ws_dir = remote::workspace_dir(Path::new(&st.remote_path), &st.workspace_id);
     if !remote::is_readable_dir(&ws_dir) {
@@ -144,13 +176,13 @@ fn connected(root: &Path) -> Result<(LocalState, std::path::PathBuf)> {
 }
 
 /// 빈 템플릿: 내용을 고친 적 없는 기본 템플릿 (`template.builtin`이 있고 createdAt == updatedAt)
-fn is_unedited_template(page: &Value) -> bool {
+pub(super) fn is_unedited_template(page: &Value) -> bool {
     builtin_key(page).is_some()
         && page.get("createdAt").is_some()
         && page.get("createdAt") == page.get("updatedAt")
 }
 
-fn builtin_key(page: &Value) -> Option<&str> {
+pub(super) fn builtin_key(page: &Value) -> Option<&str> {
     page.get("template")
         .and_then(|t| t.get("builtin"))
         .and_then(Value::as_str)
@@ -214,10 +246,10 @@ fn parse_entry(item: &Value) -> std::result::Result<Option<(String, Head)>, ()> 
     )))
 }
 
-/// 원격 폴더의 일지를 읽는다. 기기 파일의 lastSeq까지 연속으로 읽고, 빈 곳에서 멈춘다 (§4.1).
-/// head = 다른 rev의 부모가 아닌 rev.
-fn read_remote(ws_dir: &Path) -> Remote {
-    let mut out = Remote::default();
+/// 원격 폴더의 일지를 `from` 커서 뒤부터 읽는다. 기기 파일의 lastSeq까지 연속으로 읽고, 빈 곳에서 멈춘다 (§4.1).
+/// `skip` 기기(이 기기)의 일지는 읽지 않는다. 커서는 그대로 둔다
+pub(super) fn read_log(ws_dir: &Path, from: &BTreeMap<String, u64>, skip: Option<&str>) -> LogRead {
+    let mut out = LogRead::default();
     for dev in remote::list_devices(ws_dir, "") {
         out.device_names.insert(dev.device_id, dev.name);
     }
@@ -242,28 +274,32 @@ fn read_remote(ws_dir: &Path) -> Remote {
         }
     }
 
-    // 페이지 id → (rev → 부모 목록)
-    let mut by_page: BTreeMap<String, BTreeMap<String, Vec<String>>> = BTreeMap::new();
     for (dev, last) in out.device_last.clone() {
-        let mut consumed = 0;
-        for seq in 1..=last {
+        let start = from.get(&dev).copied().unwrap_or(0);
+        if skip == Some(dev.as_str()) {
+            out.cursors.insert(dev, start);
+            continue;
+        }
+        let mut consumed = start;
+        for seq in start + 1..=last {
             match remote::read_log_fragment(ws_dir, &dev, seq) {
                 Ok(Some(Value::Array(items))) => {
                     for item in &items {
                         match parse_entry(item) {
-                            Ok(Some((page_id, head))) => {
-                                by_page
-                                    .entry(page_id)
-                                    .or_default()
-                                    .insert(head.rev, head.parents);
-                            }
+                            Ok(Some((page_id, head))) => out.entries.push(LogEntry {
+                                device: dev.clone(),
+                                seq,
+                                page_id,
+                                rev: head.rev,
+                                parents: head.parents,
+                            }),
                             Ok(None) => {}
                             Err(()) => out.invalid += 1,
                         }
                     }
                     consumed = seq;
                 }
-                // 빈 곳(없음) 또는 깨진 조각: 여기서 멈춘다. 다음 번에 다시 읽는다
+                // 빈 곳(없음)·깨진 조각·시간 초과: 여기서 멈춘다. 다음 번에 다시 읽는다
                 Ok(Some(_)) | Err(_) => {
                     out.invalid += 1;
                     break;
@@ -272,6 +308,27 @@ fn read_remote(ws_dir: &Path) -> Remote {
             }
         }
         out.cursors.insert(dev, consumed);
+    }
+    out
+}
+
+/// 원격 일지 전체를 읽고 페이지별 head를 구한다. head = 다른 rev의 부모가 아닌 rev.
+fn read_remote(ws_dir: &Path) -> Remote {
+    let log = read_log(ws_dir, &BTreeMap::new(), None);
+    let mut out = Remote {
+        device_last: log.device_last,
+        cursors: log.cursors,
+        device_names: log.device_names,
+        invalid: log.invalid,
+        ..Remote::default()
+    };
+    // 페이지 id → (rev → 부모 목록)
+    let mut by_page: BTreeMap<String, BTreeMap<String, Vec<String>>> = BTreeMap::new();
+    for e in log.entries {
+        by_page
+            .entry(e.page_id)
+            .or_default()
+            .insert(e.rev, e.parents);
     }
 
     for (page_id, revs) in by_page {
@@ -310,7 +367,7 @@ pub fn plan(ws: &Workspace) -> Result<FirstPlan> {
 }
 
 /// 원격 head 내용을 읽고 검사한다 (rev 해시는 `read_rev`가 맞춰 본다)
-fn read_head(
+pub(super) fn read_head(
     ws_dir: &Path,
     page_id: &str,
     rev: &str,
@@ -320,10 +377,7 @@ fn read_head(
         Ok(Some(env)) => env,
         _ => return Err(ReadErr::Invalid),
     };
-    // 삭제 표시(tombstone)는 SYNC-02에서 적용하지 않는다
-    if env.get("tombstone").and_then(Value::as_bool) == Some(true) {
-        return Err(ReadErr::Invalid);
-    }
+    let tombstone = env.get("tombstone").and_then(Value::as_bool) == Some(true);
     let page = env.get("page").cloned().ok_or(ReadErr::Invalid)?;
     let id = validate_page(&page).map_err(|_| ReadErr::Invalid)?;
     if id != page_id {
@@ -354,12 +408,24 @@ fn read_head(
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_owned(),
+        parents: env
+            .get("parents")
+            .and_then(Value::as_array)
+            .map(|a| {
+                a.iter()
+                    .filter_map(Value::as_str)
+                    .filter(|p| remote::is_valid_rev(p))
+                    .map(str::to_owned)
+                    .collect()
+            })
+            .unwrap_or_default(),
+        tombstone,
         page,
     })
 }
 
 /// 충돌 사본의 페이지 id: 원본 id와 원격 rev로 정한다. 다시 실행해도 같은 id가 나와 사본이 두 번 생기지 않는다.
-fn copy_id(page_id: &str, rev: &str) -> String {
+pub(super) fn copy_id(page_id: &str, rev: &str) -> String {
     const ALPHABET: &[u8] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
     let digest = Sha256::digest(format!("conflict:{page_id}:{rev}").as_bytes());
     let mut out = String::with_capacity(26);
@@ -376,7 +442,7 @@ fn copy_id(page_id: &str, rev: &str) -> String {
 }
 
 /// 원격 페이지를 새 id의 페이지로 바꾼다: 자산 경로 접두어와 제목 표기를 바꾼다
-fn copy_page(page: &Value, from: &str, to: &str, title_suffix: &str) -> Result<Value> {
+pub(super) fn copy_page(page: &Value, from: &str, to: &str, title_suffix: &str) -> Result<Value> {
     let text = serde_json::to_string(page)?.replace(
         &format!("{ASSETS_DIR}/{from}/"),
         &format!("{ASSETS_DIR}/{to}/"),
@@ -397,38 +463,45 @@ fn copy_page(page: &Value, from: &str, to: &str, title_suffix: &str) -> Result<V
 
 /// 자산 대응표대로 받는다. 키의 페이지 id는 `from`과 같아야 하고, 받은 경로는 `to`로 바꾼다.
 /// 받지 못한 자산은 세기만 하고 페이지 쓰기는 막지 않는다.
-fn fetch_assets(
+pub(super) fn fetch_assets(
     ws_dir: &Path,
     root: &Path,
     map: &Map<String, Value>,
     from: &str,
     to: &str,
-    result: &mut FirstResult,
+    tally: &mut AssetTally,
 ) {
     let prefix = format!("{ASSETS_DIR}/{from}/");
     for (key, sha) in map {
         let Some(name) = key.strip_prefix(&prefix) else {
-            result.invalid += 1;
+            tally.invalid += 1;
             continue;
         };
         let target = format!("{ASSETS_DIR}/{to}/{name}");
         match assets::download(ws_dir, root, &target, sha.as_str().unwrap_or("")) {
-            Ok(true) => result.assets_downloaded += 1,
+            Ok(true) => tally.downloaded += 1,
             Ok(false) => {}
-            Err(_) => result.invalid += 1,
+            Err(_) => tally.invalid += 1,
         }
     }
 }
 
+/// 자산 받기 개수 (받은 것 · 받지 못한 것)
+#[derive(Debug, Default)]
+pub(super) struct AssetTally {
+    pub downloaded: u64,
+    pub invalid: u64,
+}
+
 /// 원격 페이지를 `new_id` 파일로 새로 쓴다. 같은 이름의 파일이 있으면 아무것도 하지 않고 false.
 /// `suffix`가 있으면 충돌 사본이다(id·자산 경로·제목을 바꾼다).
-fn write_remote(
+pub(super) fn write_remote(
     ws: &Workspace,
     ws_dir: &Path,
     rp: &RemotePage,
     new_id: &str,
     suffix: Option<&str>,
-    result: &mut FirstResult,
+    tally: &mut AssetTally,
 ) -> Result<bool> {
     let root = ws.root.as_path();
     if fs::symlink_metadata(root.join(PAGES_DIR).join(format!("{new_id}.json"))).is_ok() {
@@ -438,7 +511,7 @@ fn write_remote(
         Some(s) => copy_page(&rp.page, &rp.page_id, new_id, s)?,
         None => rp.page.clone(),
     };
-    fetch_assets(ws_dir, root, &rp.assets, &rp.page_id, new_id, result);
+    fetch_assets(ws_dir, root, &rp.assets, &rp.page_id, new_id, tally);
     ws.write_page(&page)?;
     Ok(true)
 }
@@ -451,9 +524,34 @@ fn backup_before_merge(root: &Path) -> Result<String> {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis())
         .unwrap_or(0);
-    let dest = dir.join(format!("CetusNote-sync-{millis}.zip"));
+    let dest = dir.join(format!("{MERGE_BACKUP_PREFIX}{millis}.zip"));
     storage::backup::create_backup(root, &dest, &now_iso())?;
+    prune_merge_backups(&dir, MERGE_BACKUP_KEEP);
     Ok(dest.to_string_lossy().into_owned())
+}
+
+/// 합치기 백업을 최근 `keep`개만 남긴다. 이름의 밀리초가 클수록 최근이다. 지우지 못해도 합치기는 계속한다
+fn prune_merge_backups(dir: &Path, keep: usize) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    let mut found: Vec<(u128, std::path::PathBuf)> = entries
+        .flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
+        .filter_map(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            let ms = name
+                .strip_prefix(MERGE_BACKUP_PREFIX)?
+                .strip_suffix(".zip")?
+                .parse::<u128>()
+                .ok()?;
+            Some((ms, e.path()))
+        })
+        .collect();
+    found.sort_by(|a, b| b.0.cmp(&a.0));
+    for (_, path) in found.into_iter().skip(keep) {
+        let _ = fs::remove_file(path);
+    }
 }
 
 /// 로컬 페이지와 그 기준·자산을 지운다 (빈 템플릿 중복 제거, 휴지통을 거치지 않는다)
@@ -473,7 +571,11 @@ fn remove_local_page(root: &Path, sync: &mut LocalPages, id: &str) -> Result<()>
 }
 
 /// 로컬 자산 전부를 올린다. 대응표(로컬 키 → sha256)와 새로 올린 개수를 돌려준다
-fn upload_assets(ws_dir: &Path, root: &Path, page_id: &str) -> Result<(Map<String, Value>, u64)> {
+pub(super) fn upload_assets(
+    ws_dir: &Path,
+    root: &Path,
+    page_id: &str,
+) -> Result<(Map<String, Value>, u64)> {
     let mut map = Map::new();
     let mut created = 0;
     for key in assets::local_assets(root, page_id) {
@@ -515,9 +617,16 @@ pub fn run(ws: &Workspace, max_schema: u64, conflict_suffix: &str) -> Result<Fir
     let mut pages: BTreeMap<String, RemotePage> = BTreeMap::new();
     let mut extras: Vec<RemotePage> = Vec::new();
     let mut skip: BTreeSet<String> = BTreeSet::new();
+    // 주 head가 영구 삭제 표시인 페이지 → 받지 않는다. 이 기기에 남아 있으면 그 뒤에 올린다(수정이 이긴다, §7.1)
+    let mut tombs: BTreeMap<String, String> = BTreeMap::new();
     for (page_id, heads) in &remote.heads {
         for (i, head) in heads.iter().enumerate() {
             match read_head(&ws_dir, page_id, &head.rev, max_schema) {
+                Ok(rp) if rp.tombstone => {
+                    if i == 0 {
+                        tombs.insert(page_id.clone(), rp.rev);
+                    }
+                }
                 Ok(rp) if i == 0 => {
                     pages.insert(page_id.clone(), rp);
                 }
@@ -562,12 +671,13 @@ pub fn run(ws: &Workspace, max_schema: u64, conflict_suffix: &str) -> Result<Fir
     }
 
     // 3. 원격 내용을 로컬에 반영: 없으면 받기, 같으면 기준만 맞추고, 다르면 충돌 사본을 만든다
+    let mut tally = AssetTally::default();
     for rp in pages.values() {
         if skip.contains(&rp.page_id) {
             continue;
         }
         let Some(lp) = local.get(&rp.page_id) else {
-            if write_remote(ws, &ws_dir, rp, &rp.page_id, None, &mut result)? {
+            if write_remote(ws, &ws_dir, rp, &rp.page_id, None, &mut tally)? {
                 result.downloaded += 1;
                 result.written.push(rp.page_id.clone());
             }
@@ -584,7 +694,7 @@ pub fn run(ws: &Workspace, max_schema: u64, conflict_suffix: &str) -> Result<Fir
                 &rp.assets,
                 &rp.page_id,
                 &rp.page_id,
-                &mut result,
+                &mut tally,
             );
             sync.set_base(&rp.page_id, Some(&rp.rev), &rp.hash, &rp.page)?;
         } else if base
@@ -593,7 +703,21 @@ pub fn run(ws: &Workspace, max_schema: u64, conflict_suffix: &str) -> Result<Fir
         {
             // 기준이 이미 이 rev다. 바뀐 쪽은 올리기 단계가 본다
         } else if base.as_ref().is_some_and(|b| b.base_hash == local_hash) {
-            // 이 기기는 기준 이후 안 바뀌었고 원격만 나아갔다. 받기는 SYNC-03에서 한다 (파일을 덮지 않는다)
+            // 이 기기는 기준 이후 안 바뀌었고 원격만 나아갔다 → 받는다(덮기 전 버전 기록, SYNC-03).
+            // 커서를 끝까지 옮기므로 여기서 받지 않으면 다음 동기화가 이 항목을 다시 보지 않는다
+            ws.save_version(lp)?;
+            fetch_assets(
+                &ws_dir,
+                root,
+                &rp.assets,
+                &rp.page_id,
+                &rp.page_id,
+                &mut tally,
+            );
+            ws.write_page(&rp.page)?;
+            sync.set_base(&rp.page_id, Some(&rp.rev), &rp.hash, &rp.page)?;
+            result.downloaded += 1;
+            result.written.push(rp.page_id.clone());
         } else {
             let device = remote
                 .device_names
@@ -601,7 +725,7 @@ pub fn run(ws: &Workspace, max_schema: u64, conflict_suffix: &str) -> Result<Fir
                 .map_or("다른 기기", String::as_str);
             let suffix = conflict_suffix.replace(DEVICE_PLACEHOLDER, device);
             let id = copy_id(&rp.page_id, &rp.rev);
-            if write_remote(ws, &ws_dir, rp, &id, Some(&suffix), &mut result)? {
+            if write_remote(ws, &ws_dir, rp, &id, Some(&suffix), &mut tally)? {
                 result.conflict_copies += 1;
                 result.written.push(id.clone());
             }
@@ -623,93 +747,56 @@ pub fn run(ws: &Workspace, max_schema: u64, conflict_suffix: &str) -> Result<Fir
             .map_or("다른 기기", String::as_str);
         let suffix = conflict_suffix.replace(DEVICE_PLACEHOLDER, device);
         let id = copy_id(&rp.page_id, &rp.rev);
-        if write_remote(ws, &ws_dir, rp, &id, Some(&suffix), &mut result)? {
+        if write_remote(ws, &ws_dir, rp, &id, Some(&suffix), &mut tally)? {
             result.conflict_copies += 1;
             result.written.push(id.clone());
         }
     }
 
+    result.assets_downloaded += tally.downloaded;
+    result.invalid += tally.invalid;
+
     // 4. 올리기: 이 기기에서 바뀐 페이지를 원격 head 뒤에 rev로 올린다
     let local = local_pages(ws)?;
     let device_id = st.device_id.clone();
-    let now = now_iso();
-    // (페이지 id, 내용 해시, 페이지, 부모 rev)
-    let mut pending: Vec<(String, String, Value, Vec<String>)> = Vec::new();
+    let mut pending: Vec<Upload> = Vec::new();
     for (id, page) in &local {
         if skip.contains(id) {
             continue;
         }
         let hash = content_hash(page);
         let base = sync.get(id).cloned();
-        // 기준과 같으면 이 기기는 안 바뀐 것이다 (원격이 나아갔다면 받기는 SYNC-03에서 한다)
+        // 기준과 같으면 이 기기는 안 바뀐 것이다 (원격이 나아갔으면 다음 동기화의 받기가 본다)
         if base.as_ref().is_some_and(|b| b.base_hash == hash) {
             continue;
         }
-        let parents: Vec<String> = match pages.get(id) {
-            Some(rp) if rp.hash == hash => {
+        let parents: Vec<String> = match (pages.get(id), tombs.get(id)) {
+            (Some(rp), _) if rp.hash == hash => {
                 sync.set_base(id, Some(&rp.rev), &hash, page)?;
                 continue;
             }
-            Some(rp) => vec![rp.rev.clone()],
-            None => base.and_then(|b| b.base_rev).into_iter().collect(),
+            (Some(rp), _) => vec![rp.rev.clone()],
+            (None, Some(tomb)) => vec![tomb.clone()],
+            (None, None) => base.and_then(|b| b.base_rev).into_iter().collect(),
         };
-        pending.push((id.clone(), hash, page.clone(), parents));
+        pending.push(Upload {
+            id: id.clone(),
+            hash,
+            page: page.clone(),
+            parents,
+            tombstone: false,
+        });
     }
 
-    let mut entries: Vec<Value> = Vec::new();
-    let mut uploaded: Vec<(String, String, String, Value)> = Vec::new();
-    for (id, hash, page, parents) in pending {
-        let (assets_map, created) = upload_assets(&ws_dir, root, &id)?;
-        result.assets_uploaded += created;
-        let rev = new_rev(&device_id)?;
-        let mut envelope = Map::new();
-        envelope.insert("parents".to_owned(), json!(parents));
-        envelope.insert("deviceId".to_owned(), json!(device_id));
-        envelope.insert("at".to_owned(), json!(now));
-        envelope.insert(
-            "schemaVersion".to_owned(),
-            json!(
-                page.get("schemaVersion")
-                    .and_then(Value::as_u64)
-                    .unwrap_or(0)
-            ),
-        );
-        envelope.insert("minApp".to_owned(), json!(env!("CARGO_PKG_VERSION")));
-        envelope.insert("assets".to_owned(), Value::Object(assets_map));
-        envelope.insert("tombstone".to_owned(), json!(false));
-        remote::write_rev(&ws_dir, &id, &rev, envelope, &page)?;
-        entries.push(json!({"kind": "page", "pageId": id, "rev": rev, "parents": parents}));
-        uploaded.push((id, rev, hash, page));
-        result.uploaded += 1;
+    let own_start = remote.device_last.get(&device_id).copied().unwrap_or(0);
+    let pushed = publish(&ws_dir, root, &st, own_start, pending)?;
+    result.uploaded += pushed.revs.len() as u64;
+    result.assets_uploaded += pushed.assets_uploaded;
+    for (up, rev) in &pushed.revs {
+        sync.set_base(&up.id, Some(rev), &up.hash, &up.page)?;
     }
-
-    // 일지 조각과 기기 파일: 올린 항목이 있을 때만 쓴다
-    let mut own_last = remote.device_last.get(&device_id).copied().unwrap_or(0);
-    if !entries.is_empty() {
-        for chunk in entries.chunks(ENTRIES_PER_FRAGMENT) {
-            own_last += 1;
-            remote::write_log_fragment(
-                &ws_dir,
-                &device_id,
-                own_last,
-                &Value::Array(chunk.to_vec()),
-            )?;
-        }
-        remote::write_device(
-            &ws_dir,
-            &device_id,
-            &remote::device_file(
-                &device_id,
-                &st.device_name,
-                own_last,
-                st.clock,
-                Some(now.as_str()),
-            ),
-        )?;
-    }
-    for (id, rev, hash, page) in &uploaded {
-        sync.set_base(id, Some(rev), hash, page)?;
-    }
+    let own_last = pushed.own_last;
+    let now = now_iso();
 
     // 5. 마무리: 기준 저장 → 연결 상태에 처음 맞추기 완료 표시
     sync.save()?;
@@ -968,7 +1055,8 @@ mod tests {
             let again = go(ws);
             assert_eq!(
                 (again.uploaded, again.conflict_copies, again.downloaded),
-                (0, 0, if ws.root == e.a { 1 } else { 0 })
+                // A: 충돌 사본 + B가 A rev 뒤에 올린 p1 (A는 기준 이후 안 고쳤으므로 받는다)
+                (0, 0, if ws.root == e.a { 2 } else { 0 })
             );
         }
         assert_eq!(go(&wb).conflict_copies, 0);
@@ -1031,6 +1119,31 @@ mod tests {
                 .exists()
         );
         assert!(state::read(&wc_dir).unwrap().unwrap().initialized);
+    }
+
+    #[test]
+    fn merge_backups_keep_latest_three() {
+        let tmp = tempfile::tempdir().unwrap();
+        for ms in [100u64, 900, 300, 1000, 50] {
+            fs::write(tmp.path().join(format!("CetusNote-sync-{ms}.zip")), b"z").unwrap();
+        }
+        fs::write(tmp.path().join("CetusNote-2026-12-01.zip"), b"daily").unwrap();
+        prune_merge_backups(tmp.path(), 3);
+        let mut left: Vec<String> = fs::read_dir(tmp.path())
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        left.sort();
+        assert_eq!(
+            left,
+            vec![
+                "CetusNote-2026-12-01.zip",
+                "CetusNote-sync-1000.zip",
+                "CetusNote-sync-300.zip",
+                "CetusNote-sync-900.zip",
+            ]
+        );
     }
 
     #[test]

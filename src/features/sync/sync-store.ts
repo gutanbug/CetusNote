@@ -5,6 +5,7 @@ import {
   type Storage,
   type SyncFirstPlan,
   type SyncFirstResult,
+  type SyncNowResult,
   type SyncProbe,
   type SyncStatus,
 } from "@/lib/storage/types";
@@ -40,8 +41,18 @@ export type SyncState = {
    * 성공하면 결과를 돌려주고 연결 상태를 다시 읽는다(initialized). 실패하면 null
    */
   runFirst(conflictSuffix: string): Promise<SyncFirstResult | null>;
+  /** 지금 동기화가 도는 중인가 (SYNC-03). 설정 버튼과 다른 동작을 따로 막는다 */
+  syncing: boolean;
+  /**
+   * 지금 동기화 (SYNC-03): 저장을 모두 쓴 뒤 받기·올리기를 하고, 받은 페이지를 바깥 변경 경로로 반영한다.
+   * 이미 도는 중이면 null. 실패하면 null과 errorCode
+   */
+  syncNow(conflictSuffix: string): Promise<SyncNowResult | null>;
   clearError(): void;
 };
+
+/** 동기화가 페이지 폴더에 쓰거나 지운 페이지 id (처음 맞추기·지금 동기화 공통) */
+export type SyncWrites = Pick<SyncFirstResult, "written" | "removed">;
 
 export type SyncDeps = Pick<
   Storage,
@@ -52,14 +63,15 @@ export type SyncDeps = Pick<
   | "syncDisconnect"
   | "syncFirstPlan"
   | "syncFirstRun"
+  | "syncNow"
 >;
 
 /** 화면이 넘기는 연결점. 앱에서는 페이지 저장과 바깥 변경 확인(features/app)을 잇는다 */
 export type SyncHooks = {
   /** 남은 페이지 저장을 모두 쓴다. false면 처음 맞추기를 시작하지 않는다 */
   flush: () => Promise<boolean>;
-  /** 처음 맞추기가 새로 쓰거나 지운 페이지를 화면(페이지 스토어)에 반영한다 */
-  applyOutside: (result: SyncFirstResult) => Promise<unknown>;
+  /** 동기화가 새로 쓰거나 지운 페이지를 화면(페이지 스토어)에 반영한다 */
+  applyOutside: (result: SyncWrites) => Promise<unknown>;
 };
 
 const noHooks: SyncHooks = {
@@ -90,6 +102,7 @@ export function createSyncStore(storage: SyncDeps, hooks: SyncHooks = noHooks) {
       probe: null,
       firstPlan: null,
       loading: false,
+      syncing: false,
       errorCode: null,
       async load() {
         await run(() => storage.syncStatus());
@@ -146,6 +159,25 @@ export function createSyncStore(storage: SyncDeps, hooks: SyncHooks = noHooks) {
           return result;
         } catch (e) {
           set({ loading: false, errorCode: codeOf(e) });
+          return null;
+        }
+      },
+      async syncNow(conflictSuffix) {
+        // 처음 맞추기·다른 동기화와 겹치지 않게 한다
+        if (get().syncing || get().loading) return null;
+        set({ syncing: true, errorCode: null });
+        try {
+          if (!(await hooks.flush())) {
+            set({ syncing: false, errorCode: "io" });
+            return null;
+          }
+          const result = await storage.syncNow({ maxSchema: PAGE_SCHEMA_VERSION, conflictSuffix });
+          await hooks.applyOutside(result).catch(() => undefined);
+          const fresh = await storage.syncStatus().catch(() => null);
+          set({ syncing: false, ...(fresh ? { status: fresh } : {}) });
+          return result;
+        } catch (e) {
+          set({ syncing: false, errorCode: codeOf(e) });
           return null;
         }
       },

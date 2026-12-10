@@ -97,6 +97,7 @@ const COMMANDS: &[&str] = &[
     "sync_disconnect",
     "sync_first_plan",
     "sync_first_run",
+    "sync_now",
 ];
 
 fn main() {

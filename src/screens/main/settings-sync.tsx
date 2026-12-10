@@ -19,7 +19,7 @@ import { canReveal, revealInFinder } from "@/lib/storage/open-link";
 import { isValidDeviceName } from "@/lib/storage/sync-name";
 import type { SyncStatus } from "@/lib/storage/types";
 
-/** 설정 › 동기화 탭 (SYNC-01, docs/product/sync.md §9 · §10). 원격 폴더 연결 · 이 기기 이름 · 기기 목록 · 연결 끊기 */
+/** 설정 › 동기화 탭 (SYNC-01·02·03, docs/product/sync.md §9 · §10). 원격 폴더 연결 · 이 기기 이름 · 지금 동기화 · 기기 목록 · 연결 끊기 */
 
 /** iCloud Drive 안의 폴더인가 (§10: 「이 기기에 항상 유지」 안내) */
 const isICloudPath = (path: string) => path.includes("Mobile Documents/com~apple~CloudDocs");
@@ -230,6 +230,8 @@ function SyncBody({ status }: { status: SyncStatus }) {
         </div>
       </SettingsRow>
 
+      {status.connected && status.initialized ? <SyncNowRow status={status} /> : null}
+
       {status.connected ? (
         <section aria-labelledby="sync-devices-title" className="grid gap-2">
           <h3
@@ -251,14 +253,7 @@ function SyncBody({ status }: { status: SyncStatus }) {
                   ) : null}
                 </span>
                 <span className="shrink-0 text-caption text-secondary tabular-nums">
-                  {d.lastSeenAt
-                    ? t.lastSeen(
-                        new Intl.DateTimeFormat(getLocale(), {
-                          dateStyle: "medium",
-                          timeStyle: "short",
-                        }).format(new Date(d.lastSeenAt)),
-                      )
-                    : t.lastSeenNever}
+                  {d.lastSeenAt ? t.lastSeen(formatWhen(d.lastSeenAt)) : t.lastSeenNever}
                 </span>
               </li>
             ))}
@@ -300,6 +295,43 @@ function SyncBody({ status }: { status: SyncStatus }) {
         </DialogContent>
       </Dialog>
     </div>
+  );
+}
+
+/** 날짜·시각 표시 (기기 목록·마지막 동기화) */
+const formatWhen = (iso: string) =>
+  new Intl.DateTimeFormat(getLocale(), { dateStyle: "medium", timeStyle: "short" }).format(
+    new Date(iso),
+  );
+
+/** 지금 동기화 (SYNC-03): 받기 → 올리기. 결과는 토스트로 알린다. 자동 시점·⌘K 명령은 SYNC-04 */
+function SyncNowRow({ status }: { status: SyncStatus }) {
+  const t = useMessages().settings.sync;
+  const syncing = useSync((s) => s.syncing);
+  const loading = useSync((s) => s.loading);
+  const errorText = useErrorText();
+
+  const start = async () => {
+    const result = await syncStore.getState().syncNow(t.conflictSuffix);
+    if (result) toast(t.nowDone(result));
+    else if (syncStore.getState().errorCode) toast.error(errorText(syncStore.getState().errorCode));
+  };
+
+  return (
+    <SettingsRow
+      name={t.syncNow}
+      description={t.syncNowDesc(status.lastSyncAt ? formatWhen(status.lastSyncAt) : null)}
+    >
+      <Button
+        variant="secondary"
+        size="sm"
+        loading={syncing}
+        disabled={loading || syncing}
+        onClick={() => void start()}
+      >
+        {t.syncNow}
+      </Button>
+    </SettingsRow>
   );
 }
 

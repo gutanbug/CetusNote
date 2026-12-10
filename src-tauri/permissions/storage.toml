@@ -64,6 +64,7 @@ permissions = [
   "allow-sync-disconnect",
   "allow-sync-first-plan",
   "allow-sync-first-run",
+  "allow-sync-now",
   "allow-backup-export",
   "allow-backup-auto",
   "allow-backup-quit",

@@ -1,5 +1,17 @@
 import type { Messages } from "../ko";
 
+/** 지금 동기화 결과에서 문구에 쓰는 개수 (SyncNowResult) */
+type SyncNowCounts = {
+  downloaded: number;
+  uploaded: number;
+  deleted: number;
+  tombstonesUploaded: number;
+  conflictCopies: number;
+  blocked: number;
+  held: number;
+  invalid: number;
+};
+
 /** English strings — settings area (SYS-14). Same keys as ../ko/settings.ts */
 export const settings: Messages["settings"] = {
   common: {
@@ -386,6 +398,22 @@ export const settings: Messages["settings"] = {
         ...(r.invalid ? [`${r.invalid} damaged items skipped`] : []),
       ].join(" · "),
     conflictSuffix: " (conflict copy · {device})",
+    syncNow: "Sync now",
+    syncNowDesc: (last: string | null) => (last ? `Last synced ${last}` : "Not synced yet"),
+    nowDone: (r: SyncNowCounts) => {
+      const parts = [
+        ...(r.downloaded ? [`${r.downloaded} downloaded`] : []),
+        ...(r.uploaded ? [`${r.uploaded} uploaded`] : []),
+        ...(r.deleted + r.tombstonesUploaded
+          ? [`${r.deleted + r.tombstonesUploaded} permanent deletions synced`]
+          : []),
+        ...(r.conflictCopies ? [`${r.conflictCopies} conflict copies`] : []),
+        ...(r.blocked ? [`${r.blocked} newer-version pages on hold`] : []),
+        ...(r.held ? [`${r.held} will be retried later`] : []),
+        ...(r.invalid ? [`${r.invalid} damaged items skipped`] : []),
+      ];
+      return parts.length ? parts.join(" · ") : "Already up to date";
+    },
     problems: {
       not_dir: "This is not a folder",
       symlink: "Symbolic links can't be used",
@@ -402,6 +430,8 @@ export const settings: Messages["settings"] = {
       sync_bad_name: "Use 1 to 60 characters without control characters",
       sync_not_connected: "Not connected to sync",
       sync_unreachable: "Can't read the remote folder. Check the connection",
+      sync_not_initialized: "Finish the first sync before syncing",
+      sync_timeout: "The remote folder is too slow. Try again in a moment",
       io: "Couldn't process the sync settings. Try again",
     },
   },

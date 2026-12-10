@@ -1,3 +1,15 @@
+/** 지금 동기화 결과에서 문구에 쓰는 개수 (SyncNowResult) */
+type SyncNowCounts = {
+  downloaded: number;
+  uploaded: number;
+  deleted: number;
+  tombstonesUploaded: number;
+  conflictCopies: number;
+  blocked: number;
+  held: number;
+  invalid: number;
+};
+
 /** 한국어 문구 — settings 영역 (SYS-14): 설정 · 업데이트 · 가져오기/내보내기 · 버전 · 릴리스 노트. 영어는 ../en/settings.ts에 같은 키로 둔다 */
 export const settings = {
   common: {
@@ -375,6 +387,23 @@ export const settings = {
         ...(r.invalid ? [`손상된 ${r.invalid}개는 건너뛰었어요`] : []),
       ].join(" · "),
     conflictSuffix: " (충돌 사본 · {device})",
+    syncNow: "지금 동기화",
+    syncNowDesc: (last: string | null) =>
+      last ? `마지막 동기화 ${last}` : "아직 동기화하지 않았어요",
+    nowDone: (r: SyncNowCounts) => {
+      const parts = [
+        ...(r.downloaded ? [`${r.downloaded}개 받았어요`] : []),
+        ...(r.uploaded ? [`${r.uploaded}개 올렸어요`] : []),
+        ...(r.deleted + r.tombstonesUploaded
+          ? [`영구 삭제 ${r.deleted + r.tombstonesUploaded}개를 맞췄어요`]
+          : []),
+        ...(r.conflictCopies ? [`충돌 사본 ${r.conflictCopies}개`] : []),
+        ...(r.blocked ? [`새 버전 ${r.blocked}개는 보류했어요`] : []),
+        ...(r.held ? [`${r.held}개는 다음에 다시 볼게요`] : []),
+        ...(r.invalid ? [`손상된 ${r.invalid}개는 건너뛰었어요`] : []),
+      ];
+      return parts.length ? parts.join(" · ") : "이미 최신이에요";
+    },
     problems: {
       not_dir: "폴더가 아니에요",
       symlink: "바로가기(심볼릭 링크)는 쓸 수 없어요",
@@ -391,6 +420,8 @@ export const settings = {
       sync_bad_name: "기기 이름은 1~60자로, 조절 문자 없이 써 주세요",
       sync_not_connected: "동기화에 연결되어 있지 않아요",
       sync_unreachable: "원격 폴더를 읽을 수 없어요. 연결 상태를 확인해 주세요",
+      sync_not_initialized: "처음 맞추기를 먼저 해 주세요",
+      sync_timeout: "원격 폴더가 너무 느려요. 잠시 뒤 다시 해 주세요",
       io: "동기화 설정을 처리하지 못했어요. 다시 해 주세요",
     },
   },

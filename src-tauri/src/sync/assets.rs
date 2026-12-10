@@ -3,13 +3,14 @@
 //! 링크·이상한 이름·크기 초과는 건너뛰고, 원격에서 받은 것은 해시를 확인한 뒤에만 쓴다.
 
 use super::remote::{self, Problem};
-use crate::storage::{self, ASSET_MAX_BYTES, ASSETS_DIR, Result, StorageError, parse_asset_path};
+use crate::storage::attachments::MEDIA_MAX_BYTES;
+use crate::storage::{self, ASSETS_DIR, Result, StorageError, parse_asset_path};
 use sha2::{Digest, Sha256};
 use std::fs;
 use std::path::Path;
 
-/// 원격 자산 한 개의 상한 (§10: 25MB)
-const REMOTE_ASSET_CAP: u64 = ASSET_MAX_BYTES as u64;
+/// 원격 자산 한 개의 상한: 로컬 첨부 상한(200MB)과 같다 (사용자 결정 2026-12-10 — 첨부를 빠짐없이 맞춘다)
+const REMOTE_ASSET_CAP: u64 = MEDIA_MAX_BYTES;
 
 fn hex_sha(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
