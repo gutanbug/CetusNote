@@ -15,8 +15,16 @@ export function useQuickBridge() {
       listenAppEvent<{ id: string }>("quick://open-page", ({ id }) => openPageLink(id)),
       listenAppEvent("reminders://changed", () => void remindersStore.getState().load()),
       listenAppEvent("quick://changed", () => {
-        void metaStore.getState().load();
-        void pagesStore.getState().load();
+        // load()는 저장 대기분을 버린다. 메인 창에서 고친 내용을 먼저 쓴 뒤 다시 읽는다
+        // (메타 쓰기는 디스크의 빠른 메모를 합쳐 쓰므로 빠른 입력 창의 메모를 덮지 않는다)
+        void metaStore
+          .getState()
+          .flush()
+          .finally(() => metaStore.getState().load());
+        void pagesStore
+          .getState()
+          .flushAll()
+          .finally(() => pagesStore.getState().load());
       }),
     ];
     return () => {

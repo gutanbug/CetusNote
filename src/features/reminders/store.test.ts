@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { collectDue, reminderFireKey } from "./due";
 import { createRemindersStore, remindersFor } from "./store";
-import type { Reminder } from "./model";
+import { toRemindersFile, type Reminder } from "./model";
 
 function fakeStorage(initial: unknown = null) {
   let file: unknown = initial;
@@ -150,5 +150,53 @@ describe("remindersFor and collectDue", () => {
     expect(collectDue([snoozed], NOW, fired)).toHaveLength(0);
     expect(collectDue([snoozed], new Date(2026, 10, 27, 10, 5), fired)).toHaveLength(1);
     expect(reminderFireKey(snoozed)).not.toBe(reminderFireKey(r));
+  });
+});
+
+describe("다른 창이 쓴 뒤 다시 읽기 (빠른 입력 QN-03)", () => {
+  const timer = (label: string) =>
+    ({ kind: "timer", target: { type: "none" }, label, durationSec: 60 }) as const;
+
+  it("아직 쓰지 않은 이 창의 변경과 다른 창이 쓴 항목을 모두 남긴다", async () => {
+    const fake = fakeStorage(toRemindersFile([]));
+    let id = 0;
+    const store = createRemindersStore(fake.storage, { debounceMs: 1000, newId: () => `m${++id}` });
+    await store.getState().load();
+    const kept = store.getState().add(timer("기존"), NOW)!;
+    await store.getState().flush();
+    // 이 창: 아직 쓰지 않은 추가·수정·삭제
+    const mine = store.getState().add(timer("메인"), NOW)!;
+    store.getState().update(kept.id, { label: "기존(고침)" });
+    // 다른 창: 파일에 새 항목을 썼다
+    const other = createRemindersStore(fake.storage, { newId: () => "q1" });
+    await other.getState().load();
+    other.getState().add(timer("빠른 입력"), NOW);
+    await other.getState().flush();
+
+    await store.getState().load();
+    await store.getState().flush();
+
+    const labels = (fake.file as { reminders: Reminder[] }).reminders.map((r) => r.label).sort();
+    expect(labels).toEqual(["기존(고침)", "메인", "빠른 입력"].sort());
+    expect(
+      store
+        .getState()
+        .list.map((r) => r.id)
+        .sort(),
+    ).toEqual([kept.id, mine.id, "q1"].sort());
+  });
+
+  it("이 창에서 지운 항목은 다시 읽어도 되살리지 않는다", async () => {
+    const fake = fakeStorage(toRemindersFile([]));
+    const store = createRemindersStore(fake.storage, { debounceMs: 1000, newId: () => "x" });
+    await store.getState().load();
+    const a = store.getState().add(timer("지울 것"), NOW)!;
+    await store.getState().flush();
+    store.getState().remove(a.id);
+
+    await store.getState().load();
+    await store.getState().flush();
+
+    expect((fake.file as { reminders: Reminder[] }).reminders).toEqual([]);
   });
 });

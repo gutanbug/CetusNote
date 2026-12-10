@@ -31,6 +31,7 @@ import {
 } from "@/lib/storage/window";
 import { matchHangul } from "@/lib/hangul";
 import { minuteAfter } from "@/lib/dates/local-date";
+import { createConfirmTimer } from "./confirm-timer";
 
 /**
  * 빠른 입력 창(QN-03 + SYS-16). 별도 JS 컨텍스트라 앱 본체의 스토어를 공유하지 않는다.
@@ -189,6 +190,13 @@ export function QuickScreen() {
   const [pages, setPages] = useState<PageRow[]>([]);
   const rootRef = useRef<HTMLDivElement>(null);
   const busy = useRef(false);
+  // 저장 확인 숨김 예약 (창이 다시 뜨거나 새 입력이 오면 취소한다)
+  const confirm = useRef(
+    createConfirmTimer(() => {
+      setSuccess(null);
+      hideAll();
+    }, CONFIRM_MS),
+  );
 
   // 시간 줄만 해석한다. 내용 줄은 그대로 저장되므로 시각을 뽑지 않는다
   const parsed = useMemo(() => parseReminderText(timeText, now), [timeText, now]);
@@ -332,8 +340,15 @@ export function QuickScreen() {
     const first = window.setTimeout(refresh, 0);
     window.addEventListener("focus", refresh);
     // 비활성 패널은 focus 이벤트가 오지 않을 수 있어 Rust가 띄울 때마다 알린다
-    const unlisten = listenAppEvent("quick://shown", refresh);
+    // 다시 떴으면 이전 저장의 확인 표시와 숨김 예약을 버린다 (새 창이 예약 때문에 숨지 않게)
+    const unlisten = listenAppEvent("quick://shown", () => {
+      confirm.current.cancel();
+      setSuccess(null);
+      refresh();
+    });
+    const timer = confirm.current;
     return () => {
+      timer.cancel();
       window.clearTimeout(first);
       window.removeEventListener("focus", refresh);
       void unlisten.then((off) => off());
@@ -374,10 +389,7 @@ export function QuickScreen() {
   function finish(s: QuickSuccess) {
     setSuccess(s);
     resetInput();
-    window.setTimeout(() => {
-      setSuccess(null);
-      hideAll();
-    }, CONFIRM_MS);
+    confirm.current.start();
   }
 
   async function saveNoteOrPage(mode: "note" | "page", s: TimeSpec | null, text: string) {
@@ -400,8 +412,8 @@ export function QuickScreen() {
     }
     if (s) {
       // 글이 없으면 대상 없이 둔다. 타이머 이름이 비면 「타이머」
-      // 목록을 읽기 전에 쓰면 기존 알림이 덮어써진다 — 아직 안 읽었으면 먼저 읽는다
-      if (!remindersStore.getState().loaded) await remindersStore.getState().load();
+      // 저장은 목록 전체를 쓴다. 메인 창이 그 사이 바꾼 알림을 덮지 않도록 쓰기 직전에 다시 읽는다
+      await remindersStore.getState().load();
       const base = { target, label: text || (s.kind === "timer" ? m.timerLabel : m.alarmLabel) };
       const rem =
         s.kind === "timer"
@@ -460,8 +472,8 @@ export function QuickScreen() {
     if (busy.current) return;
     busy.current = true;
     try {
-      // 목록을 읽기 전에 쓰면 기존 알림이 덮어써진다 — 아직 안 읽었으면 먼저 읽는다
-      if (!remindersStore.getState().loaded) await remindersStore.getState().load();
+      // 저장은 목록 전체를 쓴다. 메인 창이 그 사이 바꾼 알림을 덮지 않도록 쓰기 직전에 다시 읽는다
+      await remindersStore.getState().load();
       const base = {
         target: { type: "page" as const, id },
         label: label || (spec.kind === "timer" ? m.timerLabel : m.alarmLabel),
@@ -502,6 +514,8 @@ export function QuickScreen() {
   }
 
   async function onStopTimer(id: string) {
+    // 쓰기 직전에 다시 읽는다 (메인 창이 바꾼 알림을 덮지 않게)
+    await remindersStore.getState().load();
     remindersStore.getState().remove(id);
     await remindersStore.getState().flush();
     await emit("reminders://changed");
@@ -515,6 +529,8 @@ export function QuickScreen() {
       else hideAll();
       return;
     }
+    // 쓰기 직전에 다시 읽는다 (메인 창이 바꾼 알림을 덮지 않게)
+    await remindersStore.getState().load();
     const store = remindersStore.getState();
     if (action === "snooze10") store.snooze(id, 10);
     else if (action === "snooze60") store.snooze(id, 60);
@@ -531,6 +547,9 @@ export function QuickScreen() {
       <QuickInput
         content={content}
         onContentChange={(v) => {
+          // 새 입력이 시작되면 이전 저장의 확인 표시·숨김 예약을 멈춘다
+          confirm.current.cancel();
+          setSuccess(null);
           setContent(v);
           setActiveIndex(-1);
           setError(null);
@@ -538,6 +557,8 @@ export function QuickScreen() {
         }}
         timeText={timeText}
         onTimeTextChange={(v) => {
+          confirm.current.cancel();
+          setSuccess(null);
           setTimeText(v);
           setPicked(null);
           setError(null);

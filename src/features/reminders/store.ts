@@ -72,6 +72,29 @@ export function remindersFor(list: readonly Reminder[], target: ReminderTarget):
     .sort((a, b) => (dueAt(a)?.getTime() ?? 0) - (dueAt(b)?.getTime() ?? 0));
 }
 
+/**
+ * 디스크에서 다시 읽은 목록 위에 아직 쓰지 않은 이 창의 변경을 얹는다.
+ * 바뀐 항목은 이 창의 것으로, 지운 항목(null)은 빼고, 디스크에 없는 새 항목은 뒤에 붙인다.
+ * 다른 창(빠른 입력)이 쓴 항목은 그대로 남는다
+ */
+export function mergeLocalChanges(
+  disk: readonly Reminder[],
+  local: ReadonlyMap<string, Reminder | null>,
+): Reminder[] {
+  const seen = new Set<string>();
+  const out: Reminder[] = [];
+  for (const r of disk) {
+    seen.add(r.id);
+    if (!local.has(r.id)) out.push(r);
+    else {
+      const mine = local.get(r.id);
+      if (mine) out.push(mine);
+    }
+  }
+  for (const [id, mine] of local) if (mine && !seen.has(id)) out.push(mine);
+  return out;
+}
+
 export function createRemindersStore(
   storage: Pick<Storage, "readReminders" | "writeReminders">,
   options: RemindersStoreOptions = {},
@@ -80,6 +103,8 @@ export function createRemindersStore(
   const newId = options.newId ?? (() => ulid());
   let timer: ReturnType<typeof setTimeout> | null = null;
   let dirty = false;
+  /** 아직 파일에 쓰지 않은 이 창의 변경 — 항목 id → 새 값(지웠으면 null). 다시 읽을 때 합친다 */
+  const unsaved = new Map<string, Reminder | null>();
   /** 워크스페이스 세대. reset·load마다 올라간다. 세대가 다른 응답·저장 결과는 버린다 */
   let generation = 0;
 
@@ -93,8 +118,11 @@ export function createRemindersStore(
       if (!dirty || get().readError) return;
       dirty = false;
       const gen = generation;
+      const sent = new Map(unsaved);
       try {
         await storage.writeReminders(toRemindersFile(get().list));
+        // 쓰는 사이 다시 바뀐 항목은 남긴다
+        for (const [id, v] of sent) if (unsaved.get(id) === v) unsaved.delete(id);
         if (gen === generation) set({ saveError: false });
       } catch {
         if (gen !== generation) return;
@@ -103,6 +131,12 @@ export function createRemindersStore(
       }
     };
     const touch = (list: Reminder[]) => {
+      const before = new Map(get().list.map((r) => [r.id, r]));
+      for (const r of list) {
+        if (before.get(r.id) !== r) unsaved.set(r.id, r);
+        before.delete(r.id);
+      }
+      for (const id of before.keys()) unsaved.set(id, null);
       dirty = true;
       set({ list });
       if (timer !== null) clearTimeout(timer);
@@ -120,7 +154,17 @@ export function createRemindersStore(
         try {
           const raw = await storage.readReminders();
           if (gen !== generation) return;
-          set({ list: parseRemindersFile(raw), loaded: true, readError: false });
+          const disk = parseRemindersFile(raw);
+          // 다른 창이 써서 다시 읽는 경우: 아직 쓰지 않은(또는 쓰는 중인) 이 창의 변경을 버리지 않고 얹고,
+          // 합친 목록을 다시 쓴다
+          if (!unsaved.size) {
+            set({ list: disk, loaded: true, readError: false });
+            return;
+          }
+          set({ list: mergeLocalChanges(disk, unsaved), loaded: true, readError: false });
+          dirty = true;
+          if (timer !== null) clearTimeout(timer);
+          timer = setTimeout(() => void save(), debounceMs);
         } catch {
           if (gen !== generation) return;
           set({ list: [], loaded: true, readError: true });
@@ -131,6 +175,7 @@ export function createRemindersStore(
         await save();
         generation++;
         dirty = false;
+        unsaved.clear();
         if (timer !== null) {
           clearTimeout(timer);
           timer = null;
