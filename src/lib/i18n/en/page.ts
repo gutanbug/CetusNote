@@ -54,6 +54,7 @@ export const page: Messages["page"] = {
       data: "Data / backup",
       agent: "Agent / MCP",
       connections: "Connections",
+      sync: "Sync",
     },
     accents: {
       blue: "Blue",

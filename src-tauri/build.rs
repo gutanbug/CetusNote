@@ -90,6 +90,11 @@ const COMMANDS: &[&str] = &[
     "quick_alert",
     "quick_pending_alert",
     "tray_set_upcoming",
+    "sync_status",
+    "sync_pick_remote",
+    "sync_connect",
+    "sync_rename_device",
+    "sync_disconnect",
 ];
 
 fn main() {

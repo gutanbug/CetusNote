@@ -32,6 +32,8 @@ import {
   type AiTestResult,
   type LinkFetchResult,
   type OpenedFiles,
+  type SyncProbe,
+  type SyncStatus,
 } from "./types";
 
 /** Rust 커맨드 호출. Rust의 StorageError({ code, message })를 StorageError로 바꾼다. */
@@ -219,6 +221,12 @@ export function createTauriStorage(): Storage {
     savePdf: (fileName) => call<string | null>("pdf_save", { fileName }),
     printPdfDocument: (run) => call<void>("pdf_print_document", { run }),
     readPdfExportBytes: () => call<ArrayBuffer>("pdf_export_bytes"),
+    syncStatus: () => call<SyncStatus>("sync_status"),
+    syncPickRemote: () => call<SyncProbe | null>("sync_pick_remote"),
+    syncConnect: (remotePath, deviceName) =>
+      call<SyncStatus>("sync_connect", { remotePath, deviceName }),
+    syncRenameDevice: (name) => call<SyncStatus>("sync_rename_device", { name }),
+    syncDisconnect: () => call<SyncStatus>("sync_disconnect"),
   };
 }
 

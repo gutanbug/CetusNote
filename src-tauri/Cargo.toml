@@ -42,6 +42,12 @@ tauri-plugin-process = "=2.4.0"
 tauri-plugin-notification = "=2.7.0"
 # 로그인할 때 시작(SYS-15). 2.7.0은 2026-10-01 공개. npm 패키지 @tauri-apps/plugin-autostart와 같은 판
 tauri-plugin-autostart = "=2.7.0"
+# 폴더 동기화(SYNC-01): 리비전 gzip(revs/*.json.gz). 이미 Cargo.lock의 1.1.11을 그대로 쓴다
+flate2 = "=1.1.11"
+# 폴더 동기화(SYNC-01): 리비전 내용 해시(sha256). 이미 Cargo.lock의 0.10.9를 그대로 쓴다
+sha2 = "=0.10.9"
+# 기본 기기 이름(SYNC-01): 컴퓨터 이름. 이미 Cargo.lock의 1.1.0을 그대로 쓴다
+gethostname = "=1.1.0"
 # 빠른 입력 전역 단축키(QN-03). 2.4.1은 2026-10-10 공개. npm 패키지 @tauri-apps/plugin-global-shortcut과 같은 판
 tauri-plugin-global-shortcut = "=2.4.1"
 # PDF 내보내기(DATA-06): 메인 WKWebView의 createPDF로 쪽을 찍고 PDFKit으로 한 파일에 합친다(pdf.rs). objc2는 tauri·wry가 쓰는 판과 같다

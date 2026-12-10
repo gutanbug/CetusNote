@@ -28,6 +28,7 @@ import {
   type WorkspaceMeta,
 } from "./types";
 import { isValidId, ulid } from "./ulid";
+import { createMemorySync, type MemorySyncOptions } from "./memory-sync";
 import { parseLinkUrl } from "../links/parse-url";
 import type { JiraIssueType, JiraStatusCategory, LinkSnapshot, LinkTarget } from "../links/types";
 import type { LinkSearchItem, LinkSearchResult, LinkSearchSource } from "../links/search";
@@ -35,6 +36,8 @@ import type { LinkImageResult, LinkReadResult } from "../links/read";
 
 type MemoryOptions = {
   pages?: Page[];
+  /** 폴더 동기화 흉내 (SYNC-01) */
+  sync?: MemorySyncOptions;
   workspace?: Partial<WorkspaceMeta>;
   /** null이면 첫 실행 상태(워크스페이스 없음) */
   info?: Omit<WorkspaceInfo, "token"> | null;
@@ -213,6 +216,7 @@ export function createMemoryStorage(options: MemoryOptions = {}): Storage & {
   let settings: Record<string, unknown> | null = null;
   let reminders: unknown | null = null;
   const exports: { fileName: string; text: string }[] = [];
+  const sync = createMemorySync(options.sync);
   /** 버전 기록: 페이지 id → 오래된 것부터 */
   const history = new Map<string, { id: string; savedAt: string; page: Page }[]>();
   /** 바깥 변경 — scanChanges가 돌려주고 비운다 */
@@ -978,6 +982,7 @@ export function createMemoryStorage(options: MemoryOptions = {}): Storage & {
       const at = connections.findIndex((c) => c.id === id);
       if (at >= 0) connections.splice(at, 1);
     },
+    ...sync,
     snapshot() {
       return {
         pages: [...pages.values()].map(clone),

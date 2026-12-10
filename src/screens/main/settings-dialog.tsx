@@ -10,6 +10,7 @@ import { SettingsRow } from "@/components/page/settings-row";
 import { ThemeCardGroup } from "@/components/page/theme-card";
 import { McpStatus } from "@/components/page/mcp-status";
 import { SettingsConnections } from "./settings-connections";
+import { SettingsSync } from "./settings-sync";
 import { mcpDetail, type McpStatusValue } from "@/components/page/mcp-status-model";
 import { Button } from "@/components/ui/button";
 import {
@@ -108,6 +109,8 @@ export function SettingsDialog() {
                 <Data onRestored={() => setOpen(false)} />
               ) : tab === "connections" ? (
                 <SettingsConnections />
+              ) : tab === "sync" ? (
+                <SettingsSync />
               ) : tab === "agent" ? (
                 <AgentSettings />
               ) : (

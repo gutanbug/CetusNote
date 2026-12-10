@@ -154,7 +154,7 @@ fn config_dir(app: &AppHandle) -> Result<PathBuf> {
     Ok(dir)
 }
 
-fn with_workspace<T>(
+pub(crate) fn with_workspace<T>(
     state: &State<AppState>,
     f: impl FnOnce(&Workspace) -> Result<T>,
 ) -> Result<T> {

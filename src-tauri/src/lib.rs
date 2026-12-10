@@ -16,6 +16,7 @@ mod quick;
 mod quit;
 mod shortcut;
 mod storage;
+mod sync;
 mod tray;
 
 use std::time::Instant;
@@ -123,6 +124,11 @@ pub fn run() {
             commands::asset_open,
             commands::asset_save_as,
             commands::asset_src_path,
+            sync::sync_status,
+            sync::sync_pick_remote,
+            sync::sync_connect,
+            sync::sync_rename_device,
+            sync::sync_disconnect,
             links::link_fetch,
             links::link_search,
             links::link_read,

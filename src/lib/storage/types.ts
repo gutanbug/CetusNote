@@ -243,6 +243,13 @@ export type StorageErrorCode =
   | "invalid_version"
   | "already_exists"
   | "unsupported"
+  | "sync_not_dir"
+  | "sync_symlink"
+  | "sync_not_writable"
+  | "sync_inside_workspace"
+  | "sync_bad_remote"
+  | "sync_bad_name"
+  | "sync_not_connected"
   | "io";
 
 /** Rust 커맨드가 돌려주는 오류 */
@@ -462,6 +469,52 @@ export interface Storage {
   readEnexFile(id: number): Promise<string>;
   /** 고른 원본 안의 항목 하나의 바이트(그림 등). path는 목록의 경로 */
   readAppImportBytes(path: string): Promise<Uint8Array>;
+  /** 동기화 상태 (SYNC-01). 연결하지 않았으면 connected가 false다 */
+  syncStatus(): Promise<SyncStatus>;
+  /** 폴더 선택 대화상자 → 검사 결과. 취소하면 null */
+  syncPickRemote(): Promise<SyncProbe | null>;
+  /** 원격 폴더에 연결한다. 기기 이름은 검사한 뒤 쓴다. 실패하면 sync_* 오류 */
+  syncConnect(remotePath: string, deviceName: string): Promise<SyncStatus>;
+  /** 이 기기 이름을 바꾼다 (원격 devices 파일도 고친다) */
+  syncRenameDevice(name: string): Promise<SyncStatus>;
+  /** 연결을 끊는다. 로컬 상태 파일만 지운다 — 원격과 페이지는 그대로 */
+  syncDisconnect(): Promise<SyncStatus>;
+}
+
+// ---- 폴더 동기화 (SYNC-01, docs/product/sync.md §9 · §10, ADR-035)
+
+/** 원격 폴더의 기기 한 대 (`devices/<deviceId>.json`) */
+export interface SyncDevice {
+  deviceId: string;
+  name: string;
+  /** ISO 시각. 화면 표시용 */
+  lastSeenAt: string | null;
+  /** 이 기기 */
+  current: boolean;
+}
+
+export interface SyncStatus {
+  connected: boolean;
+  /** 사용자가 고른 폴더 (CetusNote-sync/<id>는 포함하지 않는다) */
+  remotePath: string | null;
+  workspaceId: string | null;
+  deviceId: string | null;
+  /** 연결하지 않았을 때는 기본 이름(컴퓨터 이름)을 준다 */
+  deviceName: string;
+  /** 연결돼 있고 원격 워크스페이스 폴더를 지금 읽을 수 있다 */
+  reachable: boolean;
+  /** 원격 devices/*.json에서 읽은 목록. 연결하지 않았거나 읽지 못하면 [] */
+  devices: SyncDevice[];
+}
+
+export type SyncProbeProblem =
+  "not_dir" | "symlink" | "not_writable" | "inside_workspace" | "bad_remote";
+
+export interface SyncProbe {
+  path: string;
+  /** 쓰기·이름 바꾸기 검사를 통과하고 문제가 없다 */
+  ok: boolean;
+  problem: SyncProbeProblem | null;
 }
 
 /** 워크스페이스 내보내기 목록의 한 항목: 글이거나 워크스페이스 이미지(assets/…) 복사 */

@@ -50,6 +50,7 @@ export const page = {
       data: "데이터 / 백업",
       agent: "Agent / MCP",
       connections: "연결",
+      sync: "동기화",
     },
     accents: {
       blue: "블루",
