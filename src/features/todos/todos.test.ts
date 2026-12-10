@@ -42,3 +42,32 @@ describe("할 일 모으기 (SHELL-13)", () => {
     expect(setTodoChecked(pg.content, [0], true)).toBe(pg.content); // 문단 → 그대로
   });
 });
+
+describe("할 일 속 멘션은 지금 제목으로 그린다", () => {
+  const mention = (id: string, label: string) => ({ type: "pageMention", attrs: { id, label } });
+  it("저장된 label 대신 현재 제목을 쓴다, 제목이 없으면 label", () => {
+    const item = {
+      type: "taskItem",
+      attrs: { checked: false },
+      content: [
+        {
+          type: "paragraph",
+          content: [
+            { type: "text", text: "검토 " },
+            mention("p1", "옛 이름"),
+            mention("p2", "남은 이름"),
+          ],
+        },
+      ],
+    };
+    const titles: Record<string, string> = { p1: "새 이름" };
+    const titleOf = (id: string) => titles[id];
+    const doc = {
+      id: "a",
+      content: { type: "doc", content: [{ type: "taskList", content: [item] }] },
+    };
+    expect(pageTodos(doc, titleOf)[0]?.text).toBe("검토 새 이름남은 이름");
+    expect(pageTodos(doc)[0]?.text).toBe("검토 옛 이름남은 이름");
+    expect(openTodos([{ ...doc, updatedAt: "1" }], titleOf)[0]?.text).toBe("검토 새 이름남은 이름");
+  });
+});

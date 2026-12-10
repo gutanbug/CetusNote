@@ -15,15 +15,19 @@ export type TodoRef = {
 
 type Node = JSONContent;
 
+/** 멘션 칩의 글은 지금 페이지 제목을 쓴다(없으면 저장된 label). 이름을 바꾼 뒤에도 옛 이름이 남지 않게 한다 */
+export type TitleOf = (id: string) => string | undefined;
+
 /** 항목 자신의 글(첫 문단). 안에 든 하위 항목은 따로 모은다 */
-function ownText(item: Node): string {
+function ownText(item: Node, titleOf: TitleOf): string {
   const first = item.content?.[0];
   const parts: string[] = [];
   const walk = (n: Node) => {
     if (n.type === "text") parts.push(n.text ?? "");
     else if (n.type === "hardBreak") parts.push(" ");
     else if (n.type === "inlineMath") parts.push(String(n.attrs?.latex ?? ""));
-    else if (n.type === "pageMention") parts.push(String(n.attrs?.label ?? ""));
+    else if (n.type === "pageMention")
+      parts.push(titleOf(String(n.attrs?.id)) || String(n.attrs?.label ?? ""));
     n.content?.forEach(walk);
   };
   if (first) walk(first);
@@ -31,7 +35,10 @@ function ownText(item: Node): string {
 }
 
 /** 한 문서의 체크리스트 항목 — 문서 순서대로 */
-export function pageTodos(page: { id: string; content: unknown }): TodoRef[] {
+export function pageTodos(
+  page: { id: string; content: unknown },
+  titleOf: TitleOf = () => undefined,
+): TodoRef[] {
   const out: TodoRef[] = [];
   const walk = (n: Node, path: number[]) => {
     if (n.type === "taskItem")
@@ -39,7 +46,7 @@ export function pageTodos(page: { id: string; content: unknown }): TodoRef[] {
         key: `${page.id}:${path.join(".")}`,
         pageId: page.id,
         path,
-        text: ownText(n),
+        text: ownText(n, titleOf),
         checked: n.attrs?.checked === true,
       });
     n.content?.forEach((c, i) => walk(c, [...path, i]));
@@ -52,10 +59,13 @@ export function pageTodos(page: { id: string; content: unknown }): TodoRef[] {
  * 열린(체크하지 않은) 할 일 — 최근에 고친 문서부터, 문서 안에서는 위에서부터.
  * 글이 빈 항목(템플릿이 만든 빈 칸 등)은 뺀다.
  */
-export function openTodos(pages: { id: string; content: unknown; updatedAt: string }[]): TodoRef[] {
+export function openTodos(
+  pages: { id: string; content: unknown; updatedAt: string }[],
+  titleOf: TitleOf = () => undefined,
+): TodoRef[] {
   return [...pages]
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-    .flatMap((p) => pageTodos(p))
+    .flatMap((p) => pageTodos(p, titleOf))
     .filter((t) => !t.checked && t.text);
 }
 
