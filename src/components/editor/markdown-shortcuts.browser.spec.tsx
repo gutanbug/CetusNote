@@ -15,7 +15,8 @@ function sig(n: PMNode): string {
     return t;
   }
   const attrs = Object.entries(n.attrs)
-    .filter(([, v]) => v !== null && v !== false && v !== "" && v !== undefined)
+    // 블록 id(SYNC-10)는 무작위라 구조 비교에서 뺀다
+    .filter(([k, v]) => k !== "bid" && v !== null && v !== false && v !== "" && v !== undefined)
     .map(([k, v]) => `${k}=${v}`)
     .join(",");
   const parts: string[] = [];

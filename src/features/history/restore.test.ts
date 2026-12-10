@@ -1,3 +1,4 @@
+import { stripBlockIds } from "@/lib/block-ids";
 import { createMemoryStorage, createPage, type Page } from "@/lib/storage";
 import { describe, expect, it, vi } from "vitest";
 import { createPagesStore } from "../pages/store";
@@ -46,7 +47,7 @@ describe("restoreVersion", () => {
     expect(outcome.ok).toBe(true);
     const restored = pages.getState().pages[page.id];
     expect(restored.title).toBe("회의록");
-    expect(restored.content).toEqual(doc("처음 글"));
+    expect(stripBlockIds(restored.content)).toEqual(doc("처음 글"));
     expect(onContentChanged).toHaveBeenCalledTimes(1);
     expect(storage.snapshot().pages[0].title).toBe("회의록");
     // 되돌리기 전 "두 번째 글"이 버전으로 남았다
@@ -130,6 +131,6 @@ describe("restoreVersion — 읽는 사이 입력한 글 (DATA-09)", () => {
     expect(outcome.ok).toBe(true);
     const versions = await storage.listVersions(page.id);
     const bodies = await Promise.all(versions.map((v) => storage.readVersion(page.id, v.id)));
-    expect(bodies.map((b) => b.content)).toContainEqual(doc("읽는 중 입력"));
+    expect(bodies.map((b) => stripBlockIds(b.content))).toContainEqual(doc("읽는 중 입력"));
   });
 });

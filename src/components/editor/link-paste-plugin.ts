@@ -8,6 +8,7 @@ import type { ResolvedPos } from "@tiptap/pm/model";
 import { parseLinkUrl } from "@/lib/links/parse-url";
 import { resolveEmbed } from "@/lib/embeds/providers";
 import { convertLinkMark } from "./link-nodes";
+import { isBlockIdOnly } from "./block-id";
 import { cardAllowedAt, inCodeOrMath } from "./block-placement";
 
 export { cardAllowedAt };
@@ -77,6 +78,8 @@ export const LinkPasteMenuExtension = Extension.create<{
             if (meta?.open) return meta.open;
             if (!prev || meta?.close) return null;
             if (typeof meta?.active === "number") return { ...prev, active: meta.active };
+            // 블록 id만 고친 트랜잭션(SYNC-10)은 글자·위치가 그대로라 메뉴를 그대로 둔다
+            if (isBlockIdOnly(tr)) return prev;
             // 입력하거나 캐럿이 움직이면 메뉴는 닫히고 링크로 남는다
             if (tr.docChanged || tr.selectionSet) return null;
             return prev;

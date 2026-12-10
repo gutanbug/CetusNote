@@ -45,6 +45,7 @@ import { LinkPasteMenuExtension, type LinkPasteState } from "./link-paste-plugin
 import { AttachmentBlock, type AttachmentPick, type DroppedOpener } from "./attachment";
 import { emojiShortcodeSuggestion, type EmojiShortcodeCallbacks } from "./emoji-shortcode";
 import { msg } from "@/lib/i18n";
+import { blockIdExtension } from "./block-id";
 
 export type EditorExtensionOptions = {
   /** 빈 문단에 보일 안내 (EDIT-11) */
@@ -122,7 +123,7 @@ export function createExtensions({
   linkPasteMenu,
   linkPasteCanReadContent,
 }: EditorExtensionOptions = {}): AnyExtension[] {
-  return [
+  const list: AnyExtension[] = [
     // 키 입력을 먼저 받아야 메뉴가 열렸을 때 Enter·↑↓가 기본 동작보다 앞선다
     LinkPasteMenuExtension.configure({
       onChange: linkPasteMenu ?? (() => {}),
@@ -225,4 +226,6 @@ export function createExtensions({
       ),
     }),
   ];
+  // 블록 id(SYNC-10): 스키마의 블록 노드 전부. 목록이 정해진 뒤에 붙인다
+  return [...list, blockIdExtension(list)];
 }

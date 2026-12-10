@@ -1,3 +1,4 @@
+import { stripBlockIds } from "@/lib/block-ids";
 import { createMemoryStorage, createPage, type Page } from "@/lib/storage";
 import { advanceWorkspaceGeneration } from "@/features/workspace/generation";
 import { describe, expect, it, vi } from "vitest";
@@ -43,7 +44,7 @@ describe("본문 지연 로딩 (SYS-10, ADR-022)", () => {
 
     expect(await store.getState().ensureBody(a.id)).toBe(true);
     expect(isBodyLoaded(store.getState().pages[a.id]!)).toBe(true);
-    expect(store.getState().pages[a.id]!.content).toEqual(doc("본문 A"));
+    expect(stripBlockIds(store.getState().pages[a.id]!.content)).toEqual(doc("본문 A"));
     expect(reads).toHaveBeenCalledTimes(1);
 
     // 이미 읽은 본문은 다시 읽지 않는다
@@ -78,13 +79,13 @@ describe("본문 지연 로딩 (SYS-10, ADR-022)", () => {
     expect(await opening).toBe(true);
     const now = store.getState().pages[a.id]!;
     expect(now.title).toBe("바뀐 이름");
-    expect(now.content).toEqual(doc("디스크 본문"));
+    expect(stripBlockIds(now.content)).toEqual(doc("디스크 본문"));
 
     expect(await store.getState().flushAll()).toBe(true);
     // 빈 본문이 아니라 실제 본문과 바뀐 이름으로 쓴다
     expect(writes).toHaveBeenCalled();
     for (const [written] of writes.mock.calls) {
-      expect(written.content).toEqual(doc("디스크 본문"));
+      expect(stripBlockIds(written.content)).toEqual(doc("디스크 본문"));
       expect(written.title).toBe("바뀐 이름");
     }
   });
@@ -99,7 +100,7 @@ describe("본문 지연 로딩 (SYS-10, ADR-022)", () => {
     store.getState().update(a.id, { props: { ...a.props, status: "done" } });
     await vi.waitFor(() => expect(writes).toHaveBeenCalledTimes(1));
 
-    expect(writes.mock.calls[0]![0].content).toEqual(doc("레코드 본문"));
+    expect(stripBlockIds(writes.mock.calls[0]![0].content)).toEqual(doc("레코드 본문"));
     expect(writes.mock.calls[0]![0].props.status).toBe("done");
     // 다시 읽어도 값이 남는다
     await store.getState().load();
@@ -137,7 +138,7 @@ describe("본문 지연 로딩 (SYS-10, ADR-022)", () => {
     reads.mockImplementation(real);
     expect(await store.getState().retry()).toBe(true);
     expect(writes).toHaveBeenCalledTimes(1);
-    expect(writes.mock.calls[0]![0].content).toEqual(doc("본문"));
+    expect(stripBlockIds(writes.mock.calls[0]![0].content)).toEqual(doc("본문"));
     expect(store.getState().saveState).toBe("saved");
     warn.mockRestore();
   });
@@ -175,7 +176,7 @@ describe("본문 지연 로딩 (SYS-10, ADR-022)", () => {
     expect(await store.getState().flushAll()).toBe(true);
 
     expect(writes).toHaveBeenCalledTimes(1);
-    expect(writes.mock.calls[0]![0].content).toEqual(doc("중요한 본문"));
+    expect(stripBlockIds(writes.mock.calls[0]![0].content)).toEqual(doc("중요한 본문"));
     expect(writes.mock.calls[0]![0].icon).toBe("📌");
   });
 
@@ -258,7 +259,9 @@ describe("본문 지연 로딩 (SYS-10, ADR-022)", () => {
 
     expect(findBacklinks(store.getState().pages, target.id)).toEqual([]);
     await store.getState().ensureAllBodies();
-    expect(store.getState().pages[from.id]!.content).toEqual(linked.content);
+    expect(stripBlockIds(store.getState().pages[from.id]!.content)).toEqual(
+      stripBlockIds(linked.content),
+    );
     const links = findBacklinks(store.getState().pages, target.id);
     expect(links.map((b) => b.page.id)).toEqual([from.id]);
   });

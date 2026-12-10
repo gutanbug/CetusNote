@@ -1,3 +1,4 @@
+import { stripBlockIds } from "../block-ids";
 import { describe, expect, it } from "vitest";
 import { createMemoryStorage, contentChars, HISTORY_KEEP, versionName } from "./memory";
 import { StorageError, type Page } from "./types";
@@ -29,7 +30,7 @@ describe("memory storage: page versions (DATA-09)", () => {
     expect(list[0]).toMatchObject({ chars: 6 });
     expect(list[0].size).toBeGreaterThan(0);
     const back = await storage.readVersion(ID, a.id);
-    expect(back.content).toEqual(pageWith(ID, "처음").content);
+    expect(stripBlockIds(back.content)).toEqual(stripBlockIds(pageWith(ID, "처음").content));
   });
 
   it("keeps the newest 50 versions per page", async () => {

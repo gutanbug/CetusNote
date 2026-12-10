@@ -24,9 +24,10 @@ import type {
   StatusOption,
   WorkspaceMeta,
 } from "./types";
+import { ensureBlockIds } from "../block-ids";
 import { isValidId, ulid } from "./ulid";
 
-export const PAGE_SCHEMA_VERSION = 10;
+export const PAGE_SCHEMA_VERSION = 11;
 export const WORKSPACE_SCHEMA_VERSION = 1;
 
 /** 기본 상태 4단계 — 일반 문서와 새 컬렉션이 쓴다 */
@@ -314,6 +315,8 @@ const PAGE_MIGRATIONS: Record<number, (raw: Raw) => Raw> = {
       },
     };
   },
+  // 11: 블록 id(SYNC-10) — 모든 블록 노드의 attrs.bid. 채우기는 normalizePage가 매번 한다(빠진 것만, 결정적으로)
+  10: (raw) => raw,
 };
 
 const TEMPLATE_TEXT_MAX = 120;
@@ -384,7 +387,7 @@ export function normalizePage(input: unknown): Page {
     },
     content:
       isObj(raw.content) && raw.content.type === "doc"
-        ? (raw.content as DocJSON)
+        ? ensureBlockIds(raw.content as DocJSON, raw.id)
         : { type: "doc", content: [] },
     createdAt,
     updatedAt: str(raw.updatedAt, createdAt),

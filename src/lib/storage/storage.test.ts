@@ -1,3 +1,4 @@
+import { stripBlockIds } from "../block-ids";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   canContain,
@@ -106,7 +107,33 @@ describe("normalizePage", () => {
       layout: { fullWidth: false, font: "default" },
     });
     expect(plain.layout).toEqual({ font: "default" });
-    expect(plain.schemaVersion).toBe(10);
+    expect(plain.schemaVersion).toBe(11);
+  });
+
+  it("v10 파일을 v11로 읽으면 블록마다 id가 생기고, 다시 읽어도 같은 id다 (SYNC-10)", () => {
+    const v10 = {
+      schemaVersion: 10,
+      id: ID,
+      title: "옛 문서",
+      content: {
+        type: "doc",
+        content: [
+          { type: "paragraph", content: [{ type: "text", text: "가" }] },
+          { type: "bulletList", content: [{ type: "listItem", content: [{ type: "paragraph" }] }] },
+        ],
+      },
+    };
+    const a = normalizePage(structuredClone(v10));
+    const b = normalizePage(structuredClone(v10));
+    expect(a.schemaVersion).toBe(11);
+    expect(a.content).toEqual(b.content);
+    const list = a.content.content![1] as {
+      attrs: { bid: string };
+      content: { attrs: { bid: string } }[];
+    };
+    expect(list.attrs.bid).toMatch(/^[0-9a-z]{10}$/);
+    expect(list.content[0]!.attrs.bid).not.toBe(list.attrs.bid);
+    expect(() => normalizePage({ ...v10, schemaVersion: 12 })).toThrow();
   });
 
   it("올바른 값은 그대로 둔다", () => {
@@ -127,7 +154,7 @@ describe("normalizePage", () => {
     expect(page.icon).toBe("📝");
     expect(page.props.status).toBe("진행 중");
     expect(page.layout).toEqual({ width: "wide", font: "serif" });
-    expect(page.content).toEqual(content);
+    expect(stripBlockIds(page.content)).toEqual(content);
     expect(page.trashedAt).toBe("2026-11-19T10:00:00Z");
   });
 

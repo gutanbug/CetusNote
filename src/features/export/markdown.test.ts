@@ -1,3 +1,4 @@
+import { stripBlockIds } from "@/lib/block-ids";
 // @vitest-environment happy-dom
 import { markdownToDoc } from "@/components/editor/markdown-import";
 import { parseMarkdownFile } from "@/features/import/markdown";
@@ -672,7 +673,9 @@ describe("왕복: 토글 제목·수식·날짜 칩 (DATA-04 · DATA-08)", () =>
     );
     const back = (await markdownToDoc(md)) as Json;
     expect(nodesOf(back, "inlineMath")[0]?.attrs).toEqual({ latex: "\\{x\\} + y_1" });
-    expect(nodesOf(back, "blockMath")[0]?.attrs).toEqual({ latex: "a \\\\ b\n\\sum_{i} x_i" });
+    expect(stripBlockIds(nodesOf(back, "blockMath")[0])?.attrs).toEqual({
+      latex: "a \\\\ b\n\\sum_{i} x_i",
+    });
   });
 
   it("통화 표기 $5 and $10은 수식이 아니다", async () => {

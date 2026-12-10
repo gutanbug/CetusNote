@@ -1,5 +1,6 @@
 import { Editor } from "@tiptap/core";
 import { describe, expect, it } from "vitest";
+import { ensureBlockIds } from "@/lib/block-ids";
 import { normalizeDocCodeLanguages } from "@/lib/code-language";
 import { createExtensions } from "./extensions";
 
@@ -41,21 +42,27 @@ describe("코드 블록 언어 이름 정리", () => {
   it("줄임말 언어로 저장된 문서를 열 때 이름 고치기 트랜잭션이 생기지 않는다", () => {
     const element = document.createElement("div");
     document.body.appendChild(element);
-    const doc = normalizeDocCodeLanguages({
-      type: "doc",
-      content: [
+    // 저장 계층이 읽을 때처럼 블록 id(SYNC-10)를 채운 문서 — 열기만 해서는 아무것도 바뀌지 않아야 한다
+    const doc = normalizeDocCodeLanguages(
+      ensureBlockIds(
         {
-          type: "codeBlock",
-          attrs: { language: "ts" },
-          content: [{ type: "text", text: "const a = 1" }],
+          type: "doc",
+          content: [
+            {
+              type: "codeBlock",
+              attrs: { language: "ts" },
+              content: [{ type: "text", text: "const a = 1" }],
+            },
+            {
+              type: "codeBlock",
+              attrs: { language: "yml" },
+              content: [{ type: "text", text: "a: 1" }],
+            },
+          ],
         },
-        {
-          type: "codeBlock",
-          attrs: { language: "yml" },
-          content: [{ type: "text", text: "a: 1" }],
-        },
-      ],
-    });
+        "01JABCDEFGHJKMNPQRSTVWXYZ0",
+      ),
+    );
     const editor = new Editor({ element, extensions: createExtensions({}), content: doc });
     let changes = 0;
     editor.on("transaction", ({ transaction }) => {
