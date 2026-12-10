@@ -89,3 +89,33 @@ describe("왕복: 콜아웃 인용과 페이지 링크 (DATA-08 · DATA-10)", ()
     expect(body.querySelector('a[href="cetusnote://page/P9"]')).not.toBeNull();
   });
 });
+
+describe("붙여넣기: 인용·목록 안 블록 수식", () => {
+  it("인용 안의 블록 수식은 인용 안의 수식 노드가 되고 $$ 글자가 남지 않는다", () => {
+    const body = markdownToDom("> $$\nx^2\n$$");
+    const math = body.querySelector("blockquote div[data-type='block-math']");
+    expect(math?.getAttribute("data-latex")).toBe("x^2");
+    expect(body.textContent).not.toContain("$$");
+  });
+
+  it("목록 항목 안의 블록 수식은 그 항목 안의 수식 노드가 된다", () => {
+    const body = markdownToDom("- 항목\n\n  $$\n  a\n  $$");
+    const math = body.querySelector("li div[data-type='block-math']");
+    expect(math?.getAttribute("data-latex")).toBe("a");
+    expect(body.querySelector("li")?.textContent).toContain("항목");
+    expect(body.textContent).not.toContain("$$");
+  });
+
+  it("목록 줄에 바로 붙은 블록 수식도 토큰이 글자로 남지 않는다", () => {
+    const body = markdownToDom("- 항목\n  $$\n  a\n  $$");
+    expect(body.textContent).not.toMatch(/CETUSMATH|\$\$/);
+    expect(body.querySelector("[data-latex='a']")).not.toBeNull();
+  });
+
+  it("문단 바깥의 블록 수식은 그대로 블록 수식이다", () => {
+    const body = markdownToDom("앞 글\n\n$$\nx\n$$");
+    expect(
+      body.querySelector(":scope > div[data-type='block-math']")?.getAttribute("data-latex"),
+    ).toBe("x");
+  });
+});

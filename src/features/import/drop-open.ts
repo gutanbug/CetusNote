@@ -511,8 +511,10 @@ export function parseDelimited(text: string, delimiter: string): string[][] {
       }
       continue;
     }
-    if (ch === '"' && field === "") {
+    // 필드 맨 앞(앞 공백·탭 뒤 포함)의 큰따옴표는 인용을 연다. 공백은 인용 필드의 일부가 아니다
+    if (ch === '"' && /^[ \t]*$/.test(field)) {
       inQuotes = true;
+      field = "";
       i += 1;
       continue;
     }

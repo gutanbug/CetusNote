@@ -186,6 +186,15 @@ describe("parseDelimited", () => {
       ["1", "2"],
     ]);
   });
+
+  it("treats a quote after leading spaces as the start of a quoted field", () => {
+    expect(parseDelimited('a, "b,c", "d"\n', ",")).toEqual([["a", "b,c", "d"]]);
+    expect(parseDelimited('x,\t"y,z"\n', ",")).toEqual([["x", "y,z"]]);
+  });
+
+  it("keeps a quote in the middle of an unquoted field as a literal", () => {
+    expect(parseDelimited('5" 화면,b\n', ",")).toEqual([['5" 화면', "b"]]);
+  });
 });
 
 describe("delimitedTableNode", () => {

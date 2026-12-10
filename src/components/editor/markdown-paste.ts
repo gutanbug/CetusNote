@@ -31,7 +31,7 @@ export function looksLikeMarkdown(text: string): boolean {
  * `$5 and $10`은 수식이 아니다).
  */
 const MATH_OR_CODE =
-  /(?<fence>^[ \t]{0,3}(?<fc>`{3,}|~{3,})[^\n]*\n[\s\S]*?\n[ \t]{0,3}\k<fc>[ \t]*$)|(?<span>(?<bt>`+)[^`\n]+?\k<bt>(?!`))|(?<bmath>^\$\$\n(?<bl>[\s\S]*?)\n\$\$[ \t]*$)|(?<imath>(?<![\\$])\$(?<il>[^\s$](?:[^$\n]*?[^\s$])?)\$(?!\d|\$))/gm;
+  /(?<fence>^[ \t]{0,3}(?<fc>`{3,}|~{3,})[^\n]*\n[\s\S]*?\n[ \t]{0,3}\k<fc>[ \t]*$)|(?<span>(?<bt>`+)[^`\n]+?\k<bt>(?!`))|(?<bmath>^(?<bind>(?:>[ \t]?)*[ \t]*)\$\$[ \t]*\n(?<bl>[\s\S]*?)\n(?:>[ \t]?)*[ \t]*\$\$[ \t]*$)|(?<imath>(?<![\\$])\$(?<il>[^\s$](?:[^$\n]*?[^\s$])?)\$(?!\d|\$))/gm;
 
 type MathSlot = { block: boolean; latex: string };
 
@@ -41,8 +41,16 @@ function protectMath(text: string): { text: string; slots: MathSlot[] } {
     const groups = args[args.length - 1] as Record<string, string | undefined>;
     if (groups.fence || groups.span) return args[0] as string;
     if (groups.bmath !== undefined) {
-      slots.push({ block: true, latex: groups.bl ?? "" });
-      return `\n\nCETUSMATHB${slots.length - 1}END\n\n`;
+      // 인용(`> `)·목록 들여쓰기 안의 블록 수식은 그 자리에 토큰을 남긴다. 토큰 줄 앞뒤에 빈 줄(인용이면 `>`)을 넣어
+      // 앞 문단과 합쳐지지 않게 하고, 토큰이 든 <p>가 인용·목록 안에 그대로 남게 한다
+      const bind = groups.bind ?? "";
+      const bl = (groups.bl ?? "")
+        .split("\n")
+        .map((line) => (bind && line.startsWith(bind) ? line.slice(bind.length) : line.trimStart()))
+        .join("\n");
+      slots.push({ block: true, latex: bl });
+      const gap = `\n${bind.replace(/[ \t]+$/, "")}\n`;
+      return `${gap}${bind}CETUSMATHB${slots.length - 1}END${gap}`;
     }
     slots.push({ block: false, latex: groups.il ?? "" });
     return `CETUSMATHI${slots.length - 1}END`;
@@ -94,9 +102,10 @@ function restoreMath(root: HTMLElement, slots: MathSlot[]): void {
     div.setAttribute("data-latex", slot.latex);
     p.replaceWith(div);
   }
-  replaceInText(root, /CETUSMATHI(\d+)END/g, (m) => {
-    const slot = slots[Number(m[1])];
-    if (!slot || slot.block) return null;
+  // 문단 전체가 아닌 블록 토큰(목록 줄 등)은 글자로 남기지 않도록 인라인 수식으로 되돌린다
+  replaceInText(root, /CETUSMATH([BI])(\d+)END/g, (m) => {
+    const slot = slots[Number(m[2])];
+    if (!slot) return null;
     const span = doc.createElement("span");
     span.setAttribute("data-type", "inline-math");
     span.setAttribute("data-latex", slot.latex);
