@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { runQuitFlow } from "./lifecycle";
+import { QUIT_BACKUP_TIMEOUT_MS, runQuitFlow } from "./lifecycle";
 
 type Notice = { message: string; action?: { label: string; onClick: () => void } };
 
@@ -67,5 +67,81 @@ describe("runQuitFlow (DATA-07)", () => {
     );
     await t.run();
     expect(t.notices).toEqual([{ message: "앱을 종료하지 못했어요. 다시 시도해 주세요." }]);
+  });
+});
+
+describe("종료 전 백업 (DATA-05)", () => {
+  it("저장 → 백업 → 종료 순서로 실행한다", async () => {
+    const order: string[] = [];
+    const quit = await runQuitFlow({
+      saveAll: async () => {
+        order.push("save");
+        return true;
+      },
+      backup: async () => {
+        order.push("backup");
+        return "CetusNote-2026-12-10-093015.zip";
+      },
+      confirmQuit: async () => {
+        order.push("confirm");
+      },
+      notify: vi.fn(),
+    });
+    expect(quit).toBe(true);
+    expect(order).toEqual(["save", "backup", "confirm"]);
+  });
+
+  it("저장에 실패하면 백업하지 않는다", async () => {
+    const backup = vi.fn(async () => null);
+    await runQuitFlow({
+      saveAll: async () => false,
+      backup,
+      confirmQuit: vi.fn(async () => {}),
+      notify: vi.fn(),
+    });
+    expect(backup).not.toHaveBeenCalled();
+  });
+
+  it("백업이 실패해도 종료한다", async () => {
+    const confirm = vi.fn(async () => {});
+    const quit = await runQuitFlow({
+      saveAll: async () => true,
+      backup: async () => {
+        throw new Error("disk full");
+      },
+      confirmQuit: confirm,
+      notify: vi.fn(),
+    });
+    expect(quit).toBe(true);
+    expect(confirm).toHaveBeenCalledTimes(1);
+  });
+
+  it("백업이 시간 상한을 넘기면 기다리지 않고 종료한다", async () => {
+    vi.useFakeTimers();
+    try {
+      const confirm = vi.fn(async () => {});
+      const run = runQuitFlow({
+        saveAll: async () => true,
+        backup: () => new Promise<void>(() => {}), // 끝나지 않는 백업
+        confirmQuit: confirm,
+        notify: vi.fn(),
+      });
+      await vi.advanceTimersByTimeAsync(QUIT_BACKUP_TIMEOUT_MS);
+      await expect(run).resolves.toBe(true);
+      expect(confirm).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("백업이 제때 끝나면 상한 전에 종료한다", async () => {
+    const confirm = vi.fn(async () => {});
+    await runQuitFlow({
+      saveAll: async () => true,
+      backup: async () => "CetusNote-2026-12-10-093015.zip",
+      confirmQuit: confirm,
+      notify: vi.fn(),
+    });
+    expect(confirm).toHaveBeenCalledTimes(1);
   });
 });

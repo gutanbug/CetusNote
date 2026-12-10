@@ -291,7 +291,8 @@ pub fn auto_backup(root: &Path, today: &str, created_at: &str) -> Result<Option<
         return Ok(None);
     }
     create_backup(root, &dir.join(&name), created_at)?;
-    prune(&dir)?;
+    // 백업은 이미 만들어졌다. 정리가 실패해도 성공으로 돌려주고 사유만 남긴다
+    prune_logged(&dir);
     Ok(Some(name))
 }
 
@@ -306,6 +307,55 @@ pub fn auto_list(root: &Path) -> Result<Vec<String>> {
     Ok(autos)
 }
 
+/// 종료 때 백업 이름 (`CetusNote-2026-11-19-093015.zip`). 날짜가 같은 하루 백업과 이름이 겹치지 않는다
+pub fn quit_name(today: &str, stamp: &str) -> Result<String> {
+    let base = auto_name(today)?;
+    if stamp.len() != 6 || !stamp.bytes().all(|c| c.is_ascii_digit()) {
+        return Err(StorageError::new(
+            "invalid_date",
+            format!("잘못된 시각: {stamp:?}"),
+        ));
+    }
+    Ok(format!("{}-{stamp}.zip", base.trim_end_matches(".zip")))
+}
+
+/// 같은 날의 다른 종료 백업(`날짜-시각`)을 지운다. 하루 백업(`날짜`)과 방금 만든 것은 남긴다.
+/// 지우기 실패는 로그만 남긴다 (백업은 이미 끝났다)
+fn drop_older_quit_backups(dir: &Path, today: &str, keep: &str) {
+    let Ok(day) = auto_name(today) else { return };
+    let prefix = format!("{}-", day.trim_end_matches(".zip"));
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name == keep || !name.starts_with(&prefix) || !name.ends_with(".zip") {
+            continue;
+        }
+        if entry.file_type().map(|t| t.is_file()).unwrap_or(false) {
+            if let Err(e) = fs::remove_file(entry.path()) {
+                eprintln!("종료 백업 정리 실패 {name}: {e}");
+            }
+        }
+    }
+}
+
+/// `CetusNote-` 뒤의 이름(확장자 앞)이 자동 백업 이름인지: 하루 한 번 `날짜`, 종료 때 `날짜-시각`
+fn is_auto_stem(stem: &str) -> bool {
+    if !stem.is_ascii() {
+        return false;
+    }
+    match stem.len() {
+        10 => auto_name(stem).is_ok(),
+        17 => {
+            auto_name(&stem[..10]).is_ok()
+                && stem.as_bytes()[10] == b'-'
+                && stem[11..].bytes().all(|c| c.is_ascii_digit())
+        }
+        _ => false,
+    }
+}
+
 fn autos_in(dir: &Path) -> Result<Vec<String>> {
     let mut autos: Vec<String> = fs::read_dir(dir)?
         .filter_map(|e| e.ok())
@@ -314,11 +364,66 @@ fn autos_in(dir: &Path) -> Result<Vec<String>> {
         .filter(|n| {
             n.strip_prefix("CetusNote-")
                 .and_then(|r| r.strip_suffix(".zip"))
-                .is_some_and(|d| auto_name(d).is_ok())
+                .is_some_and(is_auto_stem)
         })
         .collect();
-    autos.sort();
+    // 확장자를 떼고 비교한다: 같은 날의 종료 백업은 하루 백업 뒤에 온다 (`.`보다 `-`가 작아서 확장자째로 비교하면 순서가 틀린다)
+    autos.sort_by(|a, b| a.trim_end_matches(".zip").cmp(b.trim_end_matches(".zip")));
     Ok(autos)
+}
+
+/// 마지막 자동 백업 이후 워크스페이스(pages/, workspace.json)가 바뀌었는지. 백업이 하나도 없으면 바뀐 것으로 본다
+pub fn changed_since_last_backup(root: &Path) -> Result<bool> {
+    let dir = root.join(AUTO_DIR);
+    let mtime = |p: &Path| fs::metadata(p).and_then(|m| m.modified()).ok();
+    let autos = if dir.is_dir() {
+        autos_in(&dir)?
+    } else {
+        Vec::new()
+    };
+    let last = autos.iter().filter_map(|n| mtime(&dir.join(n))).max();
+    let Some(last) = last else {
+        return Ok(true);
+    };
+    let pages = root.join(PAGES_DIR);
+    let mut newest = mtime(&pages)
+        .into_iter()
+        .chain(mtime(&root.join(WORKSPACE_FILE)))
+        .max();
+    if let Ok(rd) = fs::read_dir(&pages) {
+        for e in rd.filter_map(|e| e.ok()) {
+            newest = newest.max(mtime(&e.path()));
+        }
+    }
+    Ok(newest.is_some_and(|t| t > last))
+}
+
+/// 종료 때 백업: 바뀌었을 때만 `날짜-시각` 이름으로 하나 더 만든다. 바뀌지 않았으면 None.
+/// 보관 개수는 하루 백업과 같은 풀(AUTO_KEEP)에서 정리한다
+pub fn quit_backup(
+    root: &Path,
+    today: &str,
+    stamp: &str,
+    created_at: &str,
+) -> Result<Option<String>> {
+    let name = quit_name(today, stamp)?;
+    let dir = root.join(AUTO_DIR);
+    if is_symlink(&dir) {
+        return Err(StorageError::new("symlink", "링크 폴더에는 쓰지 않아요"));
+    }
+    if !changed_since_last_backup(root)? {
+        return Ok(None);
+    }
+    fs::create_dir_all(&dir)?;
+    if dir.join(&name).exists() {
+        return Ok(None);
+    }
+    create_backup(root, &dir.join(&name), created_at)?;
+    // 종료 백업은 하루에 가장 최근 것 하나만 둔다. 자주 종료해도 보관 풀(AUTO_KEEP)에서
+    // 지난 날의 하루 백업이 밀려나지 않게 한다
+    drop_older_quit_backups(&dir, today, &name);
+    prune_logged(&dir);
+    Ok(Some(name))
 }
 
 /// 자동 백업 이름 형식인 파일만 날짜순으로 보고 오래된 것을 지운다(사용자가 둔 다른 파일은 건드리지 않음)
@@ -329,6 +434,13 @@ fn prune(dir: &Path) -> Result<()> {
         fs::remove_file(dir.join(n))?;
     }
     Ok(())
+}
+
+/// `prune`의 실패를 로그로만 남긴다 (백업 자체는 이미 끝났으므로 호출자에게 실패로 알리지 않는다)
+fn prune_logged(dir: &Path) {
+    if let Err(e) = prune(dir) {
+        eprintln!("자동 백업 정리를 못 했어요: {} ({})", e.code, e.message);
+    }
 }
 
 #[cfg(test)]
@@ -502,6 +614,28 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn prune_failure_is_logged_not_propagated() {
+        use std::os::unix::fs::PermissionsExt;
+        let (_d, ws) = sample();
+        let dir = ws.root.join(AUTO_DIR);
+        fs::create_dir_all(&dir).unwrap();
+        for day in 1..=(AUTO_KEEP + 2) {
+            let name = auto_name(&format!("2026-10-{day:02}")).unwrap();
+            fs::write(dir.join(name), b"x").unwrap();
+        }
+        // 폴더를 읽기 전용으로 바꿔 오래된 백업을 지울 수 없게 한다
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o555)).unwrap();
+        let blocked = fs::remove_file(dir.join("CetusNote-2026-10-01.zip")).is_err();
+        if blocked {
+            // 실패해도 패닉하거나 오류를 돌려주지 않는다. 파일은 그대로 남는다
+            prune_logged(&dir);
+            assert_eq!(auto_list(&ws.root).unwrap().len(), AUTO_KEEP + 2);
+        }
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
     #[test]
     fn auto_backup_once_a_day_and_keeps_seven() {
         let (_d, ws) = sample();
@@ -523,6 +657,48 @@ mod tests {
         assert_eq!(auto_list(&ws.root).unwrap()[0], "CetusNote-2026-11-09.zip");
         assert_eq!(
             auto_backup(&ws.root, "../x", "t").unwrap_err().code,
+            "invalid_date"
+        );
+    }
+
+    #[test]
+    fn quit_backup_only_after_a_change_and_names_do_not_clash() {
+        let (_d, ws) = sample();
+        let root = &ws.root;
+        assert_eq!(
+            quit_backup(root, "2026-11-01", "093015", "t")
+                .unwrap()
+                .as_deref(),
+            Some("CetusNote-2026-11-01-093015.zip")
+        );
+        // 마지막 백업 이후 바뀐 것이 없으면 만들지 않는다
+        assert!(
+            quit_backup(root, "2026-11-01", "093016", "t")
+                .unwrap()
+                .is_none()
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        fs::create_dir_all(root.join(PAGES_DIR)).unwrap();
+        fs::write(root.join(PAGES_DIR).join("new.json"), b"{}").unwrap();
+        assert!(
+            quit_backup(root, "2026-11-01", "100000", "t")
+                .unwrap()
+                .is_some()
+        );
+        // 하루 백업(날짜 이름)은 종료 백업과 이름이 겹치지 않아 따로 만들어진다.
+        // 같은 날의 종료 백업은 가장 최근 것 하나만 남는다(093015는 지워짐)
+        assert!(auto_backup(root, "2026-11-01", "t").unwrap().is_some());
+        assert_eq!(
+            auto_list(root).unwrap(),
+            vec![
+                "CetusNote-2026-11-01-100000.zip",
+                "CetusNote-2026-11-01.zip",
+            ]
+        );
+        assert_eq!(
+            quit_backup(root, "2026-11-01", "1000", "t")
+                .unwrap_err()
+                .code,
             "invalid_date"
         );
     }

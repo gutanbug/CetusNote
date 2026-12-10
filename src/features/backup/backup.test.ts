@@ -1,6 +1,14 @@
 import { createMemoryStorage, StorageError } from "@/lib/storage";
 import { describe, expect, it } from "vitest";
-import { backupDate, backupErrorMessage, backupFileName, localDate, runAutoBackup } from ".";
+import {
+  backupDate,
+  backupErrorMessage,
+  backupFileName,
+  localDate,
+  localStamp,
+  runAutoBackup,
+  runQuitBackup,
+} from ".";
 
 describe("백업 (DATA-05)", () => {
   it("지역 날짜와 파일 이름", () => {
@@ -38,5 +46,30 @@ describe("백업 (DATA-05)", () => {
       "백업 파일이 아니",
     );
     expect(backupErrorMessage(new Error("x"))).toBe("백업하지 못했어요. 다시 시도해 주세요.");
+  });
+});
+
+describe("종료 전 백업 (DATA-05)", () => {
+  it("지역 날짜와 HHMMSS 시각으로 종료 백업을 요청한다", async () => {
+    const storage = createMemoryStorage();
+    const seen: string[][] = [];
+    const orig = storage.quitBackup.bind(storage);
+    storage.quitBackup = async (...args) => {
+      seen.push([...args]);
+      return orig(...args);
+    };
+    const now = new Date(2026, 11, 10, 9, 30, 15);
+    await runQuitBackup(storage, now);
+    expect(localStamp(now)).toBe("093015");
+    expect(seen[0]![0]).toBe("2026-12-10");
+    expect(seen[0]![1]).toBe("093015");
+  });
+
+  it("실패해도 던지지 않고 false를 돌려준다", async () => {
+    const storage = createMemoryStorage();
+    storage.quitBackup = async () => {
+      throw new StorageError("disk_full", "가득 찼어요");
+    };
+    await expect(runQuitBackup(storage)).resolves.toBe(false);
   });
 });

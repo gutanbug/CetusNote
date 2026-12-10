@@ -5,7 +5,7 @@ import { remindersStore } from "@/features/reminders";
 import { onKeptExternal, pagesStore } from "@/features/pages";
 import { sessionStore } from "@/features/session";
 import { workspaceStore } from "@/features/workspace";
-import { runAutoBackup } from "@/features/backup";
+import { runAutoBackup, runQuitBackup } from "@/features/backup";
 import { getStorage, isTauri } from "@/lib/storage/default";
 import {
   confirmQuit,
@@ -155,9 +155,30 @@ export async function checkExternalChanges(storage = getStorage()) {
   return { ...result, meta: changes.meta, errors: read.errors };
 }
 
+/** 종료 전 백업을 기다리는 최대 시간. 넘기면 백업은 그대로 두고 종료한다 (DATA-05) */
+export const QUIT_BACKUP_TIMEOUT_MS = 5000;
+
+/**
+ * 작업을 기다리되 `ms`가 지나면 기다리지 않는다. 작업이 던져도 기다림은 끝난다 (백업 실패로 종료를 막지 않음)
+ */
+export function withTimeout(task: () => Promise<unknown>, ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, ms);
+    Promise.resolve()
+      .then(task)
+      .catch(() => undefined)
+      .finally(() => {
+        clearTimeout(timer);
+        resolve();
+      });
+  });
+}
+
 export type QuitFlowDeps = {
   /** 남은 저장을 모두 쓴다. 하나라도 실패하면 false */
   saveAll: () => Promise<boolean>;
+  /** 저장이 끝난 뒤 한 번 실행하는 종료 전 백업. 실패하거나 시간이 넘어도 종료는 진행한다 */
+  backup?: () => Promise<unknown>;
   /** Rust에 종료를 확인한다 (confirm_quit) */
   confirmQuit: () => Promise<void>;
   notify: (message: string, action?: { label: string; onClick: () => void }) => void;
@@ -170,12 +191,14 @@ export type QuitFlowDeps = {
  */
 export async function runQuitFlow({
   saveAll,
+  backup,
   confirmQuit,
   notify,
 }: QuitFlowDeps): Promise<boolean> {
   const quit = () => confirmQuit().catch(() => notify(msg().features.app.quitFailed));
   const saved = await saveAll().catch(() => false);
   if (saved) {
+    if (backup) await withTimeout(backup, QUIT_BACKUP_TIMEOUT_MS);
     await quit();
     return true;
   }
@@ -222,6 +245,11 @@ export function useSaveOnClose() {
       ]);
       return ok && remindersOk;
     };
+    /** 자동 백업이 켜져 있을 때만, 바뀐 내용이 있으면 종료 전에 하나 더 만든다 (DATA-05) */
+    const backupOnQuit = async () => {
+      if (!sessionStore.getState().autoBackup) return null;
+      return runQuitBackup(getStorage());
+    };
     let disposed = false;
     const unlistens: Array<() => void> = [];
     const keep = (p: Promise<() => void>) =>
@@ -231,6 +259,7 @@ export function useSaveOnClose() {
         // 닫기 이벤트 안에서 먼저 막아야 한다. 저장을 기다린 뒤에 막으면 이미 닫히는 중이다 (DATA-02)
         preventClose();
         if (await saveAll()) {
+          await withTimeout(backupOnQuit, QUIT_BACKUP_TIMEOUT_MS);
           await destroyCurrentWindow();
           return;
         }
@@ -248,6 +277,7 @@ export function useSaveOnClose() {
       onQuitRequested(() =>
         runQuitFlow({
           saveAll,
+          backup: backupOnQuit,
           confirmQuit,
           notify: (message, action) => toast.error(message, action ? { action } : undefined),
         }),
