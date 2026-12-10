@@ -1,6 +1,6 @@
 import { createPage, type Page } from "@/lib/storage";
 import { describe, expect, it } from "vitest";
-import { findBacklinks } from "./backlinks";
+import { findBacklinks, linksOf } from "./backlinks";
 
 const p = (...content: unknown[]) => ({ type: "paragraph", content });
 const t = (text: string, href?: string) => ({
@@ -84,5 +84,40 @@ describe("하위 페이지 블록 (EDIT-29)", () => {
     const links = findBacklinks({ [child.id]: child, [parent.id]: parent }, child.id);
     expect(links.map((b) => b.page.id)).toEqual([parent.id]);
     expect(links[0]!.count).toBe(1);
+  });
+});
+
+describe("같은 링크가 마크로 쪼개져도 한 번으로 센다", () => {
+  it("굵게 등으로 쪼개진 연속 링크 조각은 한 언급, 떨어진 링크는 따로 센다", () => {
+    const href = "cetusnote://page/target-1";
+    const a = page(
+      "회고",
+      [
+        p(
+          { type: "text", text: "지난 ", marks: [] },
+          { type: "text", text: "주간", marks: [{ type: "link", attrs: { href } }] },
+          {
+            type: "text",
+            text: " 회의",
+            marks: [{ type: "bold" }, { type: "link", attrs: { href } }],
+          },
+          t(" 결론, "),
+          t("다음 회의", href),
+        ),
+      ],
+      "2026-11-10",
+    );
+    const links = linksOf(a, () => undefined);
+    expect(links.get("target-1")?.count).toBe(2);
+  });
+
+  it("빈 텍스트 조각은 언급으로 세지 않는다", () => {
+    const href = "cetusnote://page/target-2";
+    const a = page(
+      "회고",
+      [p({ type: "text", text: "", marks: [{ type: "link", attrs: { href } }] })],
+      "2026-11-10",
+    );
+    expect(linksOf(a).get("target-2")).toBeUndefined();
   });
 });

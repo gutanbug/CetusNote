@@ -63,8 +63,14 @@ export function linksOf(
     const hits = new Map<string, [number, number][]>();
     const hit = (target: string, range: [number, number]) => {
       const list = hits.get(target);
-      if (list) list.push(range);
-      else hits.set(target, [range]);
+      if (!list) {
+        hits.set(target, [range]);
+        return;
+      }
+      // 다른 마크(굵게 등)로 쪼개진 같은 링크 조각은 이어 붙여 한 번으로 센다
+      const last = list[list.length - 1]!;
+      if (last[1] === range[0]) last[1] = range[1];
+      else list.push(range);
     };
     const walk = (n: Node) => {
       if (n.type === "text") {
@@ -75,7 +81,7 @@ export function linksOf(
           if (typeof href === "string" && href.startsWith(LINK_PREFIX))
             targets.add(href.slice(LINK_PREFIX.length));
         }
-        for (const t of targets) hit(t, [text.length, text.length + s.length]);
+        if (s.length) for (const t of targets) hit(t, [text.length, text.length + s.length]);
         text += s;
       } else if (n.type === "pageMention") {
         const label = `@${titleOf(String(n.attrs?.id)) || String(n.attrs?.label ?? "") || msg().features.untitled}`;
