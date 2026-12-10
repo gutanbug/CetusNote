@@ -17,6 +17,7 @@ import {
 } from "@/lib/storage";
 import { currentPlatform } from "@/lib/platform-labels";
 import { getStorage } from "@/lib/storage/default";
+import { ulid } from "@/lib/storage/ulid";
 import { ancestors, createDocument, openPage } from "./actions";
 import { askImportDestination } from "./import-destination";
 import { nextTagColor } from "./tag-colors";
@@ -114,6 +115,18 @@ function imageResolver(file: DocumentFile, pageId: string, storage: Storage): Im
   };
 }
 
+/** 내용을 못 채운 새 문서를 휴지통을 거쳐 지운다. 지우지 못하면 false (purge는 휴지통에 든 문서만 지운다) */
+async function discardPage(id: string): Promise<boolean> {
+  try {
+    pagesStore.getState().trash(id);
+    await pagesStore.getState().purge(id);
+    return true;
+  } catch (error) {
+    console.error("[import] discard failed", error);
+    return false;
+  }
+}
+
 /** 고른 파일들을 parentId 아래에 문서로 만든다 (파일 순서대로) */
 export async function importPicked(
   pick: DocumentPick,
@@ -128,10 +141,22 @@ export async function importPicked(
   const meta = metaStore.getState();
   let known = Object.keys(meta.meta?.tags ?? {}).length;
   for (const file of pick.files) {
-    // 새 문서 기본 모양(본문 폭·글꼴)을 따르고, 내용을 채운 뒤에 연다
-    const page = createDocument(parentId);
+    // 문서 id를 먼저 정하고(그림은 이 id 폴더에 쓴다), 내용을 다 변환한 뒤에야 문서를 만든다.
+    // 변환 도중 앱이 꺼지면 빈 문서가 남지 않는다 (그림 파일만 고아로 남을 수 있다)
+    const id = ulid();
+    let converted: Converted;
     try {
-      const converted = await convertDocument(file, imageResolver(file, page.id, storage), storage);
+      converted = await convertDocument(file, imageResolver(file, id, storage), storage);
+    } catch (error) {
+      failed.push({
+        name: file.name,
+        reason: error instanceof StorageError ? error.message : msg().settings.importFile.readFail,
+      });
+      continue;
+    }
+    try {
+      // 새 문서 기본 모양(본문 폭·글꼴)을 따르고, 내용을 채운 뒤에 연다
+      const page = createDocument(parentId, id);
       const latest = pagesStore.getState().pages[page.id]!;
       pagesStore.getState().update(page.id, {
         title: converted.title,
@@ -143,12 +168,13 @@ export async function importPicked(
         if (!meta.meta?.tags[tag]) meta.setTagColor(tag, nextTagColor(known++));
       made.push(page);
     } catch (error) {
-      // 만들다 만 문서는 휴지통을 거쳐 지운다(purge는 휴지통에 든 문서만 지운다)
-      pagesStore.getState().trash(page.id);
-      void pagesStore.getState().purge(page.id);
+      // 저장소에 만들어졌으면 휴지통을 거쳐 지운다. 지우지 못하면 빈 문서가 남으니 결과 요약에 함께 알린다
+      const readReason =
+        error instanceof StorageError ? error.message : msg().settings.importFile.readFail;
+      const discarded = await discardPage(id);
       failed.push({
         name: file.name,
-        reason: error instanceof StorageError ? error.message : msg().settings.importFile.readFail,
+        reason: discarded ? readReason : `${readReason} · ${msg().settings.importFile.cleanupFail}`,
       });
     }
   }

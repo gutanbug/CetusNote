@@ -18,13 +18,15 @@ import { nextTagColor } from "./tag-colors";
 import { SOFT_COLORS } from "@/components/ui/tag-chip";
 import { BUILTIN_NAMES, newFieldId, withValue } from "@/features/collection/model";
 import { cellValue, type Column } from "@/features/import/apps/csv";
-import { FIELDS_MAX } from "@/lib/storage/schema";
+import { createPage, FIELDS_MAX } from "@/lib/storage/schema";
+import { ulid } from "@/lib/storage/ulid";
 import {
   StorageError,
   type AppImportPick,
   type FieldDef,
   type FieldId,
   type Page,
+  type PageKind,
   type Storage,
 } from "@/lib/storage";
 import { getStorage } from "@/lib/storage/default";
@@ -96,7 +98,7 @@ export async function importFromApp(
   return writeImport(app, outcome, pick, choice.parentId, storage);
 }
 
-/** 항목 목록을 페이지로 만든다. 1) 모양만 만들기 2) 내용 채우기 3) 페이지 멘션 연결 4) 요약 */
+/** 항목 목록을 페이지로 만든다. 1) id와 모양 계획 2) 내용 변환 3) 스토어에 만들기 4) 멘션 연결 5) 요약 */
 export async function writeImport(
   app: ImportAppId,
   outcome: ParseOutcome,
@@ -110,93 +112,135 @@ export async function writeImport(
     reason: msg().settings.importApp.readFail,
   }));
   const byKey = new Map(outcome.nodes.map((n) => [n.key, n]));
-  const ids = new Map<string, string>();
-  const shells: { node: ImportNode; page: Page }[] = [];
 
+  // 1) 계획: 모든 항목의 id와 모양(폴더·컬렉션·문서)을 정한다. 스토어에는 아무것도 만들지 않는다
   // 묶음(컨테이너): 컬렉션 아래가 아니면 폴더(폴더는 문서 아래에도 둔다, SHELL-14). 컬렉션 아래면 문서
   const parent = parentId ? pagesStore.getState().pages[parentId] : undefined;
   const containerTitle = msg().settings.importApp.containerTitle(appLabel(app));
-  const container =
-    parent?.kind === "collection"
-      ? createDocument(parentId)
-      : pagesStore.getState().create({ kind: "folder", title: containerTitle, parentId });
-  if (container.kind !== "folder")
-    pagesStore.getState().update(container.id, { title: containerTitle });
-  const containerId = container.id;
-
-  // 1) 모양 만들기: 부모를 먼저 만든다
-  const made = new Map<string, string>();
-  /** 가져온 컬렉션: 속성 id와 열(레코드 값을 채울 때 쓴다) */
-  const collections = new Map<string, { ids: FieldId[]; columns: Column[] }>();
+  const containerKind: PageKind = parent?.kind === "collection" ? "page" : "folder";
+  const containerId = ulid();
+  const ids = new Map<string, string>();
+  const kindById = new Map<string, PageKind>();
+  /** 계획된 항목. 목록 순서는 부모가 먼저다 */
+  const plan = new Map<string, PlanItem>();
   const ensure = (node: ImportNode): string => {
-    const done = made.get(node.key);
+    const done = ids.get(node.key);
     if (done) return done;
     const parentPage = node.parentKey ? byKey.get(node.parentKey) : undefined;
-    const parentPageId = parentPage ? ensure(parentPage) : containerId;
+    const parentId = parentPage ? ensure(parentPage) : containerId;
     // 폴더·컬렉션은 컬렉션 아래가 아니면 둔다(맨 위·폴더·문서 아래). 컬렉션 아래는 문서(레코드)만
-    const parentAccepts =
-      parentPageId === containerId ? container.kind === "folder" : !isCollectionPage(parentPageId);
-    const asFolder = node.kind === "folder" && parentAccepts;
-    const asCollection = node.kind === "collection" && parentAccepts;
-    const page = asFolder
-      ? pagesStore.getState().create({ kind: "folder", title: node.title, parentId: parentPageId })
-      : asCollection
-        ? pagesStore
-            .getState()
-            .create({ kind: "collection", title: node.title, parentId: parentPageId })
-        : createDocument(parentPageId);
-    if (asCollection) collections.set(node.key, defineFields(page, node));
-    if (!asFolder) pagesStore.getState().update(page.id, { title: node.title });
-    made.set(node.key, page.id);
-    ids.set(node.key, page.id);
-    if (node.kind === "page") shells.push({ node, page: pagesStore.getState().pages[page.id]! });
-    return page.id;
+    const accepts =
+      parentId === containerId
+        ? containerKind === "folder"
+        : kindById.get(parentId) !== "collection";
+    const kind: PageKind =
+      node.kind === "folder" && accepts
+        ? "folder"
+        : node.kind === "collection" && accepts
+          ? "collection"
+          : "page";
+    const id = ulid();
+    ids.set(node.key, id);
+    kindById.set(id, kind);
+    plan.set(id, { id, node, kind, parentId });
+    return id;
   };
   for (const node of outcome.nodes) ensure(node);
 
-  // 2) 내용 채우기 (문서마다 쉬는 시간을 둬서 화면이 멈추지 않게 한다)
+  // 2) 내용 변환 (문서마다 쉬는 시간을 둬서 화면이 멈추지 않게 한다). 그림은 계획된 id 폴더에 쓴다
   const meta = metaStore.getState();
   let known = Object.keys(meta.meta?.tags ?? {}).length;
+  /** 가져온 컬렉션: 속성 id와 열(레코드 값을 채울 때 쓴다), 바뀐 컬렉션 정의 */
+  const collections = new Map<string, { ids: FieldId[]; columns: Column[] }>();
+  const collectionBase = createPage({ kind: "collection" }).collection;
+  for (const item of plan.values()) {
+    if (item.kind !== "collection") continue;
+    const planned = planFields(collectionBase, item.node);
+    collections.set(item.node.key, { ids: planned.ids, columns: planned.columns });
+    item.collection = planned.collection;
+  }
+  const bodies = new Map<string, { doc: JSONContent; title: string | null }>();
   let count = 0;
-  const created: Page[] = [];
-  for (const { node, page } of shells) {
+  for (const item of plan.values()) {
+    if (item.kind !== "page") continue;
     if (++count % 20 === 0) await new Promise((r) => setTimeout(r, 0));
     try {
       // 문서 폴더(끝에 / 포함): 그림의 상대 경로 기준
-      const stem = node.key.slice(2);
+      const stem = item.node.key.slice(2);
       const dir = stem.includes("/") ? stem.slice(0, stem.lastIndexOf("/") + 1) : "";
-      const resolve = imageResolver(page.id, dir, paths, storage, outcome.blobs);
+      const resolve = imageResolver(item.id, dir, paths, storage, outcome.blobs);
       let doc: JSONContent;
       let title: string | null = null;
-      if (node.format === "html") {
-        const converted = await htmlToDoc(node.markdown, resolve);
+      if (item.node.format === "html") {
+        const converted = await htmlToDoc(item.node.markdown, resolve);
         doc = converted.doc;
         title = converted.title;
       } else {
-        doc = await markdownToDoc(node.markdown, resolve);
+        doc = await markdownToDoc(item.node.markdown, resolve);
       }
-      doc = await writeBlobAttachments(doc, outcome.blobs, page.id, storage);
+      doc = await writeBlobAttachments(doc, outcome.blobs, item.id, storage);
       doc = remapMentions(doc, ids);
-      const latest = pagesStore.getState().pages[page.id]!;
-      pagesStore.getState().update(page.id, {
-        title: title ?? node.title,
-        props: valuesOf(node, { ...latest.props, tags: node.tags }, collections),
-        content: doc as Page["content"],
-      });
-      if (node.createdAt || node.updatedAt)
+      bodies.set(item.id, { doc, title });
+    } catch (error) {
+      const readReason =
+        error instanceof StorageError ? error.message : msg().settings.importApp.readFail;
+      failed.push({ name: item.node.title, reason: readReason });
+    }
+  }
+
+  // 3) 스토어에 만들기: 내용이 된 문서와 그 묶음만 만든다. 부모가 빠졌으면 가장 가까운 살아 있는 상위 아래에 둔다
+  const live = [...plan.values()].filter((item) => item.kind !== "page" || bodies.has(item.id));
+  const created: Page[] = [];
+  const alive = new Set<string>();
+  if (live.length) {
+    if (containerKind === "folder")
+      pagesStore
+        .getState()
+        .create({ id: containerId, kind: "folder", title: containerTitle, parentId });
+    else {
+      createDocument(parentId, containerId);
+      pagesStore.getState().update(containerId, { title: containerTitle });
+    }
+    alive.add(containerId);
+  }
+  for (const item of live) {
+    const { node, id } = item;
+    let under = item.parentId;
+    while (under !== containerId && !alive.has(under)) under = plan.get(under)!.parentId;
+    try {
+      if (item.kind === "folder") {
+        pagesStore.getState().create({ id, kind: "folder", title: node.title, parentId: under });
+      } else if (item.kind === "collection") {
         pagesStore
           .getState()
-          .restoreTimes(page.id, { createdAt: node.createdAt, updatedAt: node.updatedAt });
-      for (const tag of node.tags)
-        if (!meta.meta?.tags[tag]) meta.setTagColor(tag, nextTagColor(known++));
-      created.push(pagesStore.getState().pages[page.id]!);
+          .create({ id, kind: "collection", title: node.title, parentId: under });
+        if (item.collection) pagesStore.getState().update(id, { collection: item.collection });
+      } else {
+        const body = bodies.get(id)!;
+        createDocument(under, id);
+        const latest = pagesStore.getState().pages[id]!;
+        pagesStore.getState().update(id, {
+          title: body.title ?? node.title,
+          props: valuesOf(node, { ...latest.props, tags: node.tags }, collections),
+          content: body.doc as Page["content"],
+        });
+        if (node.createdAt || node.updatedAt)
+          pagesStore
+            .getState()
+            .restoreTimes(id, { createdAt: node.createdAt, updatedAt: node.updatedAt });
+        for (const tag of node.tags)
+          if (!meta.meta?.tags[tag]) meta.setTagColor(tag, nextTagColor(known++));
+        created.push(pagesStore.getState().pages[id]!);
+      }
+      alive.add(id);
     } catch (error) {
-      // 내용을 못 채운 문서는 휴지통을 거쳐 지운다(purge는 휴지통에 든 문서만 지운다)
-      pagesStore.getState().trash(page.id);
-      void pagesStore.getState().purge(page.id);
+      const readReason =
+        error instanceof StorageError ? error.message : msg().settings.importApp.readFail;
+      // 만들다 만 문서가 저장소에 남았으면 지운다. 지우지 못하면 빈 문서가 남으니 결과 요약에 함께 알린다
+      const discarded = item.kind === "page" ? await discardPage(id) : true;
       failed.push({
         name: node.title,
-        reason: error instanceof StorageError ? error.message : msg().settings.importApp.readFail,
+        reason: discarded ? readReason : `${readReason} · ${msg().settings.importApp.cleanupFail}`,
       });
     }
   }
@@ -204,7 +248,10 @@ export async function writeImport(
   // 펼치기·열기 · 요약
   sessionStore
     .getState()
-    .expand(...(parentId ? [parentId, ...ancestors(parentId).map((p) => p.id)] : []), containerId);
+    .expand(
+      ...(parentId ? [parentId, ...ancestors(parentId).map((p) => p.id)] : []),
+      ...(alive.has(containerId) ? [containerId] : []),
+    );
   if (created[0]) openPage(created[0].id);
   const summary = importSummary(
     created.map((p) => pagesStore.getState().pages[p.id]?.title || msg().settings.common.untitled),
@@ -216,6 +263,18 @@ export async function writeImport(
 }
 
 /** ENEX 첨부(`enex/<md5>` 경로)를 그 페이지 assets로 옮기고 경로를 바꾼다 */
+/** 내용을 못 채운 새 문서를 휴지통을 거쳐 지운다. 지우지 못하면 false (purge는 휴지통에 든 문서만 지운다) */
+async function discardPage(id: string): Promise<boolean> {
+  try {
+    pagesStore.getState().trash(id);
+    await pagesStore.getState().purge(id);
+    return true;
+  } catch (error) {
+    console.error("[import] discard failed", error);
+    return false;
+  }
+}
+
 async function writeBlobAttachments(
   node: JSONContent,
   blobs: Map<string, Uint8Array> | undefined,
@@ -230,11 +289,6 @@ async function writeBlobAttachments(
   }
   for (const child of node.content ?? []) await writeBlobAttachments(child, blobs, pageId, storage);
   return node;
-}
-
-/** 가져온 묶음에서 이 페이지가 폴더인지 */
-function isCollectionPage(id: string): boolean {
-  return pagesStore.getState().pages[id]?.kind === "collection";
 }
 
 /**
@@ -260,9 +314,25 @@ function imageResolver(
   };
 }
 
-/** 컬렉션에 가져온 속성을 붙인다(기본 속성 뒤에). 이름이 겹치면 " 2"를 붙인다 */
-function defineFields(page: Page, node: ImportNode): { ids: FieldId[]; columns: Column[] } {
-  const base = page.collection;
+type Collection = NonNullable<Page["collection"]>;
+
+/** 계획된 항목 한 개. 컬렉션이면 가져온 속성을 붙인 정의를 담는다 */
+type PlanItem = {
+  id: string;
+  node: ImportNode;
+  kind: PageKind;
+  parentId: string;
+  collection?: Collection;
+};
+
+/**
+ * 컬렉션에 가져온 속성을 붙일 정의를 만든다(기본 속성 뒤에). 이름이 겹치면 " 2"를 붙인다.
+ * 스토어에는 쓰지 않는다 — 컬렉션을 만들 때 함께 넣는다.
+ */
+function planFields(
+  base: Collection | null | undefined,
+  node: ImportNode,
+): { ids: FieldId[]; columns: Column[]; collection?: Collection } {
   const columns = (node.columns ?? []).slice(0, FIELDS_MAX);
   if (!base || !columns.length) return { ids: [], columns: [] };
   const taken = new Set<string>(base.fields.map((f) => f.id));
@@ -286,14 +356,15 @@ function defineFields(page: Page, node: ImportNode): { ids: FieldId[]; columns: 
       })),
     });
   }
-  pagesStore.getState().update(page.id, {
+  return {
+    ids,
+    columns,
     collection: {
       ...base,
       fields: [...base.fields, ...defs],
       properties: [...base.properties, ...ids.map((key) => ({ key, hidden: false, card: false }))],
     },
-  });
-  return { ids, columns };
+  };
 }
 
 /** 레코드의 CSV 칸을 속성 값으로 넣는다. 컬렉션 밖이거나 칸이 없으면 그대로 */

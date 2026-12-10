@@ -19,7 +19,8 @@ vi.mock("@/features/pages", () => ({
 vi.mock("./actions", () => ({
   ancestors: () => [],
   openPage: () => {},
-  createDocument: (parentId: string | null) => h.store.getState().create({ title: "", parentId }),
+  createDocument: (parentId: string | null, id?: string) =>
+    h.store.getState().create({ ...(id ? { id } : {}), title: "", parentId }),
 }));
 vi.mock("@/features/session", () => ({
   sessionStore: { getState: () => ({ expand: () => {} }) },
@@ -126,5 +127,32 @@ describe("다른 앱 가져오기 — 페이지 만들기 (DATA-11)", () => {
     expect(first.props.values[done.id]).toBe(true);
     const second = pages.find((p) => p.title === "둘째")!;
     expect(second.props.values[done.id]).toBeUndefined();
+  });
+
+  it("내용을 변환하는 동안에는 스토어에 문서가 없다 (DATA-11)", async () => {
+    const { writeImport } = await import("./import-apps");
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const storage = createMemoryStorage({
+      info,
+      pages: [],
+      appImportBytes: { "img/a.png": PNG },
+    });
+    const readBytes = storage.readAppImportBytes.bind(storage);
+    storage.readAppImportBytes = async (path) => {
+      await gate;
+      return readBytes(path);
+    };
+    const source = pick([["할 일.md", "# 할 일\n\n![그림](img/a.png)"]], ["img/a.png"]);
+    const outcome = parseAppExport("obsidian", source);
+    const before = Object.keys(h.store.getState().pages).length;
+    const run = writeImport("obsidian", outcome, source, null, storage);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(Object.keys(h.store.getState().pages).length).toBe(before);
+    release();
+    const made = await run;
+    expect(made.map((p) => p.title)).toEqual(["할 일"]);
+    // 묶음 폴더 한 개와 문서 한 개
+    expect(Object.keys(h.store.getState().pages).length).toBe(before + 2);
   });
 });

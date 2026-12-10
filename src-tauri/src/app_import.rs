@@ -57,10 +57,30 @@ pub struct Listing {
 struct Builder {
     listing: Listing,
     seen: HashSet<String>,
+    /// 선언된 크기의 합(항목 목록 기준)
     total: u64,
+    /// 실제로 읽은 바이트의 합(텍스트·안의 zip). 선언 크기를 속인 zip 폭탄을 막는다
+    read_total: u64,
 }
 
 impl Builder {
+    /// 실제로 읽은 바이트를 누적한다. 파일 상한(`cap`)을 넘으면 `None`(건너뛴다),
+    /// 전체 상한(`MAX_TOTAL_BYTES`)을 넘으면 오류로 중단한다
+    fn read_body<R: Read>(&mut self, r: R, cap: u64) -> Result<Option<Vec<u8>>> {
+        let budget = MAX_TOTAL_BYTES - self.read_total;
+        match read_capped(r, cap.min(budget)) {
+            Ok(bytes) => {
+                self.read_total += bytes.len() as u64;
+                Ok(Some(bytes))
+            }
+            Err(e) if e.code == "too_large" && cap > budget => {
+                Err(StorageError::new("too_large", "가져올 내용이 너무 커요"))
+            }
+            Err(e) if e.code == "too_large" => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
     /// 항목 하나를 목록에 넣는다. 안전한 경로면 정리한 경로를 돌려준다. 안 넣으면 None
     fn add(&mut self, raw: &str, size: u64, origin: Origin) -> Result<Option<String>> {
         let Some(path) = safe_path(raw) else {
@@ -258,9 +278,12 @@ pub fn list_zip(path: &Path) -> Result<Listing> {
         };
         if let Some(p) = b.add(&raw, size, origin)? {
             if is_text(&p) {
-                let text =
-                    String::from_utf8_lossy(&read_capped(&mut f, MAX_TEXT_BYTES)?).into_owned();
-                b.listing.texts.push((p, text));
+                let bytes = b
+                    .read_body(&mut f, MAX_TEXT_BYTES)?
+                    .ok_or_else(|| StorageError::new("too_large", "파일이 너무 커요"))?;
+                b.listing
+                    .texts
+                    .push((p, String::from_utf8_lossy(&bytes).into_owned()));
             }
         }
     }
@@ -273,8 +296,8 @@ pub fn list_zip(path: &Path) -> Result<Listing> {
             b.listing.skipped.push(outer);
             continue;
         }
-        let bytes = read_capped(zip.by_name(&name).map_err(zip_err)?, MAX_ZIP_BYTES);
-        let Ok(bytes) = bytes else {
+        // 안의 zip 전체를 메모리에 올리므로 읽은 바이트를 전체 상한에 넣는다
+        let Some(bytes) = b.read_body(zip.by_name(&name).map_err(zip_err)?, MAX_ZIP_BYTES)? else {
             b.listing.skipped.push(outer);
             continue;
         };
@@ -299,9 +322,12 @@ pub fn list_zip(path: &Path) -> Result<Listing> {
             };
             if let Some(p) = b.add(&raw, size, origin)? {
                 if is_text(&p) {
-                    let text =
-                        String::from_utf8_lossy(&read_capped(&mut f, MAX_TEXT_BYTES)?).into_owned();
-                    b.listing.texts.push((p, text));
+                    let bytes = b
+                        .read_body(&mut f, MAX_TEXT_BYTES)?
+                        .ok_or_else(|| StorageError::new("too_large", "파일이 너무 커요"))?;
+                    b.listing
+                        .texts
+                        .push((p, String::from_utf8_lossy(&bytes).into_owned()));
                 }
             }
         }
@@ -459,6 +485,27 @@ mod tests {
             .unwrap();
         assert_eq!(read_entry(&source, img).unwrap(), vec![1, 2, 3]);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn read_total_counts_real_bytes_not_declared_sizes() {
+        let mut b = Builder {
+            read_total: MAX_TOTAL_BYTES - 4,
+            ..Default::default()
+        };
+        // 전체 상한에 걸리면 오류로 중단한다
+        let err = b
+            .read_body(Cursor::new(b"12345"), MAX_TEXT_BYTES)
+            .unwrap_err();
+        assert_eq!(err.code, "too_large");
+        // 남은 만큼은 읽고 누적한다
+        let got = b.read_body(Cursor::new(b"1234"), MAX_TEXT_BYTES).unwrap();
+        assert_eq!(got.as_deref(), Some(&b"1234"[..]));
+        assert_eq!(b.read_total, MAX_TOTAL_BYTES);
+        // 파일 상한을 넘으면 건너뛸 뿐 중단하지 않는다
+        let mut c = Builder::default();
+        assert!(c.read_body(Cursor::new(b"123456"), 3).unwrap().is_none());
+        assert_eq!(c.read_total, 0);
     }
 
     #[test]

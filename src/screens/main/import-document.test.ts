@@ -2,7 +2,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Storage } from "@/lib/storage";
 import { toast } from "@/components/ui/toast";
 import { pagesStore } from "@/features/pages";
-import { importDocuments } from "./import-document";
+import { msg } from "@/lib/i18n";
+import { markdownToDoc } from "@/components/editor/markdown-import";
+import { importDocuments, importPicked } from "./import-document";
 import {
   answerImportDestination,
   cancelImportDestination,
@@ -94,5 +96,83 @@ describe("문서 가져오기 목적지 (DATA-08)", () => {
     const made = await run;
     expect(made).toHaveLength(2);
     expect(made.every((p) => p.parentId === null)).toBe(true);
+  });
+});
+
+describe("문서 가져오기 변환이 끝나기 전에는 문서를 만들지 않는다 (DATA-08)", () => {
+  beforeEach(() => {
+    vi.mocked(toast).mockClear();
+    cancelImportDestination();
+  });
+
+  const oneFile = {
+    files: [{ id: "0", name: "a", ext: "md", dir: "", text: "# 가" }],
+    skipped: [],
+  };
+  const pageCount = () => Object.keys(pagesStore.getState().pages).length;
+
+  it("변환이 도는 동안에는 스토어에 문서가 없다", async () => {
+    const before = pageCount();
+    let finish!: () => void;
+    const gate = new Promise<void>((resolve) => (finish = resolve));
+    vi.mocked(markdownToDoc).mockImplementationOnce(async () => {
+      await gate;
+      return { type: "doc", content: [] };
+    });
+    const run = importPicked(
+      oneFile,
+      null,
+      storageWith(async () => null),
+    );
+    await new Promise((r) => setTimeout(r, 0));
+    expect(pageCount()).toBe(before);
+    finish();
+    const made = await run;
+    expect(made).toHaveLength(1);
+    expect(pageCount()).toBe(before + 1);
+  });
+
+  it("변환이 실패하면 문서가 생기지도, 지우기를 시도하지도 않는다", async () => {
+    const before = pageCount();
+    const realPurge = pagesStore.getState().purge;
+    const purge = vi.fn(async () => {});
+    pagesStore.setState({ purge });
+    try {
+      vi.mocked(markdownToDoc).mockRejectedValueOnce(new Error("boom"));
+      const made = await importPicked(
+        oneFile,
+        null,
+        storageWith(async () => null),
+      );
+      expect(made).toEqual([]);
+      expect(pageCount()).toBe(before);
+      expect(purge).not.toHaveBeenCalled();
+      const options = vi.mocked(toast).mock.calls[0]?.[1] as { description?: string } | undefined;
+      expect(options?.description).toContain(msg().settings.importFile.readFail);
+      expect(options?.description).not.toContain(msg().settings.importFile.cleanupFail);
+    } finally {
+      pagesStore.setState({ purge: realPurge });
+    }
+  });
+
+  it("성공하면 그림 경로가 새 문서 id를 가리킨다", async () => {
+    const importDocumentImage = vi.fn(async (pageId: string) => `assets/${pageId}/img-1.png`);
+    const storage = { pickDocuments: async () => null, importDocumentImage } as unknown as Storage;
+    vi.mocked(markdownToDoc).mockImplementationOnce(async (_text, resolve) => {
+      const src = await resolve!("pic.png");
+      return { type: "doc", content: [{ type: "image", attrs: { src } }] };
+    });
+    const made = await importPicked(
+      { files: [{ id: "0", name: "a", ext: "md", dir: "docs/", text: "# 그림" }], skipped: [] },
+      null,
+      storage,
+    );
+    expect(made).toHaveLength(1);
+    const id = made[0]!.id;
+    expect(importDocumentImage).toHaveBeenCalledWith(id, "docs/", "pic.png");
+    const stored = pagesStore.getState().pages[id]!.content as unknown as {
+      content: { attrs: { src: string } }[];
+    };
+    expect(stored.content[0]!.attrs.src).toBe(`assets/${id}/img-1.png`);
   });
 });
