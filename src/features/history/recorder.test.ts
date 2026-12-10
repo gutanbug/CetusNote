@@ -318,3 +318,54 @@ describe("fingerprint · 임베드와 코드 보기 (EDIT-46, embeds §4)", () =
     );
   });
 });
+
+describe("예약 스냅샷 — 쓰기가 끝난 내용과 워크스페이스 세대 (DATA-03, DATA-09)", () => {
+  function setupGen(initial: Page) {
+    const timers = fakeClock();
+    const store = fakeStorage();
+    const gen = { n: 1 };
+    let current = initial;
+    const rec = createHistoryRecorder({
+      storage: store.storage,
+      latest: (id) => (id === current.id ? current : undefined),
+      clock: timers.clock,
+      generation: () => gen.n,
+    });
+    return {
+      rec,
+      timers,
+      saved: store.saved,
+      gen,
+      set(next: Page) {
+        current = next;
+      },
+    };
+  }
+
+  it("예약한 뒤 워크스페이스가 바뀌면 예약 스냅샷을 옛 폴더에 남기지 않는다", async () => {
+    const s = setupGen(mk());
+    s.rec.observe(mk());
+    await tick();
+    s.set(withText("예약"));
+    s.rec.observe(withText("예약"));
+    expect(s.timers.pending()).toBe(1);
+    s.gen.n = 2;
+    s.timers.advance(SNAPSHOT_INTERVAL_MS);
+    await tick();
+    expect(s.saved).toHaveLength(1);
+  });
+
+  it("예약 스냅샷은 마지막으로 쓴 내용을 남기고, 아직 쓰지 않은 편집은 담지 않는다", async () => {
+    const s = setupGen(mk());
+    s.rec.observe(mk());
+    await tick();
+    s.set(withText("쓴 내용"));
+    s.rec.observe(withText("쓴 내용"));
+    // 이후 편집은 아직 파일에 가지 않았다 (observe 호출 없음)
+    s.set(withText("아직 안 쓴 편집"));
+    s.timers.advance(SNAPSHOT_INTERVAL_MS);
+    await tick();
+    expect(s.saved).toHaveLength(2);
+    expect(s.saved[1].content).toEqual(withText("쓴 내용").content);
+  });
+});

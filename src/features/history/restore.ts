@@ -44,8 +44,6 @@ export async function restoreVersion(
   const current = deps.pages.getState().pages[pageId];
   if (!current || current.kind !== "page" || current.trashedAt)
     return { ok: false, reason: "missing" };
-  // 지금 내용을 먼저 남긴다. 실패하면 되돌리지 않는다(지금 내용이 사라지지 않게)
-  if (!(await deps.history.snapshot(current))) return { ok: false, reason: "snapshot" };
 
   let old: Page;
   try {
@@ -53,8 +51,11 @@ export async function restoreVersion(
   } catch {
     return { ok: false, reason: "read" };
   }
-  // 기다리는 사이 바뀐 내용까지 실행 취소가 되살리도록 지금 값을 다시 읽는다
-  const before = pick(deps.pages.getState().pages[pageId] ?? current);
+  // 읽는 사이 입력한 글이 빠지지 않도록, 덮어쓰기 직전의 최신 내용을 남긴다. 실패하면 되돌리지 않는다
+  const latest = deps.pages.getState().pages[pageId] ?? current;
+  if (!(await deps.history.snapshot(latest))) return { ok: false, reason: "snapshot" };
+  // 실행 취소가 되살릴 값도 같은 최신 내용이다
+  const before = pick(deps.pages.getState().pages[pageId] ?? latest);
   if (!(await apply(deps, pageId, pick(old)))) return { ok: false, reason: "save" };
   return {
     ok: true,

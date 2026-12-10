@@ -110,3 +110,26 @@ describe("restoreVersion", () => {
     history.cancel(page.id);
   });
 });
+
+describe("restoreVersion — 읽는 사이 입력한 글 (DATA-09)", () => {
+  it("버전을 읽는 사이 입력한 글도 지금 내용 버전에 남는다", async () => {
+    const { page, storage, pages, history } = await setup();
+    expect(await history.snapshot(page)).toBe(true);
+    const first = (await storage.listVersions(page.id))[0];
+    const original = storage.readVersion.bind(storage);
+    vi.spyOn(storage, "readVersion").mockImplementationOnce(async (pid, vid) => {
+      pages.getState().update(page.id, { content: doc("읽는 중 입력") });
+      await pages.getState().flushPage(page.id);
+      return original(pid, vid);
+    });
+    const outcome = await restoreVersion(
+      { storage, pages, history, onContentChanged: vi.fn() },
+      page.id,
+      first.id,
+    );
+    expect(outcome.ok).toBe(true);
+    const versions = await storage.listVersions(page.id);
+    const bodies = await Promise.all(versions.map((v) => storage.readVersion(page.id, v.id)));
+    expect(bodies.map((b) => b.content)).toContainEqual(doc("읽는 중 입력"));
+  });
+});

@@ -126,6 +126,18 @@ export function createUpdaterStore({ updater, flush, now = Date.now }: UpdaterDe
         errorStep: null,
         error: null,
       });
+      // 설치 전에 남은 저장을 먼저 끝낸다. 저장하지 못했으면 내려받지도 설치하지도 않는다
+      const savedFirst = await flush().catch(() => false);
+      if (!savedFirst) {
+        set({
+          status: "error",
+          errorStep: "install",
+          progress: null,
+          finishing: false,
+          error: msg().features.updater.saveBeforeRestart,
+        });
+        return;
+      }
       // 마지막 확인 뒤에 더 새 버전이 나왔을 수 있다(확인은 하루에 한 번). 내려받기 직전에 다시 확인해
       // 지금 가장 새 버전을 받는다 — 어느 버전에서든 한 번에 최신으로 간다. 확인이 실패하면 찾아 둔 업데이트로 진행한다
       try {

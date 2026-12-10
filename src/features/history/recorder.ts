@@ -1,4 +1,5 @@
 import type { Page, Storage } from "@/lib/storage";
+import { currentWorkspaceGeneration } from "@/features/workspace/generation";
 
 /** 자동 스냅샷 간격 (DATA-09): 페이지마다 최대 10분에 한 번 */
 export const SNAPSHOT_INTERVAL_MS = 10 * 60 * 1000;
@@ -71,6 +72,8 @@ type Track = {
   timer: unknown;
   /** 한 페이지의 스냅샷은 차례로 — 같은 내용이면 뒤의 것은 건너뛴다 */
   chain: Promise<boolean>;
+  /** 마지막으로 파일에 쓴 내용 (observe로 받은 것). 예약 스냅샷은 이것만 남긴다 */
+  written: Page | null;
 };
 
 /** 스냅샷 정책 (DATA-09). 페이지 파일을 쓸 때마다 observe를 부른다 */
@@ -79,18 +82,27 @@ export function createHistoryRecorder({
   latest,
   clock = systemClock,
   intervalMs = SNAPSHOT_INTERVAL_MS,
+  generation = currentWorkspaceGeneration,
 }: {
   storage: Pick<Storage, "saveVersion">;
-  /** 지금 메모리의 페이지 (예약된 스냅샷이 마지막 내용을 읽는다) */
+  /** 지금 메모리의 페이지. 예약된 스냅샷은 이 페이지가 아직 있는지만 본다 (내용은 쓴 것을 쓴다) */
   latest: (pageId: string) => Page | undefined;
   clock?: HistoryClock;
   intervalMs?: number;
+  /** 워크스페이스 세대 (DATA-03). 예약 시점과 기록 시점의 세대가 다르면 남기지 않는다 */
+  generation?: () => number;
 }): HistoryRecorder {
   const tracks = new Map<string, Track>();
   const track = (id: string): Track => {
     let t = tracks.get(id);
     if (!t) {
-      t = { hash: null, at: null, timer: undefined, chain: Promise.resolve(true) };
+      t = {
+        hash: null,
+        at: null,
+        timer: undefined,
+        chain: Promise.resolve(true),
+        written: null,
+      };
       tracks.set(id, t);
     }
     return t;
@@ -104,7 +116,10 @@ export function createHistoryRecorder({
 
   const take = (id: string, page: Page, fp: string): Promise<boolean> => {
     const t = track(id);
+    // 요청한 시점의 워크스페이스에 남긴다. 기다리는 사이 워크스페이스가 바뀌었으면 옛 폴더에 쓰지 않는다
+    const gen = generation();
     t.chain = t.chain.then(async () => {
+      if (gen !== generation()) return false;
       if (fp === t.hash) return true;
       try {
         await storage.saveVersion(page);
@@ -124,6 +139,8 @@ export function createHistoryRecorder({
     observe(page) {
       if (!eligible(page) || page.trashedAt) return;
       const t = track(page.id);
+      // 방금 쓴 내용이다 — 예약 시각에 이 내용을 남긴다
+      t.written = page;
       const fp = fingerprint(page);
       if (fp === t.hash) return;
       const now = clock.now();
@@ -132,11 +149,14 @@ export function createHistoryRecorder({
         return;
       }
       if (t.timer === undefined) {
+        const gen = generation();
         t.timer = clock.setTimeout(
           () => {
             t.timer = undefined;
-            const cur = latest(page.id);
-            if (cur && eligible(cur) && !cur.trashedAt) void take(page.id, cur, fingerprint(cur));
+            // 예약한 뒤 워크스페이스가 바뀌었으면 옛 워크스페이스의 내용이므로 버린다
+            if (gen !== generation() || !latest(page.id)) return;
+            const w = t.written;
+            if (w && eligible(w) && !w.trashedAt) void take(page.id, w, fingerprint(w));
           },
           t.at + intervalMs - now,
         );

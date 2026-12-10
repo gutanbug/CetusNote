@@ -6,15 +6,28 @@ import { createSaveQueue } from "./save-queue";
 const page = (id: string) => ({ id }) as unknown as Page;
 
 describe("워크스페이스가 바뀐 뒤 도착한 쓰기 (DATA-03)", () => {
-  it("stale_workspace는 다시 쓰지 않고 한 번만 시도한 뒤 오류로 남긴다", async () => {
+  it("stale_workspace는 다시 쓰지 않고 한 번만 시도한 뒤 버리되, 오류는 다시 시도할 때까지 보인다", async () => {
     const write = vi.fn().mockRejectedValue(new StorageError("stale_workspace", "x"));
     const q = createSaveQueue({ write, delay: 0 });
     q.schedule(page("p1"));
     await vi.waitFor(() => expect(q.state).toBe("error"));
-    // 버려진 내용도 오류 상태로 남으므로 아직 저장되지 않은 것으로 본다 (DATA-02)
-    expect(q.hasUnsaved).toBe(true);
-    expect(await q.flush()).toBe(false);
+    // 버린 내용은 대기·실패 목록에 없다: 영구 삭제·flush를 막지 않는다
+    expect(q.hasUnsaved).toBe(false);
+    expect(await q.flush()).toBe(true);
     expect(write).toHaveBeenCalledTimes(1);
+    expect(await q.retry()).toBe(true);
+    expect(q.state).toBe("saved");
+  });
+
+  it("세대가 바뀐 뒤 버린 내용은 영구 삭제 전 flush를 막지 않는다", async () => {
+    let gen = 1;
+    const write = vi.fn().mockResolvedValue(undefined);
+    const q = createSaveQueue({ write, delay: 0, generation: () => gen });
+    q.schedule(page("p1"));
+    gen = 2;
+    await vi.waitFor(() => expect(q.state).toBe("error"));
+    expect(await q.flushPage("p1")).toBe(true);
+    expect(write).not.toHaveBeenCalled();
   });
 
   it("일반 오류는 내용을 들고 있다가 다시 쓴다", async () => {

@@ -69,7 +69,7 @@ describe("업데이트 상태 전이 (SYS-07)", () => {
     await store.getState().install();
     unsub();
     expect(seen).toEqual([null, 50, 100]);
-    expect(flush).toHaveBeenCalledTimes(1);
+    expect(flush).toHaveBeenCalledTimes(2);
     expect(updater.relaunched).toBe(true);
   });
 
@@ -185,5 +185,29 @@ describe("자동 확인 (SYS-07)", () => {
     auto.run();
     await vi.waitFor(() => expect(store.getState().status).toBe("available"));
     expect(notify).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("설치 전 저장 (SYS-07)", () => {
+  it("저장하지 못하면 내려받지도 설치하지도 않는다", async () => {
+    const { store, updater } = make({ latest: NEW }, async () => false);
+    await store.getState().check();
+    const spy = vi.spyOn(updater, "downloadAndInstall");
+    await store.getState().install();
+    expect(spy).not.toHaveBeenCalled();
+    expect(updater.relaunched).toBe(false);
+    expect(store.getState()).toMatchObject({
+      status: "error",
+      errorStep: "install",
+      error: msg().features.updater.saveBeforeRestart,
+    });
+  });
+
+  it("설치 전과 설치 뒤, 두 번 저장한다", async () => {
+    const flush = vi.fn(async () => true);
+    const { store } = make({ latest: NEW }, flush);
+    await store.getState().check();
+    await store.getState().install();
+    expect(flush).toHaveBeenCalledTimes(2);
   });
 });

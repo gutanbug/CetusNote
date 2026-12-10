@@ -43,18 +43,27 @@ export function createSaveQueue({
   /** 대기 중인 내용을 만든 워크스페이스 세대 */
   const gens = new Map<string, number>();
   let lastError: unknown = null;
+  /** 세대가 달라 버린 편집이 있다 — 사용자가 다시 시도하거나 워크스페이스를 새로 읽을 때까지 오류로 둔다 */
+  let staleError = false;
   let state: SaveState = "saved";
 
   const update = () => {
-    const next: SaveState = failed.size
-      ? "error"
-      : pending.size || running.size
-        ? "saving"
-        : "saved";
+    const next: SaveState =
+      failed.size || staleError ? "error" : pending.size || running.size ? "saving" : "saved";
     if (next !== state) {
       state = next;
       onStateChange?.(state, next === "error" ? lastError : null);
     }
+  };
+
+  /**
+   * 세대가 다른 내용을 버린다. 대기·실패 목록에는 남기지 않아 flush·영구 삭제를 막지 않는다.
+   * 오류 표시는 사용자가 「다시 시도」를 누르거나 워크스페이스를 새로 읽을 때까지 남긴다(버린 편집을 알리기 위해).
+   */
+  const dropStale = (e: unknown) => {
+    staleError = true;
+    lastError = e;
+    update();
   };
 
   /** 저장 실패 뒤 자동 재시도 간격(2초, 5초, 15초). 그 뒤에는 창 포커스나 「다시 시도」를 기다린다 */
@@ -86,9 +95,10 @@ export function createSaveQueue({
       const gen = gens.get(id);
       gens.delete(id);
       if (gen !== generation()) {
-        // 다른 워크스페이스의 내용이다. 현재 폴더에 쓰면 안 되므로 버리고 알린다
-        failed.add(id);
-        lastError = new StaleWriteError();
+        // 다른 워크스페이스의 내용이다. 현재 폴더에 쓰면 안 되므로 버린다. 실패 목록에 남기지 않아
+        // retry·flush·영구 삭제가 막히지 않는다. 상태 표시만 한 번 알린다
+        failed.delete(id);
+        dropStale(new StaleWriteError());
         return;
       }
       try {
@@ -96,9 +106,9 @@ export function createSaveQueue({
         failed.delete(id);
       } catch (e) {
         if (e instanceof StorageError && e.code === "stale_workspace") {
-          // 워크스페이스를 바꾼 뒤 도착한 옛 폴더의 쓰기(Rust가 거절). 다시 쓰면 안 되므로 버리고 오류로 남긴다
-          failed.add(id);
-          lastError = e;
+          // 워크스페이스를 바꾼 뒤 도착한 옛 폴더의 쓰기(Rust가 거절). 다시 쓰면 안 되므로 버리고 상태만 알린다
+          failed.delete(id);
+          dropStale(e);
           return;
         }
         // 그동안 더 새 내용이 들어왔으면 그것을 남기고, 아니면 실패한 내용을 되돌려 둔다
@@ -157,7 +167,11 @@ export function createSaveQueue({
     },
     flush,
     /** 실패한 저장을 다시 시도 (SH-SaveStatus의 “다시 시도”) */
-    retry: flush,
+    retry: () => {
+      staleError = false;
+      update();
+      return flush();
+    },
     /** 아직 기다리는 내용을 버린다 (영구 삭제 직전) */
     discard(id: string) {
       clearTimer(id);
@@ -172,6 +186,7 @@ export function createSaveQueue({
       pending.clear();
       gens.clear();
       failed.clear();
+      staleError = false;
       cancelRetry();
       update();
     },
