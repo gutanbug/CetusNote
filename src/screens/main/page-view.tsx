@@ -2,6 +2,7 @@ import { enterPage, leavePage } from "./page-leave";
 import type { Editor } from "@tiptap/core";
 import { usePageIconProps } from "./page-icon-props";
 import { NoteEditor } from "@/components/editor/note-editor";
+import { appendEndParagraph } from "@/components/editor/trailing-paragraph";
 import { Backlinks, type BacklinkItem } from "@/components/page/backlinks";
 import { EmptyStart } from "@/components/page/empty-start";
 import { PageHeader } from "@/components/page/page-header";
@@ -186,6 +187,14 @@ export function PageView({ page }: { page: Page }) {
     const sel = editor.state.selection;
     editor.commands.focus(sel.empty && sel.$from.parent.inlineContent ? null : "start");
   };
+  // 본문 아래 빈 곳을 누르면 끝에 캐럿 — 표·목록으로 끝나면 그때 빈 문단을 붙인다(열기만 해서는 붙이지 않는다, DATA-01)
+  const onArticleMouseDown = (e: React.MouseEvent<HTMLElement>) => {
+    if (e.button !== 0 || e.target !== e.currentTarget || !findEditor) return;
+    const body = e.currentTarget.lastElementChild;
+    if (body && e.clientY < body.getBoundingClientRect().bottom) return;
+    e.preventDefault();
+    appendEndParagraph(findEditor);
+  };
   const { allTags, tags } = usePageTags(page);
   // 읽던 위치 (PAGE-15): 스크롤과 캐럿을 기억하고, 열 때 되돌린다(새 페이지·검색 결과 열기는 맨 위)
   usePagePosition({
@@ -297,7 +306,7 @@ export function PageView({ page }: { page: Page }) {
           onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 0)}
         >
           {/* 페이지 머리는 커버를 꽉 채우려고 본문 폭·여백을 스스로 잡는다. 에디터만 같은 폭으로 감싼다 */}
-          <article className="@container relative pb-[30vh]">
+          <article className="@container relative pb-[30vh]" onMouseDown={onArticleMouseDown}>
             {/* 고래자리는 제목 줄 오른쪽 여백에 둔다(concept.md §3). 커버 아래라 겹치지 않고, 여백이 모자라거나 전체 폭이면 숨긴다 */}
             <PageHeader
               aside={wide ? undefined : <SkyMark className="hidden @6xl:block" />}

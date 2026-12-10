@@ -15,6 +15,7 @@ import Typography from "@tiptap/extension-typography";
 import { Placeholder } from "@tiptap/extensions";
 import StarterKit from "@tiptap/starter-kit";
 import { BlockKeys } from "./block-keys";
+import { TrailingParagraph } from "./trailing-paragraph";
 import { Callout } from "./callout";
 import { TableOfContents } from "./table-of-contents";
 import { CodeBlock } from "./code-block";
@@ -141,6 +142,8 @@ export function createExtensions({
     CopyAsTextExtension.configure({ serialize: copyAsText ?? null }),
     StarterKit.configure({
       codeBlock: false,
+      // 끝 문단은 열기만 해서는 붙이지 않는다 — trailing-paragraph.ts (DATA-01)
+      trailingNode: false,
       heading: { levels: [1, 2, 3] },
       // 블록을 끌 때 놓일 자리 (프로토타입 .block[data-dropline]: accent 2px)
       dropcursor: { color: "var(--accent)", width: 2, class: "sn-dropcursor" },
@@ -151,6 +154,7 @@ export function createExtensions({
         HTMLAttributes: { rel: "noopener noreferrer nofollow", target: null },
       },
     }),
+    TrailingParagraph,
     Placeholder.configure({
       includeChildren: true,
       placeholder: ({ node }) => {

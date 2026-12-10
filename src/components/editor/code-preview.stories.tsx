@@ -165,7 +165,8 @@ export const ChartInteractive: Story = {
 
 /** 입력하면 그려지고, 틀리면 한 줄 오류와 함께 마지막 그림이 남고, 보기 버튼으로 바꾼다 */
 export const Interactive: Story = {
-  args: { content: block("mermaid", "split", FIRST) },
+  // 뒤에 문단을 둔다 — 블록 하나뿐인 문서에서 글자를 모두 지우면 Tiptap이 문서를 비운다(clearDocument)
+  args: { content: `${block("mermaid", "split", FIRST)}<p></p>` },
   play: async ({ canvasElement }) => {
     const editor = getEditor(canvasElement);
     const code = canvasElement.querySelector<HTMLElement>(".sn-codeblock pre code")!;
