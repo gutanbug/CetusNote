@@ -135,8 +135,9 @@ fn list_path(app: &AppHandle) -> Result<PathBuf> {
 pub fn read_list_from(path: &Path) -> Result<Vec<AiProvider>> {
     match std::fs::read(path) {
         Ok(bytes) => {
-            let file: ListFile = serde_json::from_slice(&bytes)
-                .map_err(|e| StorageError::new("io", format!("AI 제공자 목록을 읽지 못했어요: {e}")))?;
+            let file: ListFile = serde_json::from_slice(&bytes).map_err(|e| {
+                StorageError::new("io", format!("AI 제공자 목록을 읽지 못했어요: {e}"))
+            })?;
             Ok(file.providers)
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
@@ -247,7 +248,10 @@ fn new_id() -> Result<String> {
 // 저장 · 확인 · 삭제
 // ---------------------------------------------------------------------------
 
-fn save(app: &AppHandle, input: &AiProviderInput) -> Result<std::result::Result<AiProvider, Reason>> {
+fn save(
+    app: &AppHandle,
+    input: &AiProviderInput,
+) -> Result<std::result::Result<AiProvider, Reason>> {
     let label = input.label.trim();
     if label.is_empty() || label.chars().count() > LABEL_MAX {
         return Ok(Err(Reason::Invalid));
@@ -259,7 +263,11 @@ fn save(app: &AppHandle, input: &AiProviderInput) -> Result<std::result::Result<
         },
         _ => None,
     };
-    let typed = input.api_key.as_deref().map(str::trim).filter(|k| !k.is_empty());
+    let typed = input
+        .api_key
+        .as_deref()
+        .map(str::trim)
+        .filter(|k| !k.is_empty());
 
     let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let path = list_path(app)?;
@@ -286,12 +294,15 @@ fn save(app: &AppHandle, input: &AiProviderInput) -> Result<std::result::Result<
         None => new_id()?,
     };
     let previous = index.map(|i| list[i].clone());
+    // 키체인을 바꾸기 전 값. 목록 쓰기가 실패하면 이 값으로 되돌린다
+    let account_name = account(&id);
+    let prev_key = match typed {
+        Some(_) => token_get(app, &account_name)?,
+        None => None,
+    };
     let (has_key, last4_value, last_tested) = match typed {
-        // 새 키가 들어왔을 때만 키체인을 바꾸고, 끝 4자리와 확인 기록을 새로 쓴다
-        Some(key) => {
-            token_set(app, &account(&id), key)?;
-            (true, last4(key), None)
-        }
+        // 새 키가 들어왔을 때만 키체인을 바꾸고(아래), 끝 4자리와 확인 기록을 새로 쓴다
+        Some(key) => (true, last4(key), None),
         None => match &previous {
             Some(p) => (p.has_key, p.last4.clone(), p.last_tested.clone()),
             None => (false, String::new(), None),
@@ -310,7 +321,15 @@ fn save(app: &AppHandle, input: &AiProviderInput) -> Result<std::result::Result<
         Some(i) => list[i] = provider.clone(),
         None => list.push(provider.clone()),
     }
-    write_list_to(&path, &list)?;
+    match typed {
+        Some(key) => keychain_then_list(
+            prev_key,
+            Some(key),
+            |v| keychain_set(app, &account_name, v),
+            || write_list_to(&path, &list),
+        )?,
+        None => write_list_to(&path, &list)?,
+    }
     Ok(Ok(provider))
 }
 
@@ -385,10 +404,44 @@ fn remove(app: &AppHandle, id: &str) -> Result<()> {
     let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let path = list_path(app)?;
     let mut list = read_list_from(&path)?;
-    // 키를 먼저 지운다. 목록만 지우면 보이지 않는 키가 남지 않는다
-    token_delete(app, &account(id))?;
+    let account_name = account(id);
+    let prev_key = token_get(app, &account_name)?;
     list.retain(|p| p.id != id);
-    write_list_to(&path, &list)
+    // 키를 먼저 지운다. 목록 쓰기가 실패하면 키를 되돌린다
+    keychain_then_list(
+        prev_key,
+        None,
+        |v| keychain_set(app, &account_name, v),
+        || write_list_to(&path, &list),
+    )
+}
+
+/// 키체인 값 하나를 쓴다. `None`이면 지운다
+fn keychain_set(app: &AppHandle, account_name: &str, key: Option<&str>) -> Result<()> {
+    match key {
+        Some(k) => token_set(app, account_name, k),
+        None => token_delete(app, account_name),
+    }
+}
+
+/// 키체인을 `next`로 바꾸고 목록을 쓴다. 목록 쓰기가 실패하면 키체인을 `prev`로 되돌려
+/// 목록과 키체인이 어긋나지 않게 한다. 되돌리기가 실패해도 처음 오류를 알린다.
+fn keychain_then_list<S, W>(
+    prev: Option<String>,
+    next: Option<&str>,
+    mut set_key: S,
+    write_list: W,
+) -> Result<()>
+where
+    S: FnMut(Option<&str>) -> Result<()>,
+    W: FnOnce() -> Result<()>,
+{
+    set_key(next)?;
+    if let Err(e) = write_list() {
+        let _ = set_key(prev.as_deref());
+        return Err(e);
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -532,6 +585,54 @@ mod tests {
         assert!(!raw.contains("apiKey"));
         assert!(!raw.contains("sk-"));
         assert!(!dir.path().join(format!("{LIST_FILE}.tmp")).exists());
+    }
+
+    #[test]
+    fn keychain_rolls_back_when_list_write_fails() {
+        let mut calls: Vec<Option<String>> = Vec::new();
+        let r = keychain_then_list(
+            Some("old".into()),
+            Some("new"),
+            |v| {
+                calls.push(v.map(str::to_owned));
+                Ok(())
+            },
+            || Err(StorageError::new("io", "disk full")),
+        );
+        assert!(r.is_err());
+        assert_eq!(calls, vec![Some("new".to_owned()), Some("old".to_owned())]);
+    }
+
+    #[test]
+    fn keychain_removes_new_key_when_provider_was_new() {
+        let mut calls: Vec<Option<String>> = Vec::new();
+        let r = keychain_then_list(
+            None,
+            Some("new"),
+            |v| {
+                calls.push(v.map(str::to_owned));
+                Ok(())
+            },
+            || Err(StorageError::new("io", "disk full")),
+        );
+        assert!(r.is_err());
+        assert_eq!(calls, vec![Some("new".to_owned()), None]);
+    }
+
+    #[test]
+    fn keychain_keeps_new_key_when_list_write_succeeds() {
+        let mut calls: Vec<Option<String>> = Vec::new();
+        let r = keychain_then_list(
+            Some("old".into()),
+            None,
+            |v| {
+                calls.push(v.map(str::to_owned));
+                Ok(())
+            },
+            || Ok(()),
+        );
+        assert!(r.is_ok());
+        assert_eq!(calls, vec![None]);
     }
 
     #[test]
