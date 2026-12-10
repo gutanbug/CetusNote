@@ -130,6 +130,7 @@ export const screens = {
     exportedSkipped: (name: string, skipped: number) =>
       `“${name}” 파일로 내보냈어요. 이미지 ${skipped}개는 빼고 내보냈어요.`,
     exportFail: "내보내지 못했어요. 다른 위치를 골라 보세요.",
+    purgeFail: "일부 페이지를 지우지 못했어요. 남은 페이지는 휴지통에 그대로 있어요.",
     csvView: (name: string, records: number) =>
       `“${name}” 파일로 내보냈어요. 지금 보기의 레코드 ${records}개를 담았어요.`,
     csvAll: (name: string, records: number) =>
@@ -318,6 +319,11 @@ export const screens = {
       label: "폴더 이름",
       placeholder: "이름 없는 폴더",
     },
+    executable: {
+      title: "이 파일은 프로그램으로 실행될 수 있어요",
+      description: "믿을 수 있는 파일일 때만 실행하세요. 폴더에서 보기는 파일을 실행하지 않아요.",
+      open: "그래도 실행",
+    },
     unsaved: {
       title: "저장하지 못한 변경이 있어요",
       description:
@@ -428,6 +434,10 @@ export const screens = {
     },
   },
   tabs: { home: "홈" },
+  fileDrop: {
+    title: "놓으면 새 탭으로 열어요",
+    hint: "문서·코드·표·그림·파일을 각각 새 페이지로 열어요",
+  },
   mainScreen: {
     noPageTitle: "열린 페이지가 없어요",
     hintExpanded: "사이드바에서 페이지를 고르거나 새로 만들어 보세요.",

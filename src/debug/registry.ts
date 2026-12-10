@@ -129,6 +129,7 @@ export const registry = {
   "OV-Outline": { layer: "L2", name: "목차", status: "audited", priority: "P2" },
   "SH-Sidebar": { layer: "L3", name: "사이드바 틀", status: "audited", priority: "P0" },
   "SH-Resizer": { layer: "L3", name: "사이드바 리사이저", status: "audited", priority: "P0" },
+  "SH-FileDropHint": { layer: "L3", name: "파일 끌어 놓기 안내", status: "ready", priority: "P2" },
   "SH-WorkspaceSwitcher": {
     layer: "L3",
     name: "워크스페이스 스위처",

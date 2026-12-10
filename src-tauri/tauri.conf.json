@@ -68,6 +68,15 @@
       "icons/icon.icns",
       "icons/icon.ico",
       "icons/icon.png"
+    ],
+    "fileAssociations": [
+      {
+        "ext": ["md", "markdown", "txt", "csv", "tsv", "json", "ipynb", "html", "htm", "docx"],
+        "name": "Documents",
+        "description": "CetusNote에서 새 탭으로 열 수 있는 문서",
+        "role": "Editor",
+        "rank": "Alternate"
+      }
     ]
   },
   "plugins": {

@@ -418,6 +418,8 @@ const PageTree = React.memo(function PageTree({
         onDragOver={
           onDrop
             ? (e) => {
+                // 트리 안에서 끄는 페이지만 받는다. Finder에서 끌어온 파일은 창 전체 처리(EDIT-50)로 넘긴다
+                if (!dragRef.current) return;
                 const spot = dropSpot(e, node, isOpen);
                 if (!spot) {
                   if (over) setOver(undefined);
@@ -438,6 +440,7 @@ const PageTree = React.memo(function PageTree({
         onDrop={
           onDrop
             ? (e) => {
+                if (!dragRef.current) return;
                 e.preventDefault();
                 // 화면에 그린 표시가 아니라 놓은 그 자리로 정한다(빨리 놓으면 표시가 한 박자 늦다)
                 const spot = dropSpot(e, node, isOpen);

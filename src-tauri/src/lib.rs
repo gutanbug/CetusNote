@@ -59,7 +59,12 @@ pub fn run() {
             tray::setup(app.handle())?;
             // 기본 빠른 입력 단축키 (QN-03). 설정 값이 프런트엔드에서 적용되기 전까지 쓴다. 실패해도 앱은 뜬다
             #[cfg(desktop)]
-            let _ = shortcut::set(app.handle(), shortcut::DEFAULT_SHORTCUT);
+            if let Err(e) = shortcut::set(app.handle(), shortcut::DEFAULT_SHORTCUT) {
+                eprintln!(
+                    "기본 빠른 입력 단축키를 등록하지 못했어요: {} ({})",
+                    e.code, e.message
+                );
+            }
             // 개발용: MCP 브리지 이벤트로 빠른 입력을 연다 (단축키 없이 확인)
             #[cfg(debug_assertions)]
             {
@@ -96,6 +101,8 @@ pub fn run() {
             commands::export_markdown,
             commands::export_csv,
             commands::document_pick,
+            commands::opened_files_take,
+            commands::opened_file_bytes,
             commands::document_bytes,
             commands::document_pdf_text,
             commands::document_image,
@@ -131,6 +138,7 @@ pub fn run() {
             ai_keys::ai_provider_remove,
             commands::backup_export,
             commands::backup_auto,
+            commands::backup_quit,
             commands::backup_list,
             commands::backup_reveal,
             commands::backup_restore,
@@ -207,6 +215,13 @@ pub fn run() {
         .build(context)
         .expect("error while building tauri application");
     app.run(|app_handle, event| {
+        // Dock 아이콘에 파일을 놓거나 Finder「다음으로 열기」(macOS). 경로를 쌓고 프런트엔드가 새 탭으로 연다 (EDIT-50)
+        #[cfg(target_os = "macos")]
+        if let tauri::RunEvent::Opened { urls } = &event {
+            let paths: Vec<std::path::PathBuf> =
+                urls.iter().filter_map(|u| u.to_file_path().ok()).collect();
+            commands::queue_open_requests(app_handle, paths);
+        }
         // Dock 아이콘을 다시 눌렀는데 보이는 창이 없으면 메인 창을 연다 (SYS-15)
         #[cfg(target_os = "macos")]
         if let tauri::RunEvent::Reopen {

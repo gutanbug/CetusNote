@@ -130,6 +130,7 @@ export const screens: Messages["screens"] = {
     exportedSkipped: (name: string, skipped: number) =>
       `Exported to “${name}”. Left out ${skipped} ${skipped === 1 ? "image" : "images"}.`,
     exportFail: "Couldn't export. Try another location.",
+    purgeFail: "Some pages couldn't be deleted. The rest are still in the trash.",
     csvView: (name: string, records: number) =>
       `Exported to “${name}” with the ${records} ${records === 1 ? "record" : "records"} in this view.`,
     csvAll: (name: string, records: number) =>
@@ -320,6 +321,12 @@ export const screens: Messages["screens"] = {
       label: "Folder name",
       placeholder: "Untitled folder",
     },
+    executable: {
+      title: "This file can run as a program",
+      description:
+        "Only run it if you trust where it came from. Showing it in its folder doesn't run it.",
+      open: "Run anyway",
+    },
     unsaved: {
       title: "You have changes that aren't saved",
       description:
@@ -430,6 +437,10 @@ export const screens: Messages["screens"] = {
     },
   },
   tabs: { home: "Home" },
+  fileDrop: {
+    title: "Drop to open in new tabs",
+    hint: "Each document, code, table, image or file opens on its own page",
+  },
   mainScreen: {
     noPageTitle: "No page is open",
     hintExpanded: "Pick a page in the sidebar or create a new one.",
