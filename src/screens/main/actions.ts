@@ -153,9 +153,10 @@ export function setBodyWidth(id: string, width: BodyWidth | undefined) {
 /**
  * 새 문서를 만들기만 한다(열지 않는다) — 내용을 채운 뒤에 열어야 할 때(가져오기·일일 노트).
  * 열린 에디터는 처음 받은 내용을 쓰므로, 빈 문서로 먼저 열면 나중에 채운 내용이 안 보인다.
+ * id를 주면 그 id로 만든다: 가져오기는 내용을 다 변환한 뒤에 만들되, 그림은 그 id 폴더에 미리 쓴다.
  */
-export function createDocument(parentId: string | null = null): Page {
-  const page = pagesStore.getState().create({ title: "", parentId });
+export function createDocument(parentId: string | null = null, id?: string): Page {
+  const page = pagesStore.getState().create({ ...(id ? { id } : {}), title: "", parentId });
   applyNewPageLayout(page);
   return pagesStore.getState().pages[page.id]!;
 }
@@ -357,6 +358,8 @@ function applyTemplateResult(made: TemplateResult, name: string): Page {
     !active.trashedAt &&
     !active.template &&
     !active.title.trim() &&
+    // 본문을 아직 안 읽은 문서는 자리 값이 빈 문서라 비어 보인다 — 덮지 않도록 읽은 것만 쓴다 (SYS-10)
+    isBodyLoaded(active) &&
     isBlankDoc(active.content);
   const page = reuse ? active : createNearActive();
   pagesStore.getState().update(page.id, {
@@ -384,11 +387,16 @@ export function setTodo(pageId: string, path: number[], checked: boolean) {
 }
 
 /** ⌘N: 지금 문서가 폴더 안에 있으면 그 폴더에, 아니면 맨 위에 */
-export function createNearActive(): Page {
+/** ⌘N이 새 문서를 넣을 폴더: 지금 문서가 든 폴더, 없으면 맨 위(null). 끌어 놓아 열기도 같은 자리를 쓴다 */
+export function nearActiveParentId(): string | null {
   const active = sessionStore.getState().activeId;
   const parentId = active ? pages()[active]?.parentId : null;
   const parent = parentId ? pages()[parentId] : undefined;
-  return createIn(parent?.kind === "folder" ? parent.id : null);
+  return parent?.kind === "folder" ? parent.id : null;
+}
+
+export function createNearActive(): Page {
+  return createIn(nearActiveParentId());
 }
 
 /** 휴지통으로 — 실행 취소 토스트를 띄운다 (PAGE-08) */
@@ -552,13 +560,24 @@ export async function purgeWithChildren(id: string) {
   const store = pagesStore.getState();
   const kids = descendants(id);
   for (const k of kids) if (!k.trashedAt) store.trash(k.id);
-  for (const k of kids.reverse()) {
-    await store.purge(k.id);
-    metaStore.getState().forget(k.id);
+  // 아래(자식)부터 지우고 폴더는 마지막에 지운다. 하나라도 실패하면 거기서 멈춘다.
+  // 남은 자식은 휴지통에 그대로 있고 폴더도 있어야 하므로 폴더는 지우지 않는다
+  const purged: string[] = [];
+  try {
+    for (const k of [...kids].reverse()) {
+      await store.purge(k.id);
+      purged.push(k.id);
+      metaStore.getState().forget(k.id);
+    }
+    await store.purge(id);
+    purged.push(id);
+    metaStore.getState().forget(id);
+  } catch {
+    toast.error(msg().screens.actions.purgeFail);
+  } finally {
+    // 실제로 지운 페이지의 자리 기억만 지운다
+    if (purged.length) sessionStore.getState().forgetPositions(purged);
   }
-  await store.purge(id);
-  metaStore.getState().forget(id);
-  sessionStore.getState().forgetPositions([...kids.map((k) => k.id), id]);
 }
 
 /** 빠른 메모 제목 길이 (QN-02, 프로토타입과 같다) */

@@ -1,7 +1,9 @@
+import { msg } from "@/lib/i18n";
 import { metaStore } from "@/features/meta";
 import { pagesStore } from "@/features/pages";
 import { getStorage } from "@/lib/storage/default";
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
+import { toast } from "@/components/ui/toast";
 import { sessionStore } from "@/features/session";
 import {
   createIn,
@@ -9,6 +11,7 @@ import {
   moveTargets,
   movePage,
   promoteQuickNote,
+  purgeWithChildren,
   setBodyWidth,
 } from "./actions";
 
@@ -117,5 +120,33 @@ describe("새 페이지 기본값 (SET-03, SET-04)", () => {
     expect(pagesStore.getState().pages[page.id]!.layout.width).toBe("wide");
     setBodyWidth(page.id, undefined);
     expect(pagesStore.getState().pages[page.id]!.layout).toEqual({ font: "default" });
+  });
+});
+
+describe("영구 삭제 — 하위 포함 (PAGE-05)", () => {
+  it("하위 삭제가 실패하면 폴더는 남기고 실패를 알린다", async () => {
+    const { create, trash } = pagesStore.getState();
+    const folder = create({ kind: "folder", title: "지울 폴더" });
+    const c1 = create({ title: "하위1", parentId: folder.id });
+    create({ title: "하위2", parentId: folder.id });
+    trash(folder.id);
+    const error = vi.spyOn(toast, "error");
+    const original = pagesStore.getState().purge;
+    pagesStore.setState({
+      purge: async (id: string) => {
+        if (id === c1.id) throw new Error("디스크");
+        return original(id);
+      },
+    });
+    try {
+      await purgeWithChildren(folder.id);
+    } finally {
+      pagesStore.setState({ purge: original });
+    }
+    expect(error).toHaveBeenCalledWith(msg().screens.actions.purgeFail);
+    // 폴더와 실패한 하위는 그대로 있다 (휴지통에 남는다)
+    expect(pagesStore.getState().pages[folder.id]).toBeDefined();
+    expect(pagesStore.getState().pages[c1.id]).toBeDefined();
+    error.mockRestore();
   });
 });

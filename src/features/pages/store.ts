@@ -173,6 +173,8 @@ export function createPagesStore(
 ) {
   return createStore<PagesState>()((set, get) => {
     const history = injected ?? createHistoryRecorder({ storage, latest: (id) => get().pages[id] });
+    /** 휴지통으로 보내며 시작한 스냅샷. 영구 삭제는 이것이 끝난 뒤에 지운다 (고아 버전 방지) */
+    const trashSnapshots = new Map<string, Promise<unknown>>();
     const queue = createSaveQueue({
       write: async (page) => {
         const keptExternal = await storage.writePage(page);
@@ -182,7 +184,10 @@ export function createPagesStore(
         history.observe(page);
       },
       delay,
-      onStateChange: (saveState) => set({ saveState }),
+      onStateChange: (state) => {
+        queueState = state;
+        publish();
+      },
       generation,
     });
 
@@ -193,6 +198,36 @@ export function createPagesStore(
      * 자리 값 본문을 그대로 쓰면 파일의 본문이 지워지므로, 본문이 있을 때만 저장 큐에 넣는다.
      */
     const pendingMeta = new Set<string>();
+    /** 저장 큐 자체의 상태. 화면의 saveState는 여기에 본문을 기다리는 편집을 더한 것이다 */
+    let queueState: SaveState = "saved";
+    /** 본문을 읽지 못해 저장하지 못하고 있는 페이지 — 다시 시도(retry·flushAll)할 때까지 오류로 보인다 */
+    const unreadable = new Set<string>();
+    /**
+     * 화면에 보일 저장 상태. 본문을 기다리는 편집(pendingMeta)은 아직 파일에 없으므로 「저장 중」이고,
+     * 그 본문을 읽지 못했으면 「오류」다 — 저장되지 않은 편집을 「저장됨」으로 보이지 않는다
+     */
+    const publish = () => {
+      const stuck = [...unreadable].some((id) => pendingMeta.has(id));
+      const saveState: SaveState =
+        queueState === "error" || stuck
+          ? "error"
+          : queueState === "saving" || pendingMeta.size
+            ? "saving"
+            : "saved";
+      if (get().saveState !== saveState) set({ saveState });
+    };
+    /** 본문 없이 구조만 고친 페이지: 본문을 바로 읽어 와 합쳐 저장한다 (readBodies) */
+    const holdForBody = (ids: string[]) => {
+      for (const id of ids) {
+        pendingMeta.add(id);
+        unreadable.delete(id);
+      }
+      publish();
+      void ensureBodies(ids).then(() => {
+        for (const id of ids) if (pendingMeta.has(id)) unreadable.add(id);
+        publish();
+      });
+    };
     /**
      * 지금 스토어의 페이지가 어느 워크스페이스 세대의 것인가. 폴더를 바꾼 뒤 새 목록을 읽기 전까지는
      * 옛 폴더의 페이지(열려 있는 옛 에디터 포함)가 남아 있는데, 그 사이 편집은 새 세대·새 토큰으로 저장돼
@@ -212,7 +247,11 @@ export function createPagesStore(
       if (isBodyLoaded(page)) {
         pendingMeta.delete(page.id);
         scheduleSave(page);
-      } else pendingMeta.add(page.id);
+        publish();
+      } else {
+        // 본문을 바로 읽어 온다. 읽지 않으면 종료 때까지 메모리에만 남아, 다시 읽기·비정상 종료에 사라진다
+        holdForBody([page.id]);
+      }
     };
 
     /** 읽은 본문을 현재 페이지에 붙인다. 구조는 스토어의 것을 그대로 쓴다(그 사이 고친 내용이 있을 수 있다) */
@@ -243,6 +282,8 @@ export function createPagesStore(
       if (!loaded.length) return;
       set({ pages });
       for (const id of loaded) if (pendingMeta.delete(id)) scheduleSave(pages[id]!);
+      for (const id of loaded) unreadable.delete(id);
+      publish();
     };
 
     const ensureBodies = async (ids: string[]): Promise<void> => {
@@ -291,6 +332,8 @@ export function createPagesStore(
         queue.reset();
         inflight.clear();
         pendingMeta.clear();
+        unreadable.clear();
+        publish();
         // 구조만 읽는다 (SYS-10, ADR-022). 본문은 여는 때 읽는다
         const { pages, errors } = await storage.loadPageMeta();
         // 기다리는 사이 워크스페이스가 바뀌었으면 이 결과는 이전 폴더의 것이다 (SYS-09)
@@ -337,6 +380,7 @@ export function createPagesStore(
       patchMany(patches) {
         const current = get().pages;
         const next = { ...current };
+        const unloaded: string[] = [];
         for (const [id, patch] of Object.entries(patches)) {
           const page = current[id];
           if (!page) continue;
@@ -344,22 +388,31 @@ export function createPagesStore(
           if (isBodyLoaded(next[id]!)) {
             pendingMeta.delete(id);
             scheduleSave(next[id]!);
-          } else pendingMeta.add(id);
+          } else unloaded.push(id);
         }
         set((s) => ({
           pages: next,
           structure: withMeta(s.structure, current, next, Object.keys(patches)),
         }));
+        // put과 같다: 본문을 읽어 와야 저장 큐에 들어간다
+        if (unloaded.length) holdForBody(unloaded);
+        else publish();
       },
       trash(id) {
         // 휴지통으로 가기 전 내용을 남긴다 (DATA-09). 실패해도 휴지통 이동은 막지 않는다
         const page = get().pages[id];
-        if (page && isBodyLoaded(page)) void history.snapshot(page);
+        let snap: Promise<unknown> = Promise.resolve(true);
+        if (page && isBodyLoaded(page)) snap = history.snapshot(page);
         else if (page)
-          void ensureBody(id).then(() => {
+          snap = ensureBody(id).then(() => {
             const latest = get().pages[id];
-            if (latest && isBodyLoaded(latest)) void history.snapshot(latest);
+            return latest && isBodyLoaded(latest) ? history.snapshot(latest) : true;
           });
+        // 실패해도 휴지통 이동은 막지 않는다. purge가 이 끝을 기다린다
+        trashSnapshots.set(
+          id,
+          snap.catch(() => false),
+        );
         get().update(id, { trashedAt: now() });
       },
       restore(id) {
@@ -374,10 +427,27 @@ export function createPagesStore(
         if (!(await queue.flushPage(id))) throw new Error(msg().features.pages.trashSaveFailed);
         // assets/<id>가 지워지기 전에, 그 이미지를 쓰는 다른 페이지(복제·복사)에 사본을 준다
         await get().adoptAssets(id);
+        // 기다리는 사이(특히 adoptAssets는 모든 본문을 읽는다) 복원했으면 지우지 않는다
+        if (!get().pages[id]?.trashedAt) return;
+        // 그 사이 고친 내용이 있으면 파일을 지금 상태로 맞춘다(Rust는 디스크의 trashedAt을 보고 지운다)
+        if (queue.isUnsaved(id) && !(await queue.flushPage(id)))
+          throw new Error(msg().features.pages.trashSaveFailed);
+        if (!get().pages[id]?.trashedAt) return;
+        // 휴지통 전 스냅샷이 끝나야 지운다. 끝나기 전에 지우면 그 버전이 고아로 남는다 (DATA-09)
+        await trashSnapshots.get(id);
+        trashSnapshots.delete(id);
         await storage.purgePage(id);
+        const after = get().pages[id];
+        if (after && !after.trashedAt) {
+          // 지우는 중에 복원했다: 메모리의 내용으로 파일을 다시 만든다
+          scheduleSave(after);
+          return;
+        }
         history.cancel(id);
         queue.discard(id);
         pendingMeta.delete(id);
+        unreadable.delete(id);
+        publish();
         set((s) => {
           const pages = { ...s.pages };
           delete pages[id];
@@ -476,10 +546,22 @@ export function createPagesStore(
         await ensureBodies([...pendingMeta]);
         // 본문을 못 읽은 페이지(pendingMeta)는 저장하지 못한 것이다 — 성공으로 보고하지 않는다
         const stuck = pendingMeta.size > 0;
+        for (const id of pendingMeta) unreadable.add(id);
         const ok = await queue.flush();
+        publish();
         return ok && !stuck;
       },
-      retry: () => queue.retry(),
+      async retry() {
+        // 본문을 읽지 못해 멈춘 편집도 다시 읽어 본다
+        const waiting = [...pendingMeta];
+        if (waiting.length) {
+          await ensureBodies(waiting);
+          for (const id of waiting) if (pendingMeta.has(id)) unreadable.add(id);
+        }
+        const ok = await queue.retry();
+        publish();
+        return ok && pendingMeta.size === 0;
+      },
     };
   });
 }

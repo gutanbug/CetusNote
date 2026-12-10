@@ -14,6 +14,7 @@ import {
 } from "@/features/collection/calendar-range";
 import { GridView } from "@/components/collection/grid-view";
 import { RecordDetail } from "@/components/collection/record-detail";
+import { recordPosition } from "./record-position";
 import { Toolbar, type FilterGroup, type ToolbarFilter } from "@/components/collection/toolbar";
 import { Resizer } from "@/components/shell/resizer";
 import { Button } from "@/components/ui/button";
@@ -45,6 +46,7 @@ import {
 } from "@/features/collection/model";
 import { metaStore, useMeta } from "@/features/meta";
 import { pagesStore, usePages } from "@/features/pages";
+import { useBodyLoaded } from "@/features/pages/use-body";
 import { sessionStore, useSession } from "@/features/session";
 import { formatAgo } from "@/lib/format-date";
 import {
@@ -576,6 +578,7 @@ export function CollectionView({ page }: { page: Page }) {
   };
 
   const openIndex = openId ? shown.findIndex((p) => p.id === openId) : -1;
+  const openPos = recordPosition(shown, openId);
   const opened = openId ? all[openId] : undefined;
   // 레코드 상세는 트리거(표 칸·보드 카드) 없이 열리므로 닫으면 포커스를 그 자리로 돌린다
   useRestoreFocus(openId !== null);
@@ -592,7 +595,7 @@ export function CollectionView({ page }: { page: Page }) {
       }}
       item={toRecordItem(rec, tagColors, today, statuses)}
       statusOptions={statusOptions}
-      position={{ index: openIndex + 1 || 1, total: Math.max(shown.length, 1) }}
+      position={openPos}
       onPrev={openIndex > 0 ? () => setOpenId(shown[openIndex - 1]!.id) : undefined}
       onNext={
         openIndex >= 0 && openIndex < shown.length - 1
@@ -822,6 +825,9 @@ function RecordBody({ page }: { page: Page }) {
   const prefs = useSession((s) => s.editor);
   // 바깥 변경(DATA-07)이면 다시 만든다
   const rev = usePages((s) => s.externalRev[page.id] ?? 0);
+  // 본문은 열 때 읽는다 (SYS-10). 읽기 전 자리 값(빈 문서)으로 에디터를 만들면 도착한 본문이 보이지 않고,
+  // 그 위에 입력하면 원래 본문을 덮어 지운다 — 메인 화면처럼 읽은 뒤에만 그린다
+  const ready = useBodyLoaded(page.id);
   // 외부 링크(EDIT-41·47·48): 페이지 본문과 같은 호스트 — 스냅숏 갱신을 받도록 편집기를 등록한다
   const [editor, setEditor] = React.useState<Editor | null>(null);
   React.useEffect(() => (editor ? registerLinkEditor(editor) : undefined), [editor]);
@@ -835,25 +841,27 @@ function RecordBody({ page }: { page: Page }) {
             : undefined
       }
     >
-      <NoteEditor
-        key={rev}
-        content={page.content as JSONContent}
-        label={msg().screens.editorLabel(page.title || msg().screens.untitled)}
-        onChange={(content) =>
-          pagesStore.getState().update(page.id, { content: content as Page["content"] })
-        }
-        onOpenLink={openEditorLink}
-        linkPreview={linkPreviewHost}
-        embedHost={embedHost}
-        onEditor={setEditor}
-        mentions={mentions}
-        images={images}
-        attachments={attachments}
-        spellCheck={prefs.spellcheck}
-        dimChecked={prefs.dimChecked}
-        calc={prefs.calc}
-        calcRight={prefs.calcRight}
-      />
+      {ready && (
+        <NoteEditor
+          key={rev}
+          content={page.content as JSONContent}
+          label={msg().screens.editorLabel(page.title || msg().screens.untitled)}
+          onChange={(content) =>
+            pagesStore.getState().update(page.id, { content: content as Page["content"] })
+          }
+          onOpenLink={openEditorLink}
+          linkPreview={linkPreviewHost}
+          embedHost={embedHost}
+          onEditor={setEditor}
+          mentions={mentions}
+          images={images}
+          attachments={attachments}
+          spellCheck={prefs.spellcheck}
+          dimChecked={prefs.dimChecked}
+          calc={prefs.calc}
+          calcRight={prefs.calcRight}
+        />
+      )}
     </div>
   );
 }
