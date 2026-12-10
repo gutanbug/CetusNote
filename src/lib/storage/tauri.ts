@@ -1,4 +1,5 @@
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { msg } from "../i18n";
 import type { LinkSearchResult } from "../links/search";
 import type { LinkImageResult, LinkReadResult } from "../links/read";
@@ -30,6 +31,7 @@ import {
   type AiSaveResult,
   type AiTestResult,
   type LinkFetchResult,
+  type OpenedFiles,
 } from "./types";
 
 /** Rust 커맨드 호출. Rust의 StorageError({ code, message })를 StorageError로 바꾼다. */
@@ -131,6 +133,21 @@ export function createTauriStorage(): Storage {
     readDocumentBytes: async (id) =>
       new Uint8Array(await call<ArrayBuffer>("document_bytes", { id })),
     readPdfText: (id) => call<PdfText>("document_pdf_text", { id }),
+    takeOpenedFiles: () => call<OpenedFiles>("opened_files_take"),
+    readOpenedFile: async (id) =>
+      new Uint8Array(await call<ArrayBuffer>("opened_file_bytes", { id })),
+    onOpenedFiles: (listener) => {
+      let stop: (() => void) | undefined;
+      let closed = false;
+      void listen("app://files-opened", () => listener()).then((un) => {
+        if (closed) un();
+        else stop = un;
+      });
+      return () => {
+        closed = true;
+        stop?.();
+      };
+    },
     pickAppSource: (kind) => call<AppImportPick | null>("app_import_pick", { kind }),
     pickEnexFiles: () => call<EnexPick | null>("app_import_enex_pick"),
     readEnexFile: (id) => call<string>("app_import_enex_read", { id }),
@@ -169,7 +186,7 @@ export function createTauriStorage(): Storage {
       );
     },
     revealAsset: (path) => call<void>("asset_reveal", { path }),
-    openAsset: (path) => call<void>("asset_open", { path }),
+    openAsset: (path, confirmed = false) => call<void>("asset_open", { path, confirmed }),
     saveAssetAs: (path) => call<string | null>("asset_save_as", { path }),
     // Rust가 절대 경로를 돌려주고, 웹뷰 주소로 바꾼다(워크스페이스 assets만 열려 있다)
     resolveAssetSrc: async (path) => convertFileSrc(await call<string>("asset_src_path", { path })),
@@ -191,6 +208,8 @@ export function createTauriStorage(): Storage {
     exportBackup: (fileName, createdAt) =>
       call<string | null>("backup_export", { fileName, createdAt }),
     autoBackup: (today, createdAt) => call<string | null>("backup_auto", { today, createdAt }),
+    quitBackup: (today, stamp, createdAt) =>
+      call<string | null>("backup_quit", { today, stamp, createdAt }),
     listBackups: () => call<string[]>("backup_list"),
     revealBackups: () => call("backup_reveal"),
     restoreBackup: async () => rememberInfo(await call<WorkspaceInfo | null>("backup_restore")),

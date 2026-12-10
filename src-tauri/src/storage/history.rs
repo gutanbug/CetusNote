@@ -10,6 +10,7 @@ use super::{Result, StorageError, Workspace, check_id, read_json_opt, validate_p
 use serde::Serialize;
 use serde_json::Value;
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -161,16 +162,26 @@ impl Workspace {
         }
         fs::create_dir_all(&dir)?;
 
+        // 이름 자리는 create_new(O_EXCL)로 잡는다. exists 검사 후 쓰면 같은 밀리초 저장끼리 서로 덮는다
         let mut ms = now_ms();
         let (name, path) = loop {
             let (name, _) = version_name(ms);
             let path = dir.join(format!("{name}.json"));
-            if !path.exists() {
-                break (name, path);
+            match fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&path)
+            {
+                Ok(_) => break (name, path),
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => ms += 1,
+                Err(e) => return Err(e.into()),
             }
-            ms += 1;
         };
-        write_json(&path, page)?;
+        // 자리만 잡은 빈 파일은 실패하면 지운다. 성공하면 원자적 쓰기로 내용을 채운다
+        if let Err(e) = write_json(&path, page) {
+            let _ = fs::remove_file(&path);
+            return Err(e);
+        }
 
         let names = Self::version_names(&dir);
         let extra = names.len().saturating_sub(HISTORY_KEEP);
@@ -312,6 +323,21 @@ mod tests {
         assert!(list[0].saved_at.ends_with('Z') && list[0].saved_at.contains('T'));
         let back = ws.read_version(ID, &a.id).unwrap();
         assert_eq!(back["content"]["content"][0]["content"][0]["text"], "첫 글");
+    }
+
+    #[test]
+    fn save_reserves_a_free_name_when_the_same_millisecond_is_taken() {
+        let (_d, ws) = ws();
+        let dir = ws.history_dir(ID);
+        fs::create_dir_all(&dir).unwrap();
+        // 이미 같은 이름의 버전이 있으면 다른 이름으로 가고 기존 파일을 건드리지 않는다
+        let ms = now_ms();
+        let (taken, _) = version_name(ms);
+        fs::write(dir.join(format!("{taken}.json")), b"{\"keep\":true}").unwrap();
+        let info = ws.save_version(&page(ID, "새 글")).unwrap();
+        assert_ne!(info.id, taken);
+        let kept = fs::read_to_string(dir.join(format!("{taken}.json"))).unwrap();
+        assert_eq!(kept, "{\"keep\":true}");
     }
 
     #[test]

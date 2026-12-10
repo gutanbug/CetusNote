@@ -628,6 +628,11 @@ export function createMemoryStorage(options: MemoryOptions = {}): Storage & {
       need();
       return fileName;
     },
+    async quitBackup() {
+      need();
+      // 메모리 저장소는 종료 백업을 만들지 않는다 (스토리·테스트용)
+      return null;
+    },
     async autoBackup(today) {
       need();
       if (!/^\d{4}-\d{2}-\d{2}$/.test(today))
@@ -650,6 +655,15 @@ export function createMemoryStorage(options: MemoryOptions = {}): Storage & {
     async pickDocuments() {
       if (options.pickDocuments) return options.pickDocuments();
       return pickDocumentFiles(picked);
+    },
+    async takeOpenedFiles() {
+      return { files: [], skipped: [] };
+    },
+    async readOpenedFile() {
+      throw new StorageError("not_found", "열린 파일이 없어요");
+    },
+    onOpenedFiles() {
+      return () => {};
     },
     async readDocumentBytes(id) {
       const file = picked.get(id);

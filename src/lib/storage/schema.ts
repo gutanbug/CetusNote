@@ -440,7 +440,7 @@ export function canContain(parent: Pick<Page, "kind"> | null | undefined, kind: 
 /** 새 페이지 (PAGE-01) · 새 폴더 (SHELL-14: kind "folder") */
 export function createPage(
   init: Partial<
-    Pick<Page, "kind" | "title" | "icon" | "parentId" | "content" | "props" | "template">
+    Pick<Page, "id" | "kind" | "title" | "icon" | "parentId" | "content" | "props" | "template">
   > = {},
 ): Page {
   const now = new Date().toISOString();

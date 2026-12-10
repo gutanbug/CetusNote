@@ -118,6 +118,9 @@ fn unique_suffix() -> String {
     )
 }
 
+/// 이 시간보다 오래 남은 임시 파일만 연 때 지운다. 실행 중 쓰기(MCP 서버 포함)는 밀리초 안에 rename된다.
+const STALE_TEMP_AGE: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+
 /// 원자적 쓰기: 같은 폴더의 임시 파일에 쓰고 디스크에 내린 뒤 rename한다.
 /// 쓰는 도중 앱이 꺼져도 원래 파일은 그대로이거나 새 내용 전체다(반쯤 쓴 파일이 없다).
 pub fn atomic_write(path: &Path, bytes: &[u8]) -> io::Result<()> {
@@ -407,21 +410,43 @@ impl Workspace {
         self.pages_dir().join(format!("{id}.json"))
     }
 
+    /// 열 때 지난번에 남은 임시 파일을 치운다. 지금 쓰는 중일 수 있는 것(MCP 서버)은 남긴다.
     fn clean_temp_files(&self) {
-        if let Ok(entries) = fs::read_dir(self.pages_dir()) {
+        self.clean_temp_files_older_than(STALE_TEMP_AGE);
+    }
+
+    /// `min_age`보다 오래된 임시 파일만 지운다: `pages/`, 워크스페이스 폴더의 workspace.json 임시 파일,
+    /// `assets/<id>/`의 `.<이름>.<고유값>.tmp`. 링크는 따라가지 않는다.
+    fn clean_temp_files_older_than(&self, min_age: std::time::Duration) {
+        let now = std::time::SystemTime::now();
+        let stale = |path: &Path| {
+            fs::metadata(path)
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|t| now.duration_since(t).ok())
+                .is_some_and(|age| age >= min_age)
+        };
+        let sweep = |dir: &Path, want: &dyn Fn(&str) -> bool| {
+            let Ok(entries) = fs::read_dir(dir) else {
+                return;
+            };
             for e in entries.filter_map(|e| e.ok()) {
                 let name = e.file_name().to_string_lossy().into_owned();
-                if name.starts_with('.') && name.ends_with(".tmp") {
+                let is_file = e.file_type().is_ok_and(|t| t.is_file());
+                if is_file && want(&name) && stale(&e.path()) {
                     let _ = fs::remove_file(e.path());
                 }
             }
-        }
-        // workspace.json의 임시 파일
-        if let Ok(entries) = fs::read_dir(&self.root) {
-            for e in entries.filter_map(|e| e.ok()) {
-                let name = e.file_name().to_string_lossy().into_owned();
-                if name.starts_with(&format!(".{WORKSPACE_FILE}.")) && name.ends_with(".tmp") {
-                    let _ = fs::remove_file(e.path());
+        };
+        let generic = |name: &str| name.starts_with('.') && name.ends_with(".tmp");
+        sweep(&self.pages_dir(), &generic);
+        sweep(&self.root, &|name: &str| {
+            name.starts_with(&format!(".{WORKSPACE_FILE}.")) && name.ends_with(".tmp")
+        });
+        if let Ok(entries) = fs::read_dir(self.root.join(ASSETS_DIR)) {
+            for d in entries.filter_map(|e| e.ok()) {
+                if d.file_type().is_ok_and(|t| t.is_dir()) {
+                    sweep(&d.path(), &generic);
                 }
             }
         }
@@ -1134,16 +1159,41 @@ mod tests {
     }
 
     #[test]
-    fn open_removes_leftover_temp_files() {
+    fn open_keeps_fresh_temp_files_that_may_be_in_flight() {
         let dir = tempfile::tempdir().unwrap();
         fs::create_dir_all(dir.path().join(PAGES_DIR)).unwrap();
-        let leftover = dir
+        let fresh = dir
             .path()
             .join(PAGES_DIR)
             .join(format!(".{ID}.json.1-2-3.tmp"));
-        fs::write(&leftover, b"{").unwrap();
+        fs::write(&fresh, b"{").unwrap();
         Workspace::open(dir.path().to_path_buf()).unwrap();
-        assert!(!leftover.exists());
+        assert!(
+            fresh.exists(),
+            "방금 만든 임시 파일은 다른 쓰기일 수 있어 남긴다"
+        );
+    }
+
+    #[test]
+    fn stale_temp_files_are_removed_in_pages_root_and_assets() {
+        let (_d, ws) = ws();
+        let page_tmp = ws.pages_dir().join(format!(".{ID}.json.1-2-3.tmp"));
+        let root_tmp = ws.root.join(format!(".{WORKSPACE_FILE}.1-2-3.tmp"));
+        let asset_dir = ws.root.join(ASSETS_DIR).join(ID);
+        fs::create_dir_all(&asset_dir).unwrap();
+        let asset_tmp = asset_dir.join(".img-1.png.1-2-3.tmp");
+        let asset_keep = asset_dir.join("img-1.png");
+        for p in [&page_tmp, &root_tmp, &asset_tmp, &asset_keep] {
+            fs::write(p, b"x").unwrap();
+        }
+        ws.clean_temp_files_older_than(std::time::Duration::ZERO);
+        assert!(!page_tmp.exists());
+        assert!(!root_tmp.exists());
+        assert!(!asset_tmp.exists());
+        assert!(
+            asset_keep.exists(),
+            "임시 파일이 아닌 이미지는 지우지 않는다"
+        );
     }
 
     #[test]

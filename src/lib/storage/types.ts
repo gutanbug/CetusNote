@@ -217,6 +217,7 @@ export type AttachmentInfo = {
 
 export type StorageErrorCode =
   | "no_workspace"
+  | "confirm_required"
   | "stale_workspace"
   | "invalid_id"
   | "invalid_page"
@@ -356,6 +357,12 @@ export interface Storage {
   readDocumentBytes(id: string): Promise<Uint8Array>;
   /** 고른 PDF의 제목과 쪽마다 글자 (DATA-08). 브라우저 미리보기에서는 unsupported 오류 */
   readPdfText(id: string): Promise<PdfText>;
+  /** 열기 요청으로 들어와 아직 가져가지 않은 파일 (EDIT-50). 브라우저 미리보기에서는 빈 목록 */
+  takeOpenedFiles(): Promise<OpenedFiles>;
+  /** takeOpenedFiles가 준 번호의 파일 바이트 */
+  readOpenedFile(id: string): Promise<Uint8Array>;
+  /** 열기 요청이 들어오면 listener를 부른다. 구독을 끊는 함수를 돌려준다 */
+  onOpenedFiles(listener: () => void): () => void;
   /**
    * 가져온 문서의 상대 경로 이미지(`img/a.png`)를 그 페이지 assets로 복사한다.
    * dir은 pickDocuments가 준 폴더여야 하고, 이미지는 그 폴더 안에 있어야 한다.
@@ -387,7 +394,8 @@ export interface Storage {
   /** Finder·탐색기에서 보기 */
   revealAsset(path: string): Promise<void>;
   /** OS 기본 앱으로 열기 */
-  openAsset(path: string): Promise<void>;
+  /** 기본 앱으로 연다. 실행형 파일은 `confirmed`가 참일 때만 열린다 (아니면 `confirm_required`) */
+  openAsset(path: string, confirmed?: boolean): Promise<void>;
   /** 저장 대화상자 → 복사. 취소하면 null, 저장했으면 저장한 경로 */
   saveAssetAs(path: string): Promise<string | null>;
   /** 웹뷰가 읽는 주소 (asset 프로토콜). 미리보기 웹에서는 blob URL */
@@ -422,6 +430,8 @@ export interface Storage {
   exportBackup(fileName: string, createdAt: string): Promise<string | null>;
   /** 하루 한 번 자동 백업(.backups/, 최근 7개). today는 지역 날짜 YYYY-MM-DD. 오늘 것이 있으면 null */
   autoBackup(today: string, createdAt: string): Promise<string | null>;
+  /** 종료 때 백업: 바뀌었을 때만 `날짜-시각` 이름으로 하나 만든다. 바뀌지 않았으면 null */
+  quitBackup(today: string, stamp: string, createdAt: string): Promise<string | null>;
   /** 자동 백업 파일 이름(최근 것이 앞) */
   listBackups(): Promise<string[]>;
   /** 자동 백업 폴더를 Finder로 연다 */
@@ -480,6 +490,9 @@ export type DocumentFile = {
   text: string | null;
 };
 export type DocumentPick = { files: DocumentFile[]; skipped: string[] };
+
+/** Dock·Finder「다음으로 열기」로 받은 파일 (EDIT-50). id로 readOpenedFile을 부른다 */
+export type OpenedFiles = { files: { id: string; name: string }[]; skipped: string[] };
 /** PDF 글: 메타데이터 제목(없으면 null)과 쪽마다 글자 */
 export type PdfText = { title: string | null; pages: string[] };
 

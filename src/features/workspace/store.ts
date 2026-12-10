@@ -127,12 +127,17 @@ export function createWorkspaceStore(
       skipSave = false,
     ): Promise<WorkspaceInfo | null | typeof UNSAVED> => {
       set({ busy, error: null, unsaved: null });
+      /** 남은 저장을 끝낸다. 끝내지 못하면 대화상자를 띄우고 true를 돌려 머문다 */
+      const blocked = async (): Promise<boolean> => {
+        if (skipSave || !beforeChange || (await beforeChange())) return false;
+        set({ busy: null, unsaved: unsavedChoices(busy, run) });
+        return true;
+      };
       try {
-        if (!skipSave && beforeChange && !(await beforeChange())) {
-          set({ busy: null, unsaved: unsavedChoices(busy, run) });
-          return UNSAVED;
-        }
+        if (await blocked()) return UNSAVED;
         await beforeSwitch?.();
+        // beforeSwitch를 기다리는 사이 들어온 편집은 아직 옛 워크스페이스에 있다. 전환 직전에 한 번 더 쓴다
+        if (await blocked()) return UNSAVED;
         const workspace = await run();
         // 대화상자를 취소하면 그대로 머문다
         if (workspace) advanceWorkspaceGeneration();

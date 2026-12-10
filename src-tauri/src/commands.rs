@@ -24,6 +24,10 @@ pub struct AppState {
     import_dirs: Mutex<HashSet<PathBuf>>,
     /// 문서 가져오기로 고른 파일 경로. 번호(인덱스)로만 프런트엔드와 주고받는다
     import_files: Mutex<Vec<PathBuf>>,
+    /// 열기 요청(Dock·Finder「다음으로 열기」, macOS)으로 받은 경로. 프런트엔드가 가져갈 때까지 쌓아 둔다 (EDIT-50)
+    open_requests: Mutex<Vec<PathBuf>>,
+    /// 프런트엔드가 가져간 열기 요청 경로. 번호(인덱스)로만 주고받는다
+    opened_files: Mutex<Vec<PathBuf>>,
     /// 마지막으로 만든 워크스페이스 Markdown 내보내기 폴더(폴더 열기용, DATA-10)
     last_export: Mutex<Option<PathBuf>>,
     /// 마지막으로 만든 PDF 미리보기 파일(앱 캐시, DATA-06). pdf_save가 이 파일을 복사한다
@@ -288,7 +292,32 @@ fn valid_workspace_name(name: &str) -> Option<String> {
 fn set_workspace(app: &AppHandle, state: &State<AppState>, root: PathBuf) -> Result<WorkspaceInfo> {
     // 같은 폴더를 두 창이 열어 서로 덮지 않도록 먼저 잠근다 (DATA-03, MCP 서버는 잠그지 않는다)
     std::fs::create_dir_all(&root)?;
+    // 지금 열린 폴더를 다시 여는 중이면 그 잠금은 원래 이 창의 것이다 — 실패해도 풀지 않는다
+    let already_held = state
+        .workspace
+        .lock()
+        .ok()
+        .and_then(|g| g.as_ref().map(|w| same_dir(&w.root, &root)))
+        .unwrap_or(false);
     storage::acquire_app_lock(&root, std::process::id(), storage::process_alive)?;
+    let opened = open_locked(app, state, root.clone());
+    // 잠근 뒤 열기·상태 쓰기가 실패하면 잠금을 남기지 않는다. 남기면 다른 창이 이 폴더를 열지 못한다
+    if opened.is_err() && !already_held {
+        storage::release_app_lock(&root, std::process::id());
+    }
+    opened
+}
+
+/// 같은 폴더인가 (경로 표기가 달라도 실제 폴더가 같으면 같다)
+fn same_dir(a: &std::path::Path, b: &std::path::Path) -> bool {
+    match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
+        (Ok(x), Ok(y)) => x == y,
+        _ => a == b,
+    }
+}
+
+/// set_workspace의 잠근 뒤 부분: 폴더를 열고 최근 목록을 쓰고 상태를 바꾼다
+fn open_locked(app: &AppHandle, state: &State<AppState>, root: PathBuf) -> Result<WorkspaceInfo> {
     let mut ws = Workspace::open(root)?;
     let state_file = config_dir(app)?.join(APP_STATE_FILE);
     let saved = storage::read_json_opt(&state_file).ok().flatten();
@@ -946,6 +975,93 @@ pub fn document_bytes(state: State<AppState>, id: String) -> Result<tauri::ipc::
     Ok(tauri::ipc::Response::new(std::fs::read(&path)?))
 }
 
+/// 열기 요청으로 들어온 파일 한 개. 번호와 이름만 프런트엔드에 준다
+#[derive(Serialize)]
+pub struct OpenedFile {
+    id: String,
+    name: String,
+}
+
+#[derive(Serialize)]
+pub struct OpenedFiles {
+    files: Vec<OpenedFile>,
+    /// 폴더이거나 없거나 25MB를 넘는 파일 이름
+    skipped: Vec<String>,
+}
+
+/// 열기 요청이 들어왔다고 프런트엔드에 알리는 이벤트
+pub const OPENED_FILES_EVENT: &str = "app://files-opened";
+
+/// macOS 열기 요청(RunEvent::Opened)의 경로를 쌓고 프런트엔드에 알린다.
+/// 프런트엔드가 아직 준비되지 않았으면 쌓아 둔 채 두었다가 준비되면 opened_files_take로 가져간다
+pub fn queue_open_requests(app: &AppHandle, paths: Vec<PathBuf>) {
+    use tauri::Emitter;
+    let state = app.state::<AppState>();
+    if let Ok(mut list) = state.open_requests.lock() {
+        list.extend(paths);
+    }
+    let _ = app.emit(OPENED_FILES_EVENT, ());
+}
+
+fn file_name_of(path: &std::path::Path) -> String {
+    path.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+/// 열기 요청 경로 가운데 일반 파일이고 상한 이하인 것만 남긴다. 나머지는 이름만 돌려준다
+fn accept_open_paths(paths: Vec<PathBuf>) -> (Vec<PathBuf>, Vec<String>) {
+    let mut accepted = Vec::new();
+    let mut skipped = Vec::new();
+    for path in paths {
+        let ok = std::fs::metadata(&path)
+            .is_ok_and(|m| m.is_file() && m.len() <= IMPORT_MAX_BINARY_BYTES);
+        if ok {
+            accepted.push(path);
+        } else {
+            skipped.push(file_name_of(&path));
+        }
+    }
+    (accepted, skipped)
+}
+
+/// 열기 요청으로 들어온 파일을 가져간다. 번호는 opened_file_bytes에서 쓴다
+#[tauri::command]
+pub fn opened_files_take(state: State<AppState>) -> Result<OpenedFiles> {
+    let lock_failed = || StorageError::new("io", "열기 요청 상태를 읽지 못했어요");
+    let requests = std::mem::take(&mut *state.open_requests.lock().map_err(|_| lock_failed())?);
+    let (accepted, skipped) = accept_open_paths(requests);
+    let mut opened = state.opened_files.lock().map_err(|_| lock_failed())?;
+    let mut files = Vec::new();
+    for path in accepted {
+        files.push(OpenedFile {
+            id: opened.len().to_string(),
+            name: file_name_of(&path),
+        });
+        opened.push(path);
+    }
+    Ok(OpenedFiles { files, skipped })
+}
+
+/// 열기 요청 파일의 바이트 (opened_files_take가 준 번호)
+#[tauri::command]
+pub fn opened_file_bytes(state: State<AppState>, id: String) -> Result<tauri::ipc::Response> {
+    let bad = || StorageError::new("not_found", "열린 파일을 찾지 못했어요");
+    let index: usize = id.parse().map_err(|_| bad())?;
+    let path = state
+        .opened_files
+        .lock()
+        .map_err(|_| StorageError::new("io", "열기 요청 상태를 읽지 못했어요"))?
+        .get(index)
+        .cloned()
+        .ok_or_else(bad)?;
+    let meta = std::fs::metadata(&path)?;
+    if !meta.is_file() || meta.len() > IMPORT_MAX_BINARY_BYTES {
+        return Err(StorageError::new("too_large", "파일이 25MB보다 커요"));
+    }
+    Ok(tauri::ipc::Response::new(std::fs::read(&path)?))
+}
+
 /// 고른 PDF의 글자와 제목(DATA-08). 글자만 가져온다
 #[tauri::command]
 pub fn document_pdf_text(state: State<AppState>, id: String) -> Result<crate::pdf::PdfText> {
@@ -1384,11 +1500,17 @@ pub fn asset_reveal(app: AppHandle, state: State<AppState>, path: String) -> Res
         .map_err(|e| StorageError::new("io", e.to_string()))
 }
 
-/// 첨부 파일을 OS 기본 앱으로 연다
+/// 첨부 파일을 OS 기본 앱으로 연다. 실행형 파일은 프론트엔드가 확인한 뒤(`confirmed`) 보내야 한다
 #[tauri::command]
-pub fn asset_open(app: AppHandle, state: State<AppState>, path: String) -> Result<()> {
+pub fn asset_open(
+    app: AppHandle,
+    state: State<AppState>,
+    path: String,
+    confirmed: bool,
+) -> Result<()> {
     let root = current_root(&state)?;
     let file = attachments::attachment_file_at(&root, &path)?;
+    attachments::check_open(&file, confirmed)?;
     app.opener()
         .open_path(file.to_string_lossy(), None::<&str>)
         .map_err(|e| StorageError::new("io", e.to_string()))
@@ -1625,6 +1747,22 @@ pub async fn backup_auto(
     // 압축은 워크스페이스가 크면 수백 ms 걸리므로 비동기 워커를 붙잡지 않도록 블로킹 풀에서 돌린다 (SYS-10)
     tauri::async_runtime::spawn_blocking(move || {
         storage::backup::auto_backup(&root, &today, &created_at)
+    })
+    .await
+    .map_err(|e| StorageError::new("io", e.to_string()))?
+}
+
+/// 종료 때 백업(DATA-05): 마지막 백업 이후 바뀌었을 때만 하나 더 만든다. 시간 상한은 프론트엔드가 건다
+#[tauri::command]
+pub async fn backup_quit(
+    state: State<'_, AppState>,
+    today: String,
+    stamp: String,
+    created_at: String,
+) -> Result<Option<String>> {
+    let root = workspace_root(&state)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        storage::backup::quit_backup(&root, &today, &stamp, &created_at)
     })
     .await
     .map_err(|e| StorageError::new("io", e.to_string()))?
@@ -2136,5 +2274,23 @@ mod tests {
         ] {
             assert_eq!(valid_workspace_name(bad), None, "{bad:?}");
         }
+    }
+}
+
+#[cfg(test)]
+mod open_request_tests {
+    use super::accept_open_paths;
+    use std::path::PathBuf;
+
+    #[test]
+    fn keeps_only_regular_files_that_exist() {
+        let file = std::env::temp_dir().join("cetusnote-open-request-test.txt");
+        std::fs::write(&file, "hi").unwrap();
+        let missing = PathBuf::from("/nonexistent-cetusnote-open/none.md");
+        let (accepted, skipped) =
+            accept_open_paths(vec![file.clone(), std::env::temp_dir(), missing]);
+        std::fs::remove_file(&file).ok();
+        assert_eq!(accepted, vec![file]);
+        assert_eq!(skipped.len(), 2);
     }
 }
