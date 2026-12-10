@@ -193,11 +193,38 @@ export function renameField(
   return { fields: settings.fields.map((f) => (f.id === id ? { ...f, name: next } : f)) };
 }
 
+/** 표에 보이는 속성 key 순서 (열 순서와 같다 — 숨긴 속성·정의가 없는 속성은 뺀다) */
+function visibleKeys(s: Pick<CollectionSettings, "properties" | "fields">): string[] {
+  return s.properties
+    .filter((p) => !p.hidden && (!isFieldId(p.key) || s.fields.some((f) => f.id === p.key)))
+    .map((p) => p.key);
+}
+
+/**
+ * 표 고정 칸 수를 속성 목록이 바뀐 뒤에도 같은 경계로 맞춘다 (COLL-02).
+ * 고정 수는 「보이는 속성 앞 N개」라서, 고정된 속성을 지우거나 숨기면 다음 속성이 대신 고정되고
+ * 앞쪽 숨긴 속성을 다시 보이면 마지막 고정 속성이 빠진다. 고정돼 있던 속성 중 아직 보이는
+ * 마지막 것까지를 고정으로 본다.
+ */
+export function repin(
+  before: Pick<CollectionSettings, "properties" | "fields" | "pinned">,
+  after: Pick<CollectionSettings, "properties" | "fields">,
+): number {
+  if (!before.pinned) return 0;
+  const was = visibleKeys(before).slice(0, before.pinned);
+  const now = visibleKeys(after);
+  for (let i = was.length - 1; i >= 0; i--) {
+    const at = now.indexOf(was[i]!);
+    if (at >= 0) return at + 1;
+  }
+  return 0;
+}
+
 /** 속성 지우기 — 정의·순서·그 속성의 필터·정렬을 함께 뺀다(레코드 값은 다음 저장 때 남아도 쓰지 않는다) */
 export function deleteField(
   settings: CollectionSettings,
   id: FieldId,
-): Pick<CollectionSettings, "fields" | "properties" | "viewState"> {
+): Pick<CollectionSettings, "fields" | "properties" | "viewState" | "pinned"> {
   // 모든 보기의 정렬·필터에서 뺀다 (스키마 10)
   const viewState = { ...settings.viewState };
   for (const view of Object.keys(viewState) as CollectionSettings["view"][]) {
@@ -207,11 +234,9 @@ export function deleteField(
       sort: q.sort?.field === id ? null : q.sort,
     };
   }
-  return {
-    fields: settings.fields.filter((f) => f.id !== id),
-    properties: settings.properties.filter((p) => p.key !== id),
-    viewState,
-  };
+  const fields = settings.fields.filter((f) => f.id !== id);
+  const properties = settings.properties.filter((p) => p.key !== id);
+  return { fields, properties, viewState, pinned: repin(settings, { fields, properties }) };
 }
 
 /** 보기 하나의 정렬·필터 — 지금 보기 또는 지정한 보기 (COLL-06, 스키마 10) */
@@ -258,10 +283,10 @@ export function setPropertySlot(
   settings: CollectionSettings,
   key: PropertySlot["key"],
   patch: Partial<Pick<PropertySlot, "hidden" | "card">>,
-): Pick<CollectionSettings, "properties"> {
-  return {
-    properties: settings.properties.map((p) => (p.key === key ? { ...p, ...patch } : p)),
-  };
+): Pick<CollectionSettings, "properties" | "pinned"> {
+  const properties = settings.properties.map((p) => (p.key === key ? { ...p, ...patch } : p));
+  // 숨기기·보이기는 표 열이 바뀌므로 고정 경계를 다시 맞춘다
+  return { properties, pinned: repin(settings, { fields: settings.fields, properties }) };
 }
 
 /** 속성 순서 옮기기 — 보이는 속성끼리 한 칸 */

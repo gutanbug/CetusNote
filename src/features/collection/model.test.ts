@@ -15,6 +15,7 @@ import {
   monthGrid,
   queryRecords,
   deleteField,
+  setPropertySlot,
   mapViewQueries,
   viewQuery,
   withViewQuery,
@@ -217,5 +218,39 @@ describe("보기마다 정렬·필터 (COLL-06, 스키마 10)", () => {
     const out = deleteField(withField, id);
     expect(out.viewState.grid).toEqual({ sort: null, filters: [] });
     expect(out.viewState.board.filters).toEqual([{ field: "status", value: "검토" }]);
+  });
+
+  describe("표 고정 칸 (COLL-02)", () => {
+    const f = (n: number) => ({
+      id: `fpin0000${n}` as `f${string}`,
+      name: `속성${n}`,
+      type: "text" as const,
+      options: [],
+    });
+    const [a, b, c] = [f(1), f(2), f(3)];
+    const base: CollectionSettings = {
+      ...settings,
+      fields: [a, b, c],
+      properties: [a, b, c].map((x) => ({ key: x.id, hidden: false, card: false })),
+      pinned: 2,
+    };
+
+    it("고정된 속성을 지우면 다음 속성이 대신 고정되지 않는다", () => {
+      expect(deleteField(base, a.id).pinned).toBe(1);
+      expect(deleteField(base, c.id).pinned).toBe(2);
+    });
+
+    it("고정된 속성을 숨기거나 앞쪽 숨긴 속성을 보이면 경계를 맞춘다", () => {
+      const hidden = { ...base, ...setPropertySlot(base, a.id, { hidden: true }) };
+      expect(hidden.pinned).toBe(1);
+      // 다시 보이면 A·B 고정으로 돌아오지 않고 B까지(이제 두 번째) 고정
+      expect(setPropertySlot(hidden, a.id, { hidden: false }).pinned).toBe(2);
+      expect(setPropertySlot(base, c.id, { card: true }).pinned).toBe(2);
+    });
+
+    it("고정된 속성이 모두 사라지면 고정을 푼다", () => {
+      const one = { ...base, pinned: 1 };
+      expect(deleteField(one, a.id).pinned).toBe(0);
+    });
   });
 });
