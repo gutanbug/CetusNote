@@ -491,16 +491,27 @@ function pageMarkdown(page: Page, options: PageMarkdownOptions = {}): string {
 /** `.md`(3바이트)를 뺀 파일 이름 바이트 상한. 파일 시스템 한도는 255바이트 */
 const MD_NAME_MAX_BYTES = 252;
 
+/** Windows가 파일 이름으로 쓰지 못하게 막아 둔 장치 이름. 확장자가 붙어도(`CON.txt`) 똑같이 막힌다 */
+const WINDOWS_RESERVED = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i;
+
+/** 파일 이름 끝 정리: Windows는 끝의 점·공백을 지우므로 떼고, 장치 이름이면 앞에 `_`를 붙인다. 바이트 상한을 건 뒤에 쓴다 */
+export function windowsSafeName(base: string): string {
+  const trimmed = base.replace(/[. ]+$/, "");
+  return WINDOWS_RESERVED.test(trimmed) ? `_${trimmed}` : trimmed;
+}
+
 /** 저장 대화상자의 기본 파일 이름. 파일 이름에 못 쓰는 글자를 빼고, `.md`를 포함해 255바이트(UTF-8)를 넘기지 않는다 */
 export function markdownFileName(page: Pick<Page, "title">): string {
-  const base = capUtf8Bytes(
-    page.title
-      // eslint-disable-next-line no-control-regex
-      .replace(/[\\/:*?"<>|\u0000-\u001f]/g, " ")
-      .replace(/\s+/g, " ")
-      .trim()
-      .replace(/^\.+/, ""),
-    MD_NAME_MAX_BYTES,
+  const base = windowsSafeName(
+    capUtf8Bytes(
+      page.title
+        // eslint-disable-next-line no-control-regex
+        .replace(/[\\/:*?"<>|\u0000-\u001f]/g, " ")
+        .replace(/\s+/g, " ")
+        .trim()
+        .replace(/^\.+/, ""),
+      MD_NAME_MAX_BYTES,
+    ).trim(),
   ).trim();
   return `${base || msg().features.untitled}.md`;
 }

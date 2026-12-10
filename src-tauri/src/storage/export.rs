@@ -156,7 +156,10 @@ pub fn copy_asset(ws_root: &Path, src: &str, dest: &Path) -> Result<()> {
     if meta.len() > super::attachments::max_bytes_for_asset(name) {
         return Err(StorageError::new("too_large", "파일이 상한보다 커요"));
     }
-    fs::copy(&file, dest)?;
+    // fs::copy는 대상을 먼저 자르므로 중간에 실패하면 사용자의 기존 파일이 사라진다.
+    // 같은 폴더의 임시 파일에 쓰고 rename해서, 실패하면 기존 대상을 그대로 둔다
+    let bytes = fs::read(&file)?;
+    atomic_write(dest, &bytes)?;
     Ok(())
 }
 
@@ -371,6 +374,41 @@ mod tests {
         // 같은 내용이면 그대로 두고 건너뛴 수로 세지 않는다
         fs::write(dir.join("assets/img-1.png"), PNG).unwrap();
         assert_eq!(write_single_assets(&ws, &dir, &assets[..1]).unwrap(), 0);
+    }
+
+    #[test]
+    fn copy_asset_replaces_target_atomically_and_leaves_no_temp() {
+        let (_d, ws_root, out) = dirs();
+        let id = "01JD0000000000000000000000";
+        let dir = ws_root.join(ASSETS_DIR).join(id);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("img.png"), b"new-bytes").unwrap();
+        let dest = out.join("img.png");
+        fs::write(&dest, b"user-file").unwrap();
+        copy_asset(&ws_root, &format!("assets/{id}/img.png"), &dest).unwrap();
+        assert_eq!(fs::read(&dest).unwrap(), b"new-bytes");
+        let names: Vec<_> = fs::read_dir(&out)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert!(names.iter().all(|n| !n.ends_with(".tmp")), "{names:?}");
+    }
+
+    #[test]
+    fn copy_asset_failure_keeps_existing_target() {
+        let (_d, ws_root, out) = dirs();
+        let id = "01JD0000000000000000000000";
+        let dir = ws_root.join(ASSETS_DIR).join(id);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("img.png"), b"new-bytes").unwrap();
+        let dest = out.join("img.png");
+        fs::write(&dest, b"user-file").unwrap();
+        // 읽기 전용 대상은 저장을 거절하고 기존 내용을 건드리지 않는다
+        let mut perm = fs::metadata(&dest).unwrap().permissions();
+        perm.set_readonly(true);
+        fs::set_permissions(&dest, perm).unwrap();
+        assert!(copy_asset(&ws_root, &format!("assets/{id}/img.png"), &dest).is_err());
+        assert_eq!(fs::read(&dest).unwrap(), b"user-file");
     }
 
     #[test]

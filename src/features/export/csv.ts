@@ -18,9 +18,16 @@ const BOM = "﻿";
 
 export type CsvScope = "all" | "view";
 
-/** RFC 4180 셀: 쉼표·큰따옴표·줄바꿈이 있으면 큰따옴표로 감싸고, 안의 큰따옴표는 두 번 쓴다 */
+/** 표 계산 프로그램이 식으로 읽을 수 있는 시작 글자 (수식 주입) */
+const FORMULA_START = /^[=+\-@\t\r]/;
+/** 그냥 숫자(`-3`, `+1.5`)는 식이 아니라서 그대로 둔다 */
+const PLAIN_NUMBER = /^[+-]?(\d+\.?\d*|\.\d+)$/;
+
+/** RFC 4180 셀: 쉼표·큰따옴표·줄바꿈이 있으면 큰따옴표로 감싸고, 안의 큰따옴표는 두 번 쓴다.
+ * `=`·`+`·`-`·`@`·탭·CR로 시작하는 글자 값은 앞에 `'`를 붙여 식으로 실행되지 않게 한다(OWASP CSV 주입 방어). */
 export function csvCell(value: string): string {
-  return /[",\r\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
+  const safe = FORMULA_START.test(value) && !PLAIN_NUMBER.test(value) ? `'${value}` : value;
+  return /[",\r\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
 }
 
 const localDate = (iso: string) => {

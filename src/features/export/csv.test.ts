@@ -159,3 +159,19 @@ describe("지금 보기 CSV (DATA-13 · scope view)", () => {
     );
   });
 });
+
+describe("csvCell: 수식 주입 방어", () => {
+  it("=, +, -, @, 탭, CR로 시작하는 글자 값은 앞에 '를 붙인다", () => {
+    expect(csvCell("=1+1")).toBe("'=1+1");
+    expect(csvCell("+cmd")).toBe("'+cmd");
+    expect(csvCell("-x")).toBe("'-x");
+    expect(csvCell("@SUM(A1)")).toBe("'@SUM(A1)");
+    expect(csvCell("\t=x")).toBe("'\t=x");
+    expect(csvCell("\r=x")).toBe('"\'\r=x"');
+  });
+  it("진짜 숫자는 그대로 두고, 따옴표 처리와 함께 동작한다", () => {
+    expect(csvCell("-3")).toBe("-3");
+    expect(csvCell("+1.5")).toBe("+1.5");
+    expect(csvCell("=a,b")).toBe('"\'=a,b"');
+  });
+});

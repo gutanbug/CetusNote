@@ -2,7 +2,7 @@ import { msg } from "@/lib/i18n";
 import type { Page } from "@/lib/storage";
 import { capUtf8Bytes } from "@/lib/utf8-cap";
 import { collectionToCsv, fieldText } from "./csv";
-import { pageToMarkdown, type MdNode } from "./markdown";
+import { pageToMarkdown, windowsSafeName, type MdNode } from "./markdown";
 
 /**
  * 워크스페이스 전체 Markdown 내보내기 (DATA-10, ADR-014). 이 파일은 "무엇을 어느 경로에 쓸지"만 정한다.
@@ -49,7 +49,7 @@ const INDEX = "index";
 /** 이름 한 조각의 UTF-8 바이트 상한. 파일 시스템 255바이트에서 `.md`(3바이트)를 뺀 값이라 폴더·`.md` 파일 모두 들어간다 */
 export const NAME_MAX_BYTES = 252;
 
-/** 파일·폴더 이름 한 조각: 금지 글자·제어 문자를 빼고, 공백을 줄이고, 앞의 점을 떼고, 252바이트(UTF-8)로 자른다 */
+/** 파일·폴더 이름 한 조각: 금지 글자·제어 문자를 빼고, 공백을 줄이고, 앞의 점을 떼고, 252바이트(UTF-8)로 자른 뒤 Windows 예약 이름과 끝의 점·공백을 처리한다 */
 export function sanitizeFileName(raw: string): string {
   const cleaned = raw
     // 제어 문자를 빼는 것이 목적이라 이 정규식은 허용한다
@@ -59,7 +59,7 @@ export function sanitizeFileName(raw: string): string {
     .replace(/\s+/g, " ")
     .replace(/^\.+/, "")
     .trim();
-  const cut = capUtf8Bytes(cleaned, NAME_MAX_BYTES).trim();
+  const cut = windowsSafeName(capUtf8Bytes(cleaned, NAME_MAX_BYTES).trim()).trim();
   return cut || msg().features.untitled;
 }
 

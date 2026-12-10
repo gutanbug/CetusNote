@@ -394,3 +394,22 @@ describe("문서 아래 폴더 내보내기 (SHELL-14, DATA-10)", () => {
     expect(paths(out.manifest.files).sort()).toEqual(["프로젝트.md", "프로젝트/자료/할 일.md"]);
   });
 });
+
+describe("sanitizeFileName: Windows 예약 이름과 끝의 점·공백", () => {
+  it("장치 이름은 확장자와 대소문자와 관계없이 앞에 _를 붙인다", () => {
+    expect(sanitizeFileName("CON")).toBe("_CON");
+    expect(sanitizeFileName("con.txt")).toBe("_con.txt");
+    expect(sanitizeFileName("LPT9.md")).toBe("_LPT9.md");
+    expect(sanitizeFileName("com1")).toBe("_com1");
+  });
+  it("이름이 예약어로 시작만 하면 그대로 둔다", () => {
+    expect(sanitizeFileName("console")).toBe("console");
+    expect(sanitizeFileName("COM10")).toBe("COM10");
+    expect(sanitizeFileName("nullable")).toBe("nullable");
+  });
+  it("끝의 점과 공백은 떼고, 떼고 나서 예약 이름이면 _를 붙인다", () => {
+    expect(sanitizeFileName("file. ")).toBe("file");
+    expect(sanitizeFileName("NUL . ")).toBe("_NUL");
+    expect(sanitizeFileName("끝.. ")).toBe("끝");
+  });
+});

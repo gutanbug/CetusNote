@@ -766,3 +766,15 @@ describe("EDIT-46 · 임베드 · 미리보기 코드 블록 마크다운 (embed
     expect(md).not.toContain("split");
   });
 });
+
+describe("markdownFileName: Windows 예약 이름과 끝의 점·공백", () => {
+  it("예약 이름은 _를 붙여 .md 앞에 둔다", () => {
+    expect(markdownFileName({ title: "CON" })).toBe("_CON.md");
+    expect(markdownFileName({ title: "aux.x" })).toBe("_aux.x.md");
+    expect(markdownFileName({ title: "Nul" })).toBe("_Nul.md");
+  });
+  it("끝의 점·공백은 뗀다", () => {
+    expect(markdownFileName({ title: "end. " })).toBe("end.md");
+    expect(markdownFileName({ title: "...  " })).toBe("제목 없음.md");
+  });
+});
