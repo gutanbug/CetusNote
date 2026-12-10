@@ -84,6 +84,27 @@ describe("지금 동기화 (SYNC-03)", () => {
     expect(call).toHaveBeenCalledTimes(1);
   });
 
+  it("화면 반영에 실패해도 결과는 돌려주고 sync_apply_failed를 남긴다", async () => {
+    let failApply = false;
+    const { store } = await ready(
+      { nowResult: { downloaded: 1, written: ["P1"] } },
+      {
+        flush: async () => true,
+        applyOutside: async () => {
+          if (failApply) throw new Error("boom");
+        },
+      },
+    );
+    failApply = true;
+    expect(await store.getState().syncNow(COPY_SUFFIX)).toMatchObject({ downloaded: 1 });
+    expect(store.getState().errorCode).toBe("sync_apply_failed");
+    expect(store.getState().syncing).toBe(false);
+    // 다음에 성공하면 지운다
+    failApply = false;
+    await store.getState().syncNow(COPY_SUFFIX);
+    expect(store.getState().errorCode).toBeNull();
+  });
+
   it("처음 맞추기 전에는 sync_not_initialized", async () => {
     const { store } = await ready({}, undefined, false);
     expect(await store.getState().syncNow(COPY_SUFFIX)).toBeNull();

@@ -12,7 +12,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { toast } from "@/components/ui/toast";
-import { syncStore, useSync } from "@/features/sync";
+import { APPLY_FAILED, syncStore, useSync } from "@/features/sync";
 import { getLocale, useMessages } from "@/lib/i18n";
 import { currentPlatform, revealLabel } from "@/lib/platform-labels";
 import { canReveal, revealInFinder } from "@/lib/storage/open-link";
@@ -313,8 +313,10 @@ function SyncNowRow({ status }: { status: SyncStatus }) {
 
   const start = async () => {
     const result = await syncStore.getState().syncNow(t.conflictSuffix);
+    const code = syncStore.getState().errorCode;
     if (result) toast(t.nowDone(result));
-    else if (syncStore.getState().errorCode) toast.error(errorText(syncStore.getState().errorCode));
+    // 동기화가 끝났어도 화면 반영에 실패했으면 함께 알린다
+    if (code && (!result || code === APPLY_FAILED)) toast.error(errorText(code));
   };
 
   return (
@@ -359,6 +361,7 @@ function FirstSyncDialog({ open, onClose }: { open: boolean; onClose: () => void
     }
     toast(t.firstDone(result));
     if (result.backup) toast(t.firstBackup);
+    if (syncStore.getState().errorCode === APPLY_FAILED) toast.error(errorText(APPLY_FAILED));
     onClose();
   };
 

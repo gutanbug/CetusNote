@@ -422,6 +422,8 @@ export const settings = {
       sync_unreachable: "원격 폴더를 읽을 수 없어요. 연결 상태를 확인해 주세요",
       sync_not_initialized: "처음 맞추기를 먼저 해 주세요",
       sync_timeout: "원격 폴더가 너무 느려요. 잠시 뒤 다시 해 주세요",
+      sync_apply_failed:
+        "동기화는 끝났지만 화면에 바로 반영하지 못했어요. 워크스페이스를 다시 열면 보여요",
       io: "동기화 설정을 처리하지 못했어요. 다시 해 주세요",
     },
   },

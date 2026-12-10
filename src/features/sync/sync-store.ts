@@ -81,7 +81,20 @@ const noHooks: SyncHooks = {
 
 const codeOf = (e: unknown): string => (e instanceof StorageError ? e.code : "io");
 
+/**
+ * 동기화는 끝났지만 받은 페이지를 화면에 반영하지 못했을 때의 errorCode.
+ * 동작은 성공(결과를 돌려준다)이고, 화면이 「다시 열면 보여요」를 알린다
+ */
+export const APPLY_FAILED = "sync_apply_failed";
+
 export function createSyncStore(storage: SyncDeps, hooks: SyncHooks = noHooks) {
+  /** 화면 반영. 실패하면 false (던지지 않는다) */
+  const applyQuietly = (result: SyncWrites) =>
+    hooks.applyOutside(result).then(
+      () => true,
+      () => false,
+    );
+
   return createStore<SyncState>()((set, get) => {
     /** 명령 하나를 실행한다. 실패하면 코드만 남기고 false */
     const run = async (task: () => Promise<SyncStatus | null>): Promise<boolean> => {
@@ -152,10 +165,15 @@ export function createSyncStore(storage: SyncDeps, hooks: SyncHooks = noHooks) {
             maxSchema: PAGE_SCHEMA_VERSION,
             conflictSuffix,
           });
-          // 받은 내용을 화면에 반영한다. 실패해도 다음 주기 확인이 다시 본다
-          await hooks.applyOutside(result).catch(() => undefined);
+          // 받은 내용을 화면에 반영한다. 파일은 이미 맞춰졌으므로 실패해도 결과는 돌려주고 알리기만 한다
+          const applied = await applyQuietly(result);
           const fresh = await storage.syncStatus().catch(() => null);
-          set({ loading: false, firstPlan: null, ...(fresh ? { status: fresh } : {}) });
+          set({
+            loading: false,
+            firstPlan: null,
+            errorCode: applied ? null : APPLY_FAILED,
+            ...(fresh ? { status: fresh } : {}),
+          });
           return result;
         } catch (e) {
           set({ loading: false, errorCode: codeOf(e) });
@@ -172,9 +190,13 @@ export function createSyncStore(storage: SyncDeps, hooks: SyncHooks = noHooks) {
             return null;
           }
           const result = await storage.syncNow({ maxSchema: PAGE_SCHEMA_VERSION, conflictSuffix });
-          await hooks.applyOutside(result).catch(() => undefined);
+          const applied = await applyQuietly(result);
           const fresh = await storage.syncStatus().catch(() => null);
-          set({ syncing: false, ...(fresh ? { status: fresh } : {}) });
+          set({
+            syncing: false,
+            errorCode: applied ? null : APPLY_FAILED,
+            ...(fresh ? { status: fresh } : {}),
+          });
           return result;
         } catch (e) {
           set({ syncing: false, errorCode: codeOf(e) });

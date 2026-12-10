@@ -462,7 +462,8 @@ pub(super) fn copy_page(page: &Value, from: &str, to: &str, title_suffix: &str) 
 }
 
 /// 자산 대응표대로 받는다. 키의 페이지 id는 `from`과 같아야 하고, 받은 경로는 `to`로 바꾼다.
-/// 받지 못한 자산은 세기만 하고 페이지 쓰기는 막지 않는다.
+/// 받지 못한 자산은 세기만 하고 페이지 쓰기는 막지 않는다. 다 받았으면(또는 이미 있으면) true.
+/// 형식이 틀린 키는 다시 받아도 소용없으므로 false로 치지 않는다
 pub(super) fn fetch_assets(
     ws_dir: &Path,
     root: &Path,
@@ -470,8 +471,9 @@ pub(super) fn fetch_assets(
     from: &str,
     to: &str,
     tally: &mut AssetTally,
-) {
+) -> bool {
     let prefix = format!("{ASSETS_DIR}/{from}/");
+    let mut ok = true;
     for (key, sha) in map {
         let Some(name) = key.strip_prefix(&prefix) else {
             tally.invalid += 1;
@@ -481,9 +483,13 @@ pub(super) fn fetch_assets(
         match assets::download(ws_dir, root, &target, sha.as_str().unwrap_or("")) {
             Ok(true) => tally.downloaded += 1,
             Ok(false) => {}
-            Err(_) => tally.invalid += 1,
+            Err(_) => {
+                tally.invalid += 1;
+                ok = false;
+            }
         }
     }
+    ok
 }
 
 /// 자산 받기 개수 (받은 것 · 받지 못한 것)
@@ -493,8 +499,8 @@ pub(super) struct AssetTally {
     pub invalid: u64,
 }
 
-/// 원격 페이지를 `new_id` 파일로 새로 쓴다. 같은 이름의 파일이 있으면 아무것도 하지 않고 false.
-/// `suffix`가 있으면 충돌 사본이다(id·자산 경로·제목을 바꾼다).
+/// 원격 페이지를 `new_id` 파일로 새로 쓴다. 같은 이름의 파일이 있으면 아무것도 하지 않고 None.
+/// 썼으면 자산을 모두 받았는지를 돌려준다. `suffix`가 있으면 충돌 사본이다(id·자산 경로·제목을 바꾼다).
 pub(super) fn write_remote(
     ws: &Workspace,
     ws_dir: &Path,
@@ -502,18 +508,18 @@ pub(super) fn write_remote(
     new_id: &str,
     suffix: Option<&str>,
     tally: &mut AssetTally,
-) -> Result<bool> {
+) -> Result<Option<bool>> {
     let root = ws.root.as_path();
     if fs::symlink_metadata(root.join(PAGES_DIR).join(format!("{new_id}.json"))).is_ok() {
-        return Ok(false);
+        return Ok(None);
     }
     let page = match suffix {
         Some(s) => copy_page(&rp.page, &rp.page_id, new_id, s)?,
         None => rp.page.clone(),
     };
-    fetch_assets(ws_dir, root, &rp.assets, &rp.page_id, new_id, tally);
+    let assets_ok = fetch_assets(ws_dir, root, &rp.assets, &rp.page_id, new_id, tally);
     ws.write_page(&page)?;
-    Ok(true)
+    Ok(Some(assets_ok))
 }
 
 /// 합치기 전 자동 백업 (기존 백업 코드 재사용). 경로를 돌려준다
@@ -677,18 +683,22 @@ pub fn run(ws: &Workspace, max_schema: u64, conflict_suffix: &str) -> Result<Fir
             continue;
         }
         let Some(lp) = local.get(&rp.page_id) else {
-            if write_remote(ws, &ws_dir, rp, &rp.page_id, None, &mut tally)? {
+            let written = write_remote(ws, &ws_dir, rp, &rp.page_id, None, &mut tally)?;
+            sync.set_base(&rp.page_id, Some(&rp.rev), &rp.hash, &rp.page)?;
+            if let Some(assets_ok) = written {
                 result.downloaded += 1;
                 result.written.push(rp.page_id.clone());
+                if !assets_ok {
+                    sync.set_assets_from(&rp.page_id, Some(&rp.rev));
+                }
             }
-            sync.set_base(&rp.page_id, Some(&rp.rev), &rp.hash, &rp.page)?;
             continue;
         };
         let local_hash = content_hash(lp);
         let base = sync.get(&rp.page_id).cloned();
         if local_hash == rp.hash {
             result.same += 1;
-            fetch_assets(
+            let assets_ok = fetch_assets(
                 &ws_dir,
                 root,
                 &rp.assets,
@@ -697,6 +707,9 @@ pub fn run(ws: &Workspace, max_schema: u64, conflict_suffix: &str) -> Result<Fir
                 &mut tally,
             );
             sync.set_base(&rp.page_id, Some(&rp.rev), &rp.hash, &rp.page)?;
+            if !assets_ok {
+                sync.set_assets_from(&rp.page_id, Some(&rp.rev));
+            }
         } else if base
             .as_ref()
             .is_some_and(|b| b.base_rev.as_deref() == Some(rp.rev.as_str()))
@@ -706,7 +719,7 @@ pub fn run(ws: &Workspace, max_schema: u64, conflict_suffix: &str) -> Result<Fir
             // 이 기기는 기준 이후 안 바뀌었고 원격만 나아갔다 → 받는다(덮기 전 버전 기록, SYNC-03).
             // 커서를 끝까지 옮기므로 여기서 받지 않으면 다음 동기화가 이 항목을 다시 보지 않는다
             ws.save_version(lp)?;
-            fetch_assets(
+            let assets_ok = fetch_assets(
                 &ws_dir,
                 root,
                 &rp.assets,
@@ -716,6 +729,9 @@ pub fn run(ws: &Workspace, max_schema: u64, conflict_suffix: &str) -> Result<Fir
             );
             ws.write_page(&rp.page)?;
             sync.set_base(&rp.page_id, Some(&rp.rev), &rp.hash, &rp.page)?;
+            if !assets_ok {
+                sync.set_assets_from(&rp.page_id, Some(&rp.rev));
+            }
             result.downloaded += 1;
             result.written.push(rp.page_id.clone());
         } else {
@@ -725,7 +741,7 @@ pub fn run(ws: &Workspace, max_schema: u64, conflict_suffix: &str) -> Result<Fir
                 .map_or("다른 기기", String::as_str);
             let suffix = conflict_suffix.replace(DEVICE_PLACEHOLDER, device);
             let id = copy_id(&rp.page_id, &rp.rev);
-            if write_remote(ws, &ws_dir, rp, &id, Some(&suffix), &mut tally)? {
+            if write_remote(ws, &ws_dir, rp, &id, Some(&suffix), &mut tally)?.is_some() {
                 result.conflict_copies += 1;
                 result.written.push(id.clone());
             }
@@ -747,7 +763,7 @@ pub fn run(ws: &Workspace, max_schema: u64, conflict_suffix: &str) -> Result<Fir
             .map_or("다른 기기", String::as_str);
         let suffix = conflict_suffix.replace(DEVICE_PLACEHOLDER, device);
         let id = copy_id(&rp.page_id, &rp.rev);
-        if write_remote(ws, &ws_dir, rp, &id, Some(&suffix), &mut tally)? {
+        if write_remote(ws, &ws_dir, rp, &id, Some(&suffix), &mut tally)?.is_some() {
             result.conflict_copies += 1;
             result.written.push(id.clone());
         }

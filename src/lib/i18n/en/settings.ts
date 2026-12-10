@@ -432,6 +432,8 @@ export const settings: Messages["settings"] = {
       sync_unreachable: "Can't read the remote folder. Check the connection",
       sync_not_initialized: "Finish the first sync before syncing",
       sync_timeout: "The remote folder is too slow. Try again in a moment",
+      sync_apply_failed:
+        "Sync finished, but the changes couldn't be shown yet. Reopen the workspace to see them",
       io: "Couldn't process the sync settings. Try again",
     },
   },

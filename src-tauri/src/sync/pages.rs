@@ -29,6 +29,9 @@ pub struct PageSync {
     /// 있으면 그 페이지는 받지도 올리지도 않고, 동기화할 때마다 다시 읽어 본다
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub blocked: Vec<String>,
+    /// 받지 못한 그림·첨부가 있는 원격 rev — 동기화할 때마다 이 rev의 대응표로 빠진 것만 다시 받는다
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assets_from: Option<String>,
 }
 
 /// 정규화 내용 해시 (§6.1): `updatedAt`을 뺀 페이지를 키 순서가 정해진 JSON으로 직렬화해 sha256을 구한다.
@@ -120,6 +123,7 @@ impl LocalPages {
                 file_mtime,
                 file_size,
                 blocked: Vec::new(),
+                assets_from: None,
             },
         );
         Ok(())
@@ -176,12 +180,28 @@ impl LocalPages {
                         file_mtime: 0,
                         file_size: 0,
                         blocked: revs.to_vec(),
+                        assets_from: None,
                     },
                 );
             }
             None => {}
         }
         Ok(())
+    }
+
+    /// 자산을 다 받지 못한 원격 rev를 적거나(Some) 지운다(None). 기준이 없는 페이지면 아무것도 하지 않는다
+    pub fn set_assets_from(&mut self, id: &str, rev: Option<&str>) {
+        if let Some(entry) = self.entries.get_mut(id) {
+            entry.assets_from = rev.map(str::to_owned);
+        }
+    }
+
+    /// 자산을 다시 받아야 하는 페이지와 그 rev
+    pub fn assets_pending(&self) -> Vec<(String, String)> {
+        self.entries
+            .iter()
+            .filter_map(|(id, e)| Some((id.clone(), e.assets_from.clone()?)))
+            .collect()
     }
 
     /// 기준을 지운다 (로컬에서 없앤 페이지)

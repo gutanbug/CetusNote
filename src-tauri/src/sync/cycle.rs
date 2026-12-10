@@ -337,7 +337,9 @@ impl Cycle<'_> {
             &id,
             Some(&suffix),
             &mut self.tally,
-        )? {
+        )?
+        .is_some()
+        {
             self.result.conflict_copies += 1;
             self.result.written.push(id);
         }
@@ -354,7 +356,7 @@ impl Cycle<'_> {
         if let Some(l) = local {
             self.ws.save_version(l)?;
         }
-        first::fetch_assets(
+        let assets_ok = first::fetch_assets(
             self.ws_dir,
             self.root,
             &rp.assets,
@@ -365,6 +367,9 @@ impl Cycle<'_> {
         self.ws.write_page(&rp.page)?;
         self.sync
             .set_base(&rp.page_id, Some(&rp.rev), &rp.hash, &rp.page)?;
+        if !assets_ok {
+            self.sync.set_assets_from(&rp.page_id, Some(&rp.rev));
+        }
         self.result.downloaded += 1;
         self.result.written.push(rp.page_id.clone());
         if first::builtin_key(&rp.page).is_some() {
@@ -542,8 +547,12 @@ impl Cycle<'_> {
                 }
             }
             Some(_) if local_hash.as_deref() == Some(w.hash.as_str()) => {
-                first::fetch_assets(self.ws_dir, self.root, &w.assets, id, id, &mut self.tally);
+                let assets_ok =
+                    first::fetch_assets(self.ws_dir, self.root, &w.assets, id, id, &mut self.tally);
                 self.sync.set_base(id, Some(&w.rev), &w.hash, &w.page)?;
+                if !assets_ok {
+                    self.sync.set_assets_from(id, Some(&w.rev));
+                }
             }
             Some(l) if !local_changed => {
                 if !self.replace_with(&w, Some(l))? {
@@ -621,6 +630,25 @@ pub fn run(ws: &Workspace, max_schema: u64, conflict_suffix: &str) -> Result<Cyc
     }
     for (id, entries) in &by_page {
         cy.pull_page(id, entries, retry.remove(id).unwrap_or_default())?;
+    }
+
+    // 1-2. 지난번에 받지 못한 그림·첨부를 다시 받는다. 받은 것이 있으면 화면이 그 페이지를 다시 그리게 한다
+    for (id, rev) in cy.sync.assets_pending() {
+        if cy.skip_push.contains(&id) || page_missing(root, &id) {
+            continue;
+        }
+        let Ok(rp) = first::read_head(&ws_dir, &id, &rev, max_schema) else {
+            continue;
+        };
+        // 다시 못 받은 것은 처음 받을 때 이미 셌으므로 「손상」으로 다시 세지 않는다
+        let mut again = AssetTally::default();
+        if first::fetch_assets(&ws_dir, root, &rp.assets, &id, &id, &mut again) {
+            cy.sync.set_assets_from(&id, None);
+        }
+        if again.downloaded > 0 {
+            cy.tally.downloaded += again.downloaded;
+            cy.result.written.push(id);
+        }
     }
 
     // 2. 이 기기에서 바뀐 페이지 (크기·수정 시각이 기준과 같으면 읽지 않는다)
@@ -1085,6 +1113,54 @@ mod tests {
         assert!(page_missing(&e.a.root, &ta));
         assert!(!page_missing(&e.a.root, &tb));
         assert_eq!(now(&e.a), CycleResult::default());
+        assert_eq!(now(&e.b), CycleResult::default());
+    }
+
+    #[test]
+    fn missing_asset_is_retried_on_next_sync() {
+        let id = pid(1);
+        let e = env(&[note(&id, "그림")]);
+        let png = {
+            let mut b = b"\x89PNG\r\n\x1a\n".to_vec();
+            b.extend_from_slice(b"cycle-asset");
+            b
+        };
+        let src = e.a.write_asset(&id, &png).unwrap();
+        let mut p = read_local(&e.a.root, &id).unwrap().unwrap();
+        p["content"] = json!({"src": src});
+        e.a.write_page(&p).unwrap();
+        assert_eq!(now(&e.a).assets_uploaded, 1);
+
+        // 원격 자산이 아직 도착하지 않았다: 페이지는 받고 자산은 나중에
+        let remote_asset = fs::read_dir(e.ws_dir.join("assets"))
+            .unwrap()
+            .flatten()
+            .map(|f| f.path())
+            .find(|p| p.extension().is_some_and(|x| x == "png"))
+            .unwrap();
+        let parked = e.ws_dir.join("parked.png");
+        fs::rename(&remote_asset, &parked).unwrap();
+        let first = now(&e.b);
+        assert_eq!((first.downloaded, first.assets_downloaded), (1, 0));
+        assert!(!e.b.root.join(&src).exists());
+        let pending = LocalPages::load(&e.b.root).unwrap().assets_pending();
+        assert_eq!(pending.len(), 1);
+
+        // 아직 없으면 조용히 기다린다 (손상으로 다시 세지 않는다)
+        let wait = now(&e.b);
+        assert_eq!((wait.invalid, wait.assets_downloaded), (0, 0));
+
+        fs::rename(&parked, &remote_asset).unwrap();
+        let got = now(&e.b);
+        assert_eq!(got.assets_downloaded, 1);
+        assert_eq!(got.written, vec![id.clone()], "화면이 다시 그리게 한다");
+        assert_eq!(fs::read(e.b.root.join(&src)).unwrap(), png);
+        assert!(
+            LocalPages::load(&e.b.root)
+                .unwrap()
+                .assets_pending()
+                .is_empty()
+        );
         assert_eq!(now(&e.b), CycleResult::default());
     }
 

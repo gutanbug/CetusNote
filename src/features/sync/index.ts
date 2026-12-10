@@ -4,7 +4,13 @@ import { getStorage } from "@/lib/storage/default";
 import { createSyncStore } from "./sync-store";
 import type { SyncState, SyncWrites } from "./sync-store";
 
-export { createSyncStore, type SyncHooks, type SyncState, type SyncWrites } from "./sync-store";
+export {
+  APPLY_FAILED,
+  createSyncStore,
+  type SyncHooks,
+  type SyncState,
+  type SyncWrites,
+} from "./sync-store";
 
 /** 앱 단위 동기화 스토어. 설정 › 동기화 탭이 읽는다. 처음 맞추기·지금 동기화는 저장 → 실행 → 바깥 변경 반영 순서로 한다 */
 export const syncStore = createSyncStore(getStorage(), {
