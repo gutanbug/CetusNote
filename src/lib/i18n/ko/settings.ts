@@ -241,12 +241,14 @@ export const settings = {
     skippedRead: (name: string) => `${name} (읽지 못했어요)`,
     readFail: "읽지 못했어요",
     readAllFail: "가져올 파일을 읽지 못했어요",
+    cleanupFail: "빈 문서를 휴지통에서 지우지 못했어요",
     noDocs: "가져올 문서가 없어요",
     imageMissing: "그림 파일이 없어요",
   },
   importFile: {
     readDocFail: "문서를 읽지 못했어요",
     readFail: "읽지 못했어요",
+    cleanupFail: "빈 문서를 휴지통에서 지우지 못했어요",
     unsupported: "지원하지 않는 형식이에요",
     folderUnknown: "폴더를 알 수 없어요",
     noDocs: "가져올 문서가 없어요",
@@ -262,6 +264,8 @@ export const settings = {
     partialFail: (n: number, list: string, more: boolean) =>
       `${n}개 항목은 저장하지 못했어요: ${list}${more ? " 외" : ""}`,
     openFolder: "폴더 열기",
+    unreadable: (n: number, list: string, more: boolean) =>
+      `문서 ${n}개의 본문을 읽지 못해 내보내지 않았어요: ${list}${more ? " 외" : ""}`,
   },
   pdf: {
     timeout: "PDF를 제때 만들지 못했어요. 다시 시도해 주세요.",

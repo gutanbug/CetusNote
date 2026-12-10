@@ -3,8 +3,7 @@ import { SettingsRow } from "@/components/page/settings-row";
 import { ShortcutRecorder } from "@/components/page/shortcut-recorder";
 import { Segmented } from "@/components/ui/segmented";
 import { Switch } from "@/components/ui/switch";
-import { toast } from "@/components/ui/toast";
-import { changeAppPrefs, type AppPrefsResult } from "@/features/session/app-prefs";
+import { changeAppPrefs, notifyAppPrefsFailure } from "@/features/session/app-prefs";
 import { DEFAULT_APP_PREFS, type AppPrefs, type DoubleTapKey } from "@/features/session/store";
 import { useSession } from "@/features/session";
 import { useMessages } from "@/lib/i18n";
@@ -20,26 +19,9 @@ export function QuickInputSettings() {
   const doubleTap = useSession((s) => s.doubleTap);
   const isMac = currentPlatform() === "mac";
 
-  const notify = React.useCallback(
-    (result: AppPrefsResult) => {
-      if (result.ok) return;
-      toast.error(
-        result.code === "shortcut_unavailable"
-          ? g.prefShortcutUnavailable
-          : result.code === "accessibility_required"
-            ? g.prefAccessibilityRequired
-            : g.prefFailed,
-      );
-    },
-    [g],
-  );
-
-  const apply = React.useCallback(
-    (patch: Partial<AppPrefs>) => {
-      void changeAppPrefs(patch).then(notify);
-    },
-    [notify],
-  );
+  const apply = React.useCallback((patch: Partial<AppPrefs>) => {
+    void changeAppPrefs(patch).then(notifyAppPrefsFailure);
+  }, []);
 
   const onShortcut = React.useCallback(
     (quickShortcut: string) => apply({ quickShortcut }),

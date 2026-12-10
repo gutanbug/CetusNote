@@ -1,11 +1,52 @@
 //! 메뉴 막대·로그인 시작·빠른 입력 단축키·두 번 누르기 설정을 Rust 쪽에 적용한다 (SYS-15, QN-03).
 //! 값의 원본은 프런트엔드 설정(settings.json)이다. 앱이 열릴 때와 설정을 바꿀 때 `app_prefs_apply`로 넘긴다.
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize, Serializer};
 use tauri::AppHandle;
 
 use crate::double_tap::{self, ModifierKey};
 use crate::storage::{Result, StorageError};
+
+/// 설정 적용 실패. 실패한 설정마다 사유 코드가 `failures`에 순서대로 든다 (첫 번째가 대표 코드).
+/// `shortcut_registered`는 적용 뒤 빠른 입력 단축키가 실제로 등록돼 있는지다. 프런트엔드가 설정 값을 여기에 맞춘다.
+pub struct AppPrefsError {
+    pub failures: Vec<StorageError>,
+    pub shortcut_registered: bool,
+}
+
+impl Serialize for AppPrefsError {
+    fn serialize<S: Serializer>(&self, s: S) -> std::result::Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
+        // `combine`이 실패가 있을 때만 만들므로 비어 있지 않다
+        let first = &self.failures[0];
+        let codes: Vec<&str> = self.failures.iter().map(|f| f.code).collect();
+        let mut st = s.serialize_struct("AppPrefsError", 4)?;
+        st.serialize_field("code", first.code)?;
+        st.serialize_field(
+            "message",
+            &crate::i18n::error_message(first.code, &first.message),
+        )?;
+        st.serialize_field("failures", &codes)?;
+        st.serialize_field("shortcutRegistered", &self.shortcut_registered)?;
+        st.end()
+    }
+}
+
+/// 설정별 적용 결과를 합친다. 실패가 없으면 Ok, 있으면 실패를 적용 순서대로 모아 돌려준다
+pub fn combine(
+    outcomes: Vec<Result<()>>,
+    shortcut_registered: bool,
+) -> std::result::Result<(), AppPrefsError> {
+    let failures: Vec<StorageError> = outcomes.into_iter().filter_map(|r| r.err()).collect();
+    if failures.is_empty() {
+        Ok(())
+    } else {
+        Err(AppPrefsError {
+            failures,
+            shortcut_registered,
+        })
+    }
+}
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -20,16 +61,23 @@ pub struct AppPrefs {
     pub double_tap: String,
 }
 
-/// 설정을 적용한다. 단축키 등록이나 권한이 안 되면 사유 코드와 함께 실패한다
+/// 설정을 적용한다. 설정마다 따로 적용해서 한 설정이 실패해도 나머지는 적용된다.
+/// 실패는 모아서 돌려주며, 어느 설정이 실패했는지는 사유 코드로 구분된다
 #[tauri::command]
-pub fn app_prefs_apply(app: AppHandle, prefs: AppPrefs) -> Result<()> {
+pub fn app_prefs_apply(app: AppHandle, prefs: AppPrefs) -> std::result::Result<(), AppPrefsError> {
+    let mut outcomes: Vec<Result<()>> = Vec::new();
     #[cfg(desktop)]
     {
-        crate::shortcut::set(&app, &prefs.quick_shortcut)?;
-        apply_autostart(&app, prefs.launch_at_login)?;
+        outcomes.push(crate::shortcut::set(&app, &prefs.quick_shortcut));
+        outcomes.push(apply_autostart(&app, prefs.launch_at_login));
     }
     crate::tray::set_resident(&app, prefs.menu_bar_resident);
-    apply_double_tap(&app, &prefs.double_tap)
+    outcomes.push(apply_double_tap(&app, &prefs.double_tap));
+    #[cfg(desktop)]
+    let registered = crate::shortcut::is_registered();
+    #[cfg(not(desktop))]
+    let registered = true;
+    combine(outcomes, registered)
 }
 
 /// 메인 창 닫기 마무리 (프런트엔드가 저장을 끝낸 뒤 부른다). 메뉴 막대에 남기면 숨기고, 아니면 닫는다.
@@ -111,6 +159,40 @@ mod tests {
             parse_double_tap("shift").expect("shift"),
             Some(ModifierKey::Shift)
         );
+    }
+
+    #[test]
+    fn combine_is_ok_when_every_setting_applies() {
+        assert!(combine(vec![Ok(()), Ok(())], true).is_ok());
+        assert!(combine(Vec::new(), true).is_ok());
+    }
+
+    #[test]
+    fn combine_keeps_every_failure_in_order() {
+        let outcomes = vec![
+            Err(StorageError::new("shortcut_unavailable", "x")),
+            Ok(()),
+            Err(StorageError::new("accessibility_required", "y")),
+        ];
+        let err = combine(outcomes, false).expect_err("two failures");
+        let value = serde_json::to_value(&err).expect("serialize");
+        assert_eq!(value["code"], "shortcut_unavailable");
+        assert_eq!(
+            value["failures"],
+            serde_json::json!(["shortcut_unavailable", "accessibility_required"])
+        );
+        assert_eq!(value["shortcutRegistered"], false);
+        assert!(value["message"].is_string());
+    }
+
+    #[test]
+    fn combine_reports_a_single_failure_without_the_others() {
+        let outcomes = vec![Ok(()), Err(StorageError::new("autostart_failed", "z"))];
+        let err = combine(outcomes, true).expect_err("one failure");
+        let value = serde_json::to_value(&err).expect("serialize");
+        assert_eq!(value["code"], "autostart_failed");
+        assert_eq!(value["failures"], serde_json::json!(["autostart_failed"]));
+        assert_eq!(value["shortcutRegistered"], true);
     }
 
     #[test]

@@ -58,16 +58,31 @@ fn message(code: &str) -> &'static str {
     }
 }
 
+/// 지금 단축키가 등록돼 있는지. 설정 값과 실제 등록 상태를 맞출 때 쓴다
+#[cfg_attr(not(desktop), allow(dead_code))]
+pub fn is_registered() -> bool {
+    CURRENT.lock().unwrap_or_else(|e| e.into_inner()).is_some()
+}
+
 /// 단축키를 (다시) 등록한다. 등록에 실패하면 이전 단축키를 그대로 살린다.
+/// 빈 조합은 「단축키 없음」이다: 등록된 것을 풀고 성공한다 (등록 실패 뒤 설정 값을 비울 때 쓴다).
 #[cfg(desktop)]
 pub fn set(app: &AppHandle, combo: &str) -> Result<()> {
-    let next = validate(combo).map_err(|code| StorageError::new(code, message(code)))?;
+    let clear = combo.trim().is_empty();
+    let next = if clear {
+        None
+    } else {
+        Some(validate(combo).map_err(|code| StorageError::new(code, message(code)))?)
+    };
     let gs = app.global_shortcut();
     let mut current = CURRENT.lock().unwrap_or_else(|e| e.into_inner());
     let previous = current.take();
     if let Some(old) = previous {
         let _ = gs.unregister(old);
     }
+    let Some(next) = next else {
+        return Ok(());
+    };
     if gs.is_registered(next) {
         let _ = gs.unregister(next);
     }
@@ -119,6 +134,11 @@ mod tests {
         assert_eq!(validate("Alt+"), Err("invalid_shortcut"));
         assert_eq!(validate(""), Err("invalid_shortcut"));
         assert_eq!(validate("+Alt+Space"), Err("invalid_shortcut"));
+    }
+
+    #[test]
+    fn nothing_is_registered_before_set() {
+        assert!(!is_registered());
     }
 
     #[test]

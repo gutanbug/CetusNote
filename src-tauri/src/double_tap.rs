@@ -230,6 +230,13 @@ mod monitor {
         }
     }
 
+    /// NSEvent 블록 안에서 불린다. 패닉이 Objective-C 쪽으로 나가면 앱이 꺼지므로 여기서 막는다 (lib.rs 전역 단축키와 같은 방식)
+    fn guarded_flags_changed(app: &AppHandle, event: &NSEvent) {
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            on_flags_changed(app, event)
+        }));
+    }
+
     fn on_other_key() {
         DETECTOR
             .lock()
@@ -245,12 +252,12 @@ mod monitor {
         let app_global = app.clone();
         let flags_global = RcBlock::new(move |event: NonNull<NSEvent>| {
             // SAFETY: 시스템이 살아 있는 이벤트 포인터를 넘긴다
-            on_flags_changed(&app_global, unsafe { event.as_ref() });
+            guarded_flags_changed(&app_global, unsafe { event.as_ref() });
         });
         let app_local = app.clone();
         let flags_local = RcBlock::new(move |event: NonNull<NSEvent>| -> *mut NSEvent {
             // SAFETY: 시스템이 살아 있는 이벤트 포인터를 넘긴다
-            on_flags_changed(&app_local, unsafe { event.as_ref() });
+            guarded_flags_changed(&app_local, unsafe { event.as_ref() });
             event.as_ptr()
         });
         let keys_global = RcBlock::new(move |_event: NonNull<NSEvent>| on_other_key());

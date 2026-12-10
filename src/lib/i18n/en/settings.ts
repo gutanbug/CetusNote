@@ -249,12 +249,14 @@ export const settings: Messages["settings"] = {
     skippedRead: (name: string) => `${name} (couldn't read)`,
     readFail: "Couldn't read",
     readAllFail: "Couldn't read the files to import",
+    cleanupFail: "Couldn't remove the empty page from trash",
     noDocs: "No documents to import",
     imageMissing: "Image file not found",
   },
   importFile: {
     readDocFail: "Couldn't read the document",
     readFail: "Couldn't read",
+    cleanupFail: "Couldn't remove the empty page from trash",
     unsupported: "Unsupported format",
     folderUnknown: "Unknown folder",
     noDocs: "No documents to import",
@@ -270,6 +272,8 @@ export const settings: Messages["settings"] = {
     partialFail: (n: number, list: string, more: boolean) =>
       `${n} ${n === 1 ? "item" : "items"} couldn't be saved: ${list}${more ? " and more" : ""}`,
     openFolder: "Open folder",
+    unreadable: (n: number, list: string, more: boolean) =>
+      `Nothing was exported because ${n} ${n === 1 ? "page" : "pages"} couldn't be read: ${list}${more ? " and more" : ""}`,
   },
   pdf: {
     timeout: "Couldn't make the PDF in time. Please try again.",
