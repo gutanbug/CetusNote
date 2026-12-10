@@ -7,6 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.12] - 2026-12-10
+
+### Added
+
+- Open files from Finder as new tabs (EDIT-50): files dragged from Finder, Windows Explorer or a Linux file manager onto the app outside a note body now open as new pages in new tabs (one per file, the last one active) instead of replacing the window with the file. A quiet "Drop to open in a new tab" hint shows while dragging. Dropping on the macOS Dock icon or choosing Open With › Cetus Note opens files the same way; Cetus Note registers as an alternate (not default) app for Markdown, text, CSV/TSV, JSON, notebooks, HTML and Word files. Dropping into a note body still opens the file in place (EDIT-49).
+- Back up on quit (DATA-05): when automatic backup is on and something changed since the last backup, closing the app makes one more backup. Only the latest quit backup of each day is kept, and quitting never waits more than five seconds for it.
+- Executable attachments ask first (EDIT-31): opening an attachment that can run as a program (.app, .pkg, .command, .sh, .exe and similar) shows a confirmation with "Show in Finder" as the main action.
+
+### Fixed
+
+- Collection record values no longer disappear: properties edited in the table, board or calendar of a record that was never opened are saved right away instead of only when the app quits, and the save status no longer says "Saved" while they wait. (SYS-10)
+- Opening a record whose body has not been read yet no longer shows an empty body, and typing there no longer overwrites the saved body. (SYS-10)
+- Reminders edited in the main window and the quick input window no longer overwrite each other. (QN-03)
+- Permanently deleting a page no longer deletes it if it is restored while the delete is running, and no longer leaves orphan versions behind. (DATA-09)
+- Version history no longer records the previous workspace's content after switching folders, and restoring a version keeps what you typed while it loaded. (DATA-09)
+- Switching workspaces re-checks for unsaved edits right before switching; a failed switch no longer leaves the folder locked. (DATA-03)
+- Workspace Markdown export stops with a list of pages it could not read instead of writing empty files; exported file names avoid Windows reserved names; CSV export no longer lets cell values run as spreadsheet formulas. (DATA-10)
+- Hiding or deleting a pinned table column no longer pins the next column instead. (COLL-02)
+- Search keeps a page's body text when the page is renamed during startup indexing; backlinks count a link split by formatting once; to-dos show the current title of mentioned pages. (SHELL-03, PAGE-09, SHELL-13)
+- A quick-input shortcut that another app is using no longer stops the other app settings from applying, and you are told about it. (SET-05)
+- Imports no longer leave an empty "Untitled" page when the app quits mid-import; block math inside quotes and lists pastes as math; quoted CSV fields after a space stay together. (SET-06, EDIT-49)
+- Saving an AI provider key rolls back if the key list cannot be written. (SET-09)
+- Template tabs no longer disappear when you switch to another tab. (SHELL-11)
+
 ## [0.1.11] - 2026-12-08
 
 ### Added
@@ -249,7 +273,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Initial development version. Not released publicly.
 
-[Unreleased]: https://github.com/gutanbug/CetusNote/compare/v0.1.11...HEAD
+[Unreleased]: https://github.com/gutanbug/CetusNote/compare/v0.1.12...HEAD
+[0.1.12]: https://github.com/gutanbug/CetusNote/compare/v0.1.11...v0.1.12
 [0.1.11]: https://github.com/gutanbug/CetusNote/compare/v0.1.10...v0.1.11
 [0.1.10]: https://github.com/gutanbug/CetusNote/compare/v0.1.9...v0.1.10
 [0.1.9]: https://github.com/gutanbug/CetusNote/compare/v0.1.8...v0.1.9
