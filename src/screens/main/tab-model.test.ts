@@ -11,6 +11,7 @@ import {
   replaceActive,
   startTabs,
   tabOfView,
+  tabOpenable,
 } from "./tab-model";
 
 const p = (id: string): Tab => ({ kind: "page", id });
@@ -112,5 +113,49 @@ describe("이미 열린 페이지는 그 탭으로 간다 (SHELL-11)", () => {
     const s = closeTab({ tabs: [p("a")], active: 0 }, 0);
     expect(s).toEqual({ tabs: [home], active: 0 });
     expect(s.tabs.length).toBe(1);
+  });
+});
+
+describe("페이지 탭이 열 수 있는지 (PAGE-14 템플릿 편집 탭)", () => {
+  const meta = (over: Record<string, unknown>) =>
+    ({
+      id: "x",
+      kind: "page",
+      title: "t",
+      parentId: null,
+      trashedAt: null,
+      template: null,
+      ...over,
+    }) as never;
+
+  it("템플릿 페이지 탭은 살아 있다 (편집하려고 여는 페이지)", () => {
+    const pages = { t: meta({ id: "t", template: { category: "work", builtin: null } }) };
+    expect(tabOpenable(pages, "t")).toBe(true);
+  });
+
+  it("휴지통 템플릿, 없는 페이지, 폴더는 죽은 탭이다", () => {
+    const pages = {
+      t: meta({ id: "t", template: { category: "work" }, trashedAt: "2026-01-01" }),
+      f: meta({ id: "f", kind: "folder" }),
+    };
+    expect(tabOpenable(pages, "t")).toBe(false);
+    expect(tabOpenable(pages, "f")).toBe(false);
+    expect(tabOpenable(pages, "gone")).toBe(false);
+  });
+
+  it("일반 페이지는 휴지통 조상이 있으면 죽은 탭이다", () => {
+    const pages = {
+      a: meta({ id: "a", trashedAt: "2026-01-01" }),
+      b: meta({ id: "b", parentId: "a" }),
+      c: meta({ id: "c" }),
+    };
+    expect(tabOpenable(pages, "b")).toBe(false);
+    expect(tabOpenable(pages, "c")).toBe(true);
+  });
+
+  it("pruneTabs는 템플릿 탭을 지우지 않는다", () => {
+    const pages = { t: meta({ id: "t", template: { category: "work" } }) };
+    const s = pruneTabs({ tabs: [home, p("t")], active: 0 }, (id) => tabOpenable(pages, id));
+    expect(ids(s.tabs)).toEqual(["home", "t"]);
   });
 });

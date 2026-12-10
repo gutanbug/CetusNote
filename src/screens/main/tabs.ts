@@ -1,7 +1,6 @@
 import { pagesStore } from "@/features/pages";
 import { sessionStore, type Tab } from "@/features/session";
 import { openPage } from "./actions";
-import { resolveMention } from "./mention-model";
 import {
   addBackgroundTab,
   closeTab,
@@ -10,6 +9,7 @@ import {
   openNewTab,
   pruneTabs,
   startTabs,
+  tabOpenable,
   tabOfView,
   type Tabs,
 } from "./tab-model";
@@ -26,7 +26,7 @@ const read = (): Tabs => {
   return { tabs: s.tabs, active: s.activeTab };
 };
 const write = ({ tabs, active }: Tabs) => sessionStore.getState().setTabs(tabs, active);
-const alive = (id: string) => resolveMention(pagesStore.getState().pages, id) !== null;
+const alive = (id: string) => tabOpenable(pagesStore.getState().pages, id);
 
 /** 탭의 내용을 화면에 연다. 열 수 없는 페이지면 홈 */
 function applyTab(tab: Tab | undefined) {

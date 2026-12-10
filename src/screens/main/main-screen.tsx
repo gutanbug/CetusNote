@@ -14,6 +14,8 @@ import { PageView } from "./page-view";
 import { TagView } from "./tag-view";
 import { RemindersView } from "./reminders-view";
 import { SettingsDialog } from "./settings-dialog";
+import { FileDropHint } from "@/components/shell/file-drop-hint";
+import { useFileDrop } from "./file-drop";
 import { useMainUi } from "./ui-store";
 import { visibleIds } from "./palette-model";
 import { SidebarPanel } from "./sidebar-panel";
@@ -217,6 +219,8 @@ export function MainScreen() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
+  const fileDrop = useFileDrop();
+
   return (
     // relative: 안쪽 절대 위치 요소(장식·팝오버 자리)의 기준을 셸로 묶어 overflow-hidden이 잘라 내게 한다(SYS-05)
     <div
@@ -247,6 +251,11 @@ export function MainScreen() {
       </div>
       <CommandPalette />
       <SettingsDialog />
+      <FileDropHint
+        visible={fileDrop}
+        title={msg().screens.fileDrop.title}
+        hint={msg().screens.fileDrop.hint}
+      />
       <TemplateDialog />
       <ImportDestinationDialog />
       <ImportAppDialog />

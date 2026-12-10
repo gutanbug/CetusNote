@@ -1,4 +1,6 @@
 import type { Tab } from "@/features/session";
+import type { PageMeta } from "@/features/pages";
+import { resolveMention } from "./mention-model";
 import type { MainView } from "./ui-store";
 
 /**
@@ -45,6 +47,16 @@ export function closeTab({ tabs, active }: Tabs, index: number): Tabs {
   const nextActive =
     index < active ? active - 1 : index === active ? Math.min(index, rest.length - 1) : active;
   return { tabs: rest, active: nextActive };
+}
+
+/**
+ * 페이지 탭이 아직 열 수 있는지. 템플릿은 트리에 없어도 편집하려고 여는 페이지라 살아 있다 (PAGE-14, editTemplate).
+ * 나머지는 멘션과 같은 규칙(지워짐·폴더·휴지통 조상이면 죽음)을 쓴다.
+ */
+export function tabOpenable(pages: Record<string, PageMeta>, id: string): boolean {
+  const p = pages[id];
+  if (p?.template && !p.trashedAt && p.kind !== "folder") return true;
+  return resolveMention(pages, id) !== null;
 }
 
 /** 열 수 없는 페이지 탭(지워짐·휴지통)을 뺀다. 지금 탭은 화면이 따로 처리하므로 남긴다 */
