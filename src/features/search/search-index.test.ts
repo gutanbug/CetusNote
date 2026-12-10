@@ -281,3 +281,28 @@ describe("EDIT-46 · 임베드의 제목과 주소도 찾는다", () => {
     expect(idx.search("76979871")).toHaveLength(1);
   });
 });
+
+describe("제목만 바뀐 뒤에도 배치로 읽은 본문을 지킨다", () => {
+  it("flush 전에 제목을 고쳐도 대기 중인 본문 색인이 남는다", () => {
+    const idx = createSearchIndex();
+    idx.build([]);
+    const full = page("주간 회의", ["디자인을 검토했어요"]);
+    idx.upsert(full);
+    // 본문 배치가 들어온 뒤 스토어에서는 본문 없는 스텁으로 제목만 바뀐다
+    const stub = { ...full, title: "주간 회의 정리", content: null as unknown as Page["content"] };
+    idx.upsertTitle(stub);
+    expect(idx.search("디자인")).toHaveLength(1);
+    expect(idx.search("정리")).toHaveLength(1);
+  });
+
+  it("본문이 이미 flush된 뒤 제목만 고쳐도 본문 색인이 남는다", () => {
+    const idx = createSearchIndex();
+    idx.build([]);
+    const full = page("주간 회의", ["디자인을 검토했어요"]);
+    idx.upsert(full);
+    expect(idx.size).toBe(1);
+    idx.upsertTitle({ ...full, title: "회의록", content: null as unknown as Page["content"] });
+    expect(idx.search("디자인")).toHaveLength(1);
+    expect(idx.search("회의록")).toHaveLength(1);
+  });
+});

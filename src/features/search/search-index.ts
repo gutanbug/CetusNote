@@ -168,6 +168,12 @@ export function createSearchIndex() {
     },
     /** 본문을 아직 안 읽은 페이지: 제목·아이콘만 고치고 이전 본문 색인은 남긴다 */
     upsertTitle(page: Page) {
+      // 배치로 읽은 본문이 아직 flush 전이면 그 본문을 지키고 제목만 고친다 (자리 값으로 덮지 않는다)
+      const queued = pending.get(page.id);
+      if (queued && !titleOnly.has(page.id)) {
+        pending.set(page.id, { ...page, content: queued.content });
+        return;
+      }
       pending.set(page.id, page);
       titleOnly.add(page.id);
     },

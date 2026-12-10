@@ -152,6 +152,16 @@ describe("visibleIds — 레코드", () => {
     expect(v.has(orphan.id)).toBe(false);
   });
 
+  it("템플릿으로 만든 레코드는 트리와 같이 뺀다", () => {
+    const board = createPage({ kind: "collection", title: "보드" });
+    const tmpl = {
+      ...createPage({ title: "양식 카드", parentId: board.id }),
+      template: { kind: "page" },
+    };
+    const v = visibleIds(Object.fromEntries([board, tmpl].map((p) => [p.id, p as never])));
+    expect(v.has(tmpl.id)).toBe(false);
+  });
+
   it("검색 결과·빈 검색 목록에 레코드가 나온다", () => {
     const board = createPage({ kind: "collection", title: "보드" });
     const card = createPage({ title: "리뷰 준비", parentId: board.id });

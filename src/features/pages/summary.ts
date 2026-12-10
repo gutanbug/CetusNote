@@ -27,7 +27,7 @@ export function summarizePage(
 ): PageSummary {
   return {
     links: linksOf(page, titleOf),
-    todos: pageTodos(page),
+    todos: pageTodos(page, titleOf),
     asset: assetRefs({ cover: null, icon: null, content: page.content })[0] ?? null,
     reminders: collectReminders(page.content, page.id),
   };

@@ -20,7 +20,13 @@ export function visibleIds(pages: Record<string, PageMeta>): Set<string> {
   walk(buildPageTree(Object.values(pages)));
   for (const p of Object.values(pages)) {
     const parent = p.parentId ? pages[p.parentId] : undefined;
-    if (p.kind === "page" && !p.trashedAt && parent?.kind === "collection" && ids.has(parent.id))
+    if (
+      p.kind === "page" &&
+      !p.trashedAt &&
+      !p.template &&
+      parent?.kind === "collection" &&
+      ids.has(parent.id)
+    )
       ids.add(p.id);
   }
   return ids;
