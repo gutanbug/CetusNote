@@ -72,6 +72,7 @@ src-tauri/
   .backups/                          자동 백업 zip (CetusNote-YYYY-MM-DD.zip, 최근 7개, DATA-05)
   .history/<pageId>/<버전>.json      페이지 버전 기록 (DATA-09, ADR-013). 페이지 전체를 파일 하나로, 페이지당 최근 50개. 백업 zip에는 넣지 않는다
   .sync/state.json                   폴더 동기화 연결 상태(SYNC-01, ADR-035): 원격 경로 · workspaceId · deviceId · 기기 이름. 이 기기 전용 — 백업·내보내기에 넣지 않는다. 끊으면 지운다
+  .sync/pages.json · .sync/base/<pageId>.json  페이지별 기준(baseRev·baseHash·파일 크기·수정 시각)과 기준본 사본(SYNC-02). 3-way 병합의 공통 조상
 ```
 
 `pages/<pageId>.json` 형식:

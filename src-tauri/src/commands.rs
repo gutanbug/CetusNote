@@ -203,7 +203,7 @@ fn recent_names(saved: Option<&Value>) -> serde_json::Map<String, Value> {
 }
 
 /// 워크스페이스 표시 이름: workspace.json의 이름(없으면 폴더 이름). 이미 연 폴더에서만 부른다
-fn workspace_display_name(root: &std::path::Path) -> String {
+pub(crate) fn workspace_display_name(root: &std::path::Path) -> String {
     storage::read_json_opt(&root.join(storage::WORKSPACE_FILE))
         .ok()
         .flatten()

@@ -23,6 +23,9 @@ pub struct LocalState {
     pub clock: u64,
     pub cursors: BTreeMap<String, u64>,
     pub last_sync_at: Option<String>,
+    /// 처음 맞추기(SYNC-02)가 끝났는가. 없으면 false
+    #[serde(default)]
+    pub initialized: bool,
 }
 
 impl LocalState {
@@ -42,6 +45,7 @@ impl LocalState {
             clock: 0,
             cursors: BTreeMap::new(),
             last_sync_at: None,
+            initialized: false,
         }
     }
 }

@@ -20,7 +20,7 @@ pub const REMOTE_DIR: &str = "CetusNote-sync";
 pub const FORMAT: &str = "1.0";
 const FORMAT_MAJOR: u64 = 1;
 /// sync.json · 기기 파일 상한
-const SMALL_JSON_CAP: u64 = 64 * 1024;
+pub const SMALL_JSON_CAP: u64 = 64 * 1024;
 /// 일지 조각 상한 (§10)
 pub const LOG_CAP: u64 = 1024 * 1024;
 /// 리비전: 페이지 원문과 gzip 각각의 상한 (기존 페이지 읽기 상한)
@@ -239,7 +239,7 @@ pub fn write_immutable(path: &Path, bytes: &[u8]) -> Result<()> {
 }
 
 /// 실제 폴더를 확인하고 없으면 만든다. 심볼릭 링크·파일이면 거부한다
-fn ensure_real_dir(p: &Path) -> Result<()> {
+pub fn ensure_real_dir(p: &Path) -> Result<()> {
     match fs::symlink_metadata(p) {
         Ok(m) if m.file_type().is_symlink() => Err(Problem::Symlink.error()),
         Ok(m) if m.is_dir() => Ok(()),
@@ -298,7 +298,6 @@ fn display_name(host: &str) -> String {
 }
 
 /// 리비전 이름 `<ULID>-<기기 앞 6자>`: 소문자·숫자 6자 (§4)
-#[allow(dead_code)] // SYNC-03(리비전 읽기·쓰기)에서 쓴다
 pub fn is_valid_rev(rev: &str) -> bool {
     rev.len() == 33
         && rev.get(..26).is_some_and(is_valid_id)
@@ -362,7 +361,12 @@ fn check_sync_json(v: &Value, workspace_id: &str) -> Result<()> {
 
 /// 원격 워크스페이스 폴더를 준비한다: `sync.json`(없으면 만든다), `devices/`, `log/`.
 /// 이미 있으면 `sync.json`의 형식 major와 workspaceId가 맞아야 한다.
-pub fn create_workspace(remote: &Path, workspace_id: &str, created_at: &str) -> Result<PathBuf> {
+pub fn create_workspace(
+    remote: &Path,
+    workspace_id: &str,
+    created_at: &str,
+    name: &str,
+) -> Result<PathBuf> {
     if !is_valid_id(workspace_id) {
         return Err(StorageError::new("invalid_id", "잘못된 워크스페이스 id"));
     }
@@ -378,6 +382,7 @@ pub fn create_workspace(remote: &Path, workspace_id: &str, created_at: &str) -> 
                 "format": FORMAT,
                 "workspaceId": workspace_id,
                 "createdAt": created_at,
+                "name": name,
                 "encryption": null,
             });
             write_immutable(&sync_json, &to_bytes(&body)?)?;
@@ -386,6 +391,75 @@ pub fn create_workspace(remote: &Path, workspace_id: &str, created_at: &str) -> 
     ensure_real_dir(&dir.join("devices"))?;
     ensure_real_dir(&dir.join("log"))?;
     Ok(dir)
+}
+
+/// 이미 있는 워크스페이스 폴더에 붙는다 (처음 연결 · 기존 워크스페이스 고르기).
+/// `sync.json`이 있어야 하고 형식 major와 workspaceId가 맞아야 한다. 아니면 `sync_bad_remote`.
+pub fn join_workspace(remote: &Path, workspace_id: &str) -> Result<PathBuf> {
+    if !is_valid_id(workspace_id) {
+        return Err(Problem::BadRemote.error());
+    }
+    let dir = remote.join(REMOTE_DIR).join(workspace_id);
+    match fs::symlink_metadata(&dir) {
+        Ok(m) if m.file_type().is_symlink() => return Err(Problem::Symlink.error()),
+        Ok(m) if m.is_dir() => {}
+        _ => return Err(Problem::BadRemote.error()),
+    }
+    let v = read_remote_json(&dir.join("sync.json"), SMALL_JSON_CAP)?
+        .ok_or_else(|| Problem::BadRemote.error())?;
+    check_sync_json(&v, workspace_id)?;
+    ensure_real_dir(&dir.join("devices"))?;
+    ensure_real_dir(&dir.join("log"))?;
+    Ok(dir)
+}
+
+/// 원격 폴더 안의 워크스페이스 한 개 (연결 전 고르기 화면용, 읽기 전용)
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncRemoteWorkspace {
+    pub workspace_id: String,
+    pub name: Option<String>,
+    pub created_at: Option<String>,
+    /// 기기 이름 목록
+    pub devices: Vec<String>,
+}
+
+/// 원격 폴더의 워크스페이스 목록. `sync.json`이 맞는 것만 본다. 링크·깨진 것은 건너뛴다
+pub fn list_workspaces(remote: &Path) -> Vec<SyncRemoteWorkspace> {
+    let Ok(entries) = fs::read_dir(remote.join(REMOTE_DIR)) else {
+        return Vec::new();
+    };
+    let mut out: Vec<SyncRemoteWorkspace> = entries
+        .filter_map(|e| e.ok())
+        .filter_map(|e| {
+            let id = e.file_name().to_string_lossy().into_owned();
+            let dir = e.path();
+            if !is_valid_id(&id) || !fs::symlink_metadata(&dir).is_ok_and(|m| m.is_dir()) {
+                return None;
+            }
+            let v = read_remote_json(&dir.join("sync.json"), SMALL_JSON_CAP).ok()??;
+            check_sync_json(&v, &id).ok()?;
+            Some(SyncRemoteWorkspace {
+                name: v
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+                    .filter(|n| !n.trim().is_empty()),
+                created_at: v
+                    .get("createdAt")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned),
+                devices: list_devices(&dir, "").into_iter().map(|d| d.name).collect(),
+                workspace_id: id,
+            })
+        })
+        .collect();
+    out.sort_by(|a, b| {
+        a.created_at
+            .cmp(&b.created_at)
+            .then(a.workspace_id.cmp(&b.workspace_id))
+    });
+    out
 }
 
 /// 기기의 일지 폴더 `log/<deviceId>/`를 만든다
@@ -514,7 +588,6 @@ pub fn list_devices(ws_dir: &Path, current: &str) -> Vec<SyncDevice> {
 // ---------------------------------------------------------------------------
 
 /// 일지 조각 쓰기 (`log/<deviceId>/<seq 12자리>.json`, 불변, 1 MiB 이하)
-#[allow(dead_code)] // SYNC-03(일지 쓰기)에서 쓴다
 pub fn write_log_fragment(
     ws_dir: &Path,
     device_id: &str,
@@ -537,7 +610,6 @@ pub fn write_log_fragment(
 }
 
 /// 일지 조각 읽기. 없으면 None
-#[allow(dead_code)] // SYNC-03(일지 읽기)에서 쓴다
 pub fn read_log_fragment(ws_dir: &Path, device_id: &str, seq: u64) -> Result<Option<Value>> {
     check_id(device_id)?;
     let path = ws_dir
@@ -550,7 +622,6 @@ pub fn read_log_fragment(ws_dir: &Path, device_id: &str, seq: u64) -> Result<Opt
 /// 리비전 쓰기 (`revs/<pageId>/<rev>.json.gz`, 불변 gzip, §4 봉투).
 /// `envelope`에 rev·parents·deviceId 등을 넣고, 여기서 `hash`(페이지 직렬화 바이트의 sha256)와 `page`를 채운다.
 /// 반환값은 해시 문자열이다.
-#[allow(dead_code)] // SYNC-03(리비전 쓰기)에서 쓴다
 pub fn write_rev(
     ws_dir: &Path,
     page_id: &str,
@@ -585,7 +656,6 @@ pub fn write_rev(
 
 /// 리비전 읽기. gzip을 풀고 봉투의 `hash`가 `page`와 맞는지 확인한다. 없으면 None.
 /// 맞지 않으면 `sync_bad_remote` (호출하는 쪽은 버리고 다음 주기에 다시 받는다, §10)
-#[allow(dead_code)] // SYNC-03(리비전 읽기)에서 쓴다
 pub fn read_rev(ws_dir: &Path, page_id: &str, rev: &str) -> Result<Option<Value>> {
     check_id(page_id)?;
     if !is_valid_rev(rev) {
@@ -689,7 +759,7 @@ mod tests {
     #[test]
     fn create_workspace_makes_sync_json_devices_and_log() {
         let (_tmp, remote, _ws) = dirs();
-        let dir = create_workspace(&remote, WS, "2026-12-10T00:00:00.000Z").unwrap();
+        let dir = create_workspace(&remote, WS, "2026-12-10T00:00:00.000Z", "이름").unwrap();
         let sync: Value =
             serde_json::from_slice(&fs::read(dir.join("sync.json")).unwrap()).unwrap();
         assert_eq!(sync["format"], "1.0");
@@ -698,13 +768,13 @@ mod tests {
         assert!(dir.join("devices").is_dir());
         assert!(dir.join("log").is_dir());
         // 두 번째 연결은 같은 sync.json을 그대로 받는다
-        create_workspace(&remote, WS, "2026-12-11T00:00:00.000Z").unwrap();
+        create_workspace(&remote, WS, "2026-12-11T00:00:00.000Z", "이름").unwrap();
     }
 
     #[test]
     fn reconnect_rejects_mismatched_workspace_or_unknown_major() {
         let (_tmp, remote, _ws) = dirs();
-        let dir = create_workspace(&remote, WS, "t").unwrap();
+        let dir = create_workspace(&remote, WS, "t", "이름").unwrap();
         let sync = dir.join("sync.json");
 
         fs::write(
@@ -712,7 +782,7 @@ mod tests {
             br#"{"format":"1.0","workspaceId":"01JD0000000000000000000009"}"#,
         )
         .unwrap();
-        let e = create_workspace(&remote, WS, "t").unwrap_err();
+        let e = create_workspace(&remote, WS, "t", "이름").unwrap_err();
         assert_eq!(e.code, "sync_bad_remote");
 
         fs::write(
@@ -721,13 +791,13 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            create_workspace(&remote, WS, "t").unwrap_err().code,
+            create_workspace(&remote, WS, "t", "이름").unwrap_err().code,
             "sync_bad_remote"
         );
 
         fs::write(&sync, b"{ broken").unwrap();
         assert_eq!(
-            create_workspace(&remote, WS, "t").unwrap_err().code,
+            create_workspace(&remote, WS, "t", "이름").unwrap_err().code,
             "sync_bad_remote"
         );
     }
@@ -863,7 +933,7 @@ mod tests {
     #[test]
     fn device_list_skips_bad_files() {
         let (_tmp, remote, _ws) = dirs();
-        let dir = create_workspace(&remote, WS, "t").unwrap();
+        let dir = create_workspace(&remote, WS, "t", "이름").unwrap();
         let devices = dir.join("devices");
         write_device(
             &dir,

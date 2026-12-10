@@ -32,6 +32,8 @@ import {
   type AiTestResult,
   type LinkFetchResult,
   type OpenedFiles,
+  type SyncFirstPlan,
+  type SyncFirstResult,
   type SyncProbe,
   type SyncStatus,
 } from "./types";
@@ -223,8 +225,14 @@ export function createTauriStorage(): Storage {
     readPdfExportBytes: () => call<ArrayBuffer>("pdf_export_bytes"),
     syncStatus: () => call<SyncStatus>("sync_status"),
     syncPickRemote: () => call<SyncProbe | null>("sync_pick_remote"),
-    syncConnect: (remotePath, deviceName) =>
-      call<SyncStatus>("sync_connect", { remotePath, deviceName }),
+    syncConnect: (remotePath, deviceName, workspaceId) =>
+      call<SyncStatus>("sync_connect", {
+        remotePath,
+        deviceName,
+        workspaceId: workspaceId ?? null,
+      }),
+    syncFirstPlan: () => call<SyncFirstPlan>("sync_first_plan"),
+    syncFirstRun: (args) => call<SyncFirstResult>("sync_first_run", { ...args }),
     syncRenameDevice: (name) => call<SyncStatus>("sync_rename_device", { name }),
     syncDisconnect: () => call<SyncStatus>("sync_disconnect"),
   };

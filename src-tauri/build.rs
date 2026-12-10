@@ -95,6 +95,8 @@ const COMMANDS: &[&str] = &[
     "sync_connect",
     "sync_rename_device",
     "sync_disconnect",
+    "sync_first_plan",
+    "sync_first_run",
 ];
 
 fn main() {

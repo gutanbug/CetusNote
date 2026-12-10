@@ -129,6 +129,8 @@ pub fn run() {
             sync::sync_connect,
             sync::sync_rename_device,
             sync::sync_disconnect,
+            sync::sync_first_plan,
+            sync::sync_first_run,
             links::link_fetch,
             links::link_search,
             links::link_read,

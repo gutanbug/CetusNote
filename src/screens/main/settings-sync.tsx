@@ -1,6 +1,7 @@
 import * as React from "react";
 import { SettingsRow } from "@/components/page/settings-row";
 import { Button } from "@/components/ui/button";
+import { ChoiceCards } from "@/components/ui/choice-card";
 import {
   Dialog,
   DialogContent,
@@ -22,6 +23,9 @@ import type { SyncStatus } from "@/lib/storage/types";
 
 /** iCloud Drive 안의 폴더인가 (§10: 「이 기기에 항상 유지」 안내) */
 const isICloudPath = (path: string) => path.includes("Mobile Documents/com~apple~CloudDocs");
+
+/** 기존 워크스페이스 대신 새로 만드는 선택지 값 (ULID와 겹치지 않는다) */
+const NEW_WORKSPACE = "new";
 
 export function SettingsSync() {
   const m = useMessages();
@@ -56,6 +60,16 @@ function SyncBody({ status }: { status: SyncStatus }) {
   const [draft, setDraft] = React.useState(status.deviceName);
   const [nameError, setNameError] = React.useState(false);
   const [confirming, setConfirming] = React.useState(false);
+  /** 원격 워크스페이스 선택 (고르지 않으면 첫 번째 워크스페이스에 합류한다) */
+  const [picked, setPicked] = React.useState<string | null>(null);
+  /** 처음 맞추기 확인 창. 연결했는데 아직 맞추지 않았으면 열어 두고, 닫으면 버튼 줄을 보인다 */
+  // 앱을 켠 동안 워크스페이스마다 한 번만 저절로 연다. 「나중에」 뒤에는 버튼 줄로만 연다
+  const [firstOpen, setFirstOpen] = React.useState(() => {
+    const auto =
+      status.connected && !status.initialized && !firstPrompted.has(status.workspaceId ?? "");
+    if (auto) firstPrompted.add(status.workspaceId ?? "");
+    return auto;
+  });
 
   /** 스토어 동작을 부르고, 실패하면 오류 문구를 토스트로 알린다 */
   const act = async (task: () => Promise<boolean>) => {
@@ -64,21 +78,26 @@ function SyncBody({ status }: { status: SyncStatus }) {
     return ok;
   };
 
-  const pick = () =>
+  const pick = () => {
+    setPicked(null);
     void act(async () => {
       await syncStore.getState().pick();
       return !syncStore.getState().errorCode;
     });
+  };
 
   const nameOk = isValidDeviceName(draft);
   const trimmed = draft.trim();
+  const workspaces = probe?.ok ? probe.workspaces : [];
+  const choice = picked ?? workspaces[0]?.workspaceId ?? NEW_WORKSPACE;
+  const joinId = workspaces.some((w) => w.workspaceId === choice) ? choice : null;
 
   const connect = async () => {
     if (!nameOk) {
       setNameError(true);
       return;
     }
-    if (await act(() => syncStore.getState().connect(trimmed))) toast(t.connectedToast);
+    if (await act(() => syncStore.getState().connect(trimmed, joinId))) toast(t.connectedToast);
   };
 
   /** 연결한 뒤 이름 바꾸기: 빠져나갈 때(blur)나 Enter에 저장한다. 같거나 잘못된 이름이면 아무것도 하지 않는다 */
@@ -148,6 +167,25 @@ function SyncBody({ status }: { status: SyncStatus }) {
           ) : null}
         </div>
       </SettingsRow>
+
+      {!status.connected && workspaces.length > 0 ? (
+        <SettingsRow name={t.workspace} description={t.workspaceDesc} stacked>
+          <ChoiceCards
+            label={t.workspace}
+            columns={2}
+            value={choice}
+            onValueChange={setPicked}
+            options={[
+              ...workspaces.map((w) => ({
+                value: w.workspaceId,
+                title: t.joinWorkspace(w.name ?? t.workspace),
+                description: t.joinDevices(w.devices.join(", ")),
+              })),
+              { value: NEW_WORKSPACE, title: t.newWorkspace, description: t.newWorkspaceDesc },
+            ]}
+          />
+        </SettingsRow>
+      ) : null}
 
       <SettingsRow name={t.deviceName} description={t.deviceNameDesc} controlId={nameId} stacked>
         <div className="grid gap-2">
@@ -233,6 +271,18 @@ function SyncBody({ status }: { status: SyncStatus }) {
         </section>
       ) : null}
 
+      {status.connected && !status.initialized && !firstOpen ? (
+        <SettingsRow name={t.firstSync} description={t.firstSyncDesc}>
+          <Button variant="secondary" size="sm" onClick={() => setFirstOpen(true)}>
+            {t.firstSync}
+          </Button>
+        </SettingsRow>
+      ) : null}
+
+      {status.connected && !status.initialized ? (
+        <FirstSyncDialog open={firstOpen} onClose={() => setFirstOpen(false)} />
+      ) : null}
+
       <Dialog open={confirming} onOpenChange={(o) => !o && setConfirming(false)}>
         <DialogContent size="sm">
           <DialogHeader>
@@ -250,5 +300,64 @@ function SyncBody({ status }: { status: SyncStatus }) {
         </DialogContent>
       </Dialog>
     </div>
+  );
+}
+
+/** 처음 맞추기 창을 저절로 연 워크스페이스 (앱을 켠 동안) */
+const firstPrompted = new Set<string>();
+
+/** 처음 맞추기 확인 창 (SYNC-02, docs/product/sync.md §9). 열면 계획을 읽고, 확인하면 저장 → 실행 → 반영 순서로 한다 */
+function FirstSyncDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const t = useMessages().settings.sync;
+  const plan = useSync((s) => s.firstPlan);
+  const loading = useSync((s) => s.loading);
+  const errorCode = useSync((s) => s.errorCode);
+  const errorText = useErrorText();
+
+  React.useEffect(() => {
+    if (open) void syncStore.getState().plan();
+  }, [open]);
+
+  const start = async () => {
+    const result = await syncStore.getState().runFirst(t.conflictSuffix);
+    if (!result) {
+      toast.error(errorText(syncStore.getState().errorCode));
+      onClose();
+      return;
+    }
+    toast(t.firstDone(result));
+    if (result.backup) toast(t.firstBackup);
+    onClose();
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={(o) => !o && !loading && onClose()}>
+      <DialogContent size="sm">
+        <DialogHeader>
+          <DialogTitle>{plan ? t.firstTitle[plan.mode] : t.firstSync}</DialogTitle>
+          <DialogDescription aria-live="polite">
+            {plan
+              ? t.firstCounts(plan.localPages, plan.remotePages)
+              : errorCode
+                ? errorText(errorCode)
+                : t.firstLoading}
+          </DialogDescription>
+        </DialogHeader>
+        {plan ? <p className="text-ui text-secondary">{t.firstModeDesc[plan.mode]}</p> : null}
+        <DialogFooter>
+          <Button type="button" variant="ghost" disabled={loading} onClick={onClose}>
+            {t.firstLater}
+          </Button>
+          <Button
+            type="button"
+            loading={loading}
+            disabled={!plan || loading}
+            onClick={() => void start()}
+          >
+            {t.firstStart}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }

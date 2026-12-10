@@ -1,6 +1,9 @@
 //! 폴더 동기화 설정 커맨드 (SYNC-01, docs/product/sync.md §9·§13): 원격 폴더 연결·기기 이름·기기 목록.
 //! 페이지를 올리고 받는 일은 SYNC-03에서 한다.
 
+pub mod assets;
+pub mod first;
+pub mod pages;
 pub mod remote;
 pub mod state;
 
@@ -8,7 +11,7 @@ use crate::commands::{self, AppState};
 use crate::i18n::{self, Text};
 use crate::mcp::tools::now_iso;
 use crate::storage::{Result, StorageError};
-use remote::{Problem, SyncDevice};
+use remote::{Problem, SyncDevice, SyncRemoteWorkspace};
 use serde::Serialize;
 use state::LocalState;
 use std::path::Path;
@@ -26,6 +29,8 @@ pub struct SyncStatus {
     pub device_name: String,
     /// 연결돼 있고 원격 워크스페이스 폴더를 지금 읽을 수 있는가
     pub reachable: bool,
+    /// 처음 맞추기(SYNC-02)를 끝냈는가
+    pub initialized: bool,
     pub devices: Vec<SyncDevice>,
 }
 
@@ -36,6 +41,8 @@ pub struct SyncProbe {
     pub path: String,
     pub ok: bool,
     pub problem: Option<Problem>,
+    /// 고른 폴더 안의 워크스페이스 (ok일 때만)
+    pub workspaces: Vec<SyncRemoteWorkspace>,
 }
 
 fn not_connected() -> StorageError {
@@ -54,6 +61,7 @@ fn disconnected_status() -> SyncStatus {
         device_id: None,
         device_name: remote::default_device_name(),
         reachable: false,
+        initialized: false,
         devices: Vec::new(),
     }
 }
@@ -78,13 +86,25 @@ pub fn status(root: &Path) -> Result<SyncStatus> {
         device_id: Some(st.device_id),
         device_name: st.device_name,
         reachable,
+        initialized: st.initialized,
         devices,
     })
 }
 
 /// 원격 폴더를 연결한다. 새 워크스페이스 id와 기기 id를 만들고 원격 구조를 준비한다.
 /// 이미 연결돼 있으면 거절한다(끊고 다시 연결).
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn connect(root: &Path, remote_path: &Path, device_name: &str) -> Result<SyncStatus> {
+    connect_with(root, remote_path, device_name, None)
+}
+
+/// 원격 폴더를 연결한다. `workspace_id`가 있으면 그 워크스페이스에 붙고(`sync_bad_remote`: 없거나 맞지 않음), 없으면 새로 만든다.
+pub fn connect_with(
+    root: &Path,
+    remote_path: &Path,
+    device_name: &str,
+    workspace_id: Option<&str>,
+) -> Result<SyncStatus> {
     let name = remote::validate_device_name(device_name)?;
     if state::read(root)?.is_some() {
         return Err(StorageError::new(
@@ -95,10 +115,17 @@ pub fn connect(root: &Path, remote_path: &Path, device_name: &str) -> Result<Syn
     if let Some(problem) = remote::probe(remote_path, root) {
         return Err(problem.error());
     }
-    let workspace_id = new_id()?;
     let device_id = new_id()?;
     let now = now_iso();
-    let ws_dir = remote::create_workspace(remote_path, &workspace_id, &now)?;
+    let (workspace_id, ws_dir) = match workspace_id {
+        Some(id) => (id.to_owned(), remote::join_workspace(remote_path, id)?),
+        None => {
+            let id = new_id()?;
+            let title = commands::workspace_display_name(root);
+            let dir = remote::create_workspace(remote_path, &id, &now, &title)?;
+            (id, dir)
+        }
+    };
     remote::create_log_dir(&ws_dir, &device_id)?;
     remote::write_device(
         &ws_dir,
@@ -139,10 +166,16 @@ pub fn disconnect(root: &Path) -> Result<SyncStatus> {
 
 fn probe_at(path: &Path, workspace: &Path) -> SyncProbe {
     let problem = remote::probe(path, workspace);
+    let workspaces = if problem.is_none() {
+        remote::list_workspaces(path)
+    } else {
+        Vec::new()
+    };
     SyncProbe {
         path: path.to_string_lossy().into_owned(),
         ok: problem.is_none(),
         problem,
+        workspaces,
     }
 }
 
@@ -178,9 +211,15 @@ pub fn sync_connect(
     state: State<AppState>,
     remote_path: String,
     device_name: String,
+    workspace_id: Option<String>,
 ) -> Result<SyncStatus> {
     commands::with_workspace(&state, |ws| {
-        connect(&ws.root, Path::new(&remote_path), &device_name)
+        connect_with(
+            &ws.root,
+            Path::new(&remote_path),
+            &device_name,
+            workspace_id.as_deref(),
+        )
     })
 }
 
@@ -192,6 +231,33 @@ pub fn sync_rename_device(state: State<AppState>, name: String) -> Result<SyncSt
 #[tauri::command]
 pub fn sync_disconnect(state: State<AppState>) -> Result<SyncStatus> {
     commands::with_workspace(&state, |ws| disconnect(&ws.root))
+}
+
+/// 처음 맞추기 계획 (SYNC-02). 무거운 일은 백그라운드 스레드에서 한다
+#[tauri::command]
+pub async fn sync_first_plan(state: State<'_, AppState>) -> Result<first::FirstPlan> {
+    let ws = commands::with_workspace(&state, |ws| Ok(ws.clone()))?;
+    blocking(move || first::plan(&ws)).await
+}
+
+/// 처음 맞추기 실행 (SYNC-02). `max_schema`는 이 앱의 페이지 스키마, `conflict_suffix`는 `{device}` 자리가 있는 사본 표기
+#[tauri::command]
+pub async fn sync_first_run(
+    state: State<'_, AppState>,
+    max_schema: u64,
+    conflict_suffix: String,
+) -> Result<first::FirstResult> {
+    let ws = commands::with_workspace(&state, |ws| Ok(ws.clone()))?;
+    blocking(move || first::run(&ws, max_schema, &conflict_suffix)).await
+}
+
+async fn blocking<T: Send + 'static>(
+    job: impl FnOnce() -> Result<T> + Send + 'static,
+) -> Result<T> {
+    match tauri::async_runtime::spawn_blocking(job).await {
+        Ok(r) => r,
+        Err(e) => Err(StorageError::new("io", e.to_string())),
+    }
 }
 
 #[cfg(test)]
@@ -335,5 +401,47 @@ mod tests {
         assert_eq!(bad.problem, Some(Problem::NotDir));
         let json = serde_json::to_value(&bad).unwrap();
         assert_eq!(json["problem"], "not_dir");
+    }
+}
+
+#[cfg(test)]
+mod first_connect_tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn probe_lists_workspaces_with_name_and_devices() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("ws");
+        let remote = tmp.path().join("remote");
+        fs::create_dir_all(&root).unwrap();
+        fs::create_dir_all(&remote).unwrap();
+        let st = connect(&root, &remote, "맥북").unwrap();
+        assert!(!st.initialized);
+
+        let p = probe_at(&remote, &root);
+        assert_eq!(p.workspaces.len(), 1);
+        assert_eq!(p.workspaces[0].workspace_id, st.workspace_id.unwrap());
+        assert_eq!(p.workspaces[0].name.as_deref(), Some("ws"));
+        assert_eq!(p.workspaces[0].devices, vec!["맥북".to_owned()]);
+        // 연결 불가 폴더는 목록을 채우지 않는다
+        assert!(
+            probe_at(&tmp.path().join("nope"), &root)
+                .workspaces
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn join_with_unknown_workspace_is_bad_remote() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("ws");
+        let remote = tmp.path().join("remote");
+        fs::create_dir_all(&root).unwrap();
+        fs::create_dir_all(&remote).unwrap();
+        let err =
+            connect_with(&root, &remote, "맥북", Some("01JD0000000000000000000001")).unwrap_err();
+        assert_eq!(err.code, "sync_bad_remote");
+        assert!(!root.join(".sync/state.json").exists());
     }
 }

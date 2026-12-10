@@ -62,6 +62,8 @@ permissions = [
   "allow-sync-connect",
   "allow-sync-rename-device",
   "allow-sync-disconnect",
+  "allow-sync-first-plan",
+  "allow-sync-first-run",
   "allow-backup-export",
   "allow-backup-auto",
   "allow-backup-quit",

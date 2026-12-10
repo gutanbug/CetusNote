@@ -334,6 +334,47 @@ export const settings = {
     disconnectedToast: "동기화 연결을 끊었어요",
     renamedToast: "기기 이름을 바꿨어요",
     loadFailed: "동기화 상태를 읽지 못했어요. 앱을 다시 열어 주세요",
+    workspace: "워크스페이스",
+    workspaceDesc: "폴더에 이미 있는 워크스페이스에 합류하거나 새로 만들어요.",
+    joinWorkspace: (name: string) => `${name}에 연결`,
+    joinDevices: (names: string) => `기기: ${names}`,
+    newWorkspace: "새로 만들기",
+    newWorkspaceDesc: "이 폴더에 새 워크스페이스를 만들어요.",
+    firstSync: "처음 맞추기",
+    firstSyncDesc: "연결은 됐지만 아직 내용을 맞추지 않았어요.",
+    firstTitle: {
+      upload: "이 기기 내용을 올릴게요",
+      download: "원격 내용을 받을게요",
+      merge: "두 쪽을 합칠게요 — 시작 전에 자동으로 백업해요",
+    },
+    firstCounts: (local: number, remote: number) =>
+      `이 기기 페이지 ${local}개 · 폴더 페이지 ${remote}개`,
+    firstLoading: "폴더를 살펴보는 중…",
+    firstModeDesc: {
+      upload: "이 기기 페이지와 그림·첨부를 폴더에 올려요. 이 기기 내용은 바뀌지 않아요.",
+      download:
+        "폴더의 페이지와 그림·첨부를 이 기기로 받아요. 손대지 않은 기본 템플릿이 겹치면 이 기기 쪽을 지워요.",
+      merge:
+        "없는 쪽에 채워 넣어요. 같은 페이지 내용이 다르면 이 기기 내용은 그대로 두고, 폴더 쪽을 「충돌 사본」 페이지로 받아요.",
+    },
+    firstStart: "맞추기 시작",
+    firstLater: "나중에",
+    firstBackup: "맞추기 전에 백업도 만들었어요",
+    firstDone: (r: {
+      uploaded: number;
+      downloaded: number;
+      conflictCopies: number;
+      blocked: number;
+      invalid: number;
+    }) =>
+      [
+        `${r.uploaded}개 올렸어요`,
+        `${r.downloaded}개 받았어요`,
+        ...(r.conflictCopies ? [`충돌 사본 ${r.conflictCopies}개`] : []),
+        ...(r.blocked ? [`새 버전 ${r.blocked}개는 건너뛰었어요`] : []),
+        ...(r.invalid ? [`손상된 ${r.invalid}개는 건너뛰었어요`] : []),
+      ].join(" · "),
+    conflictSuffix: " (충돌 사본 · {device})",
     problems: {
       not_dir: "폴더가 아니에요",
       symlink: "바로가기(심볼릭 링크)는 쓸 수 없어요",
@@ -349,6 +390,7 @@ export const settings = {
       sync_bad_remote: "다른 노트 묶음이 들어 있어요. 다른 폴더를 골라 주세요",
       sync_bad_name: "기기 이름은 1~60자로, 조절 문자 없이 써 주세요",
       sync_not_connected: "동기화에 연결되어 있지 않아요",
+      sync_unreachable: "원격 폴더를 읽을 수 없어요. 연결 상태를 확인해 주세요",
       io: "동기화 설정을 처리하지 못했어요. 다시 해 주세요",
     },
   },

@@ -3,16 +3,25 @@ import {
   StorageError,
   type StorageErrorCode,
   type SyncDevice,
+  type SyncFirstPlan,
+  type SyncFirstResult,
   type SyncProbe,
   type SyncProbeProblem,
+  type SyncRemoteWorkspace,
   type SyncStatus,
 } from "./types";
 
 /**
- * 메모리 저장소의 폴더 동기화 흉내 (SYNC-01). 실제 원격 폴더 없이 같은 규칙을 따른다:
- * 이름 검사, 검사 결과에 따른 sync_* 오류, 연결하면 기기 목록에 이 기기가 들어간다.
- * id는 시드 순서대로 만들어 항상 같은 값이 나온다 (테스트·스토리용).
+ * 메모리 저장소의 폴더 동기화 흉내 (SYNC-01·SYNC-02). 실제 원격 폴더 없이 같은 규칙을 따른다:
+ * 이름 검사, 검사 결과에 따른 sync_* 오류, 워크스페이스 목록과 합류, 연결하면 기기 목록에 이 기기가 들어간다.
+ * 처음 맞추기는 개수로만 흉내 낸다(실제 파일은 쓰지 않는다). id는 순서대로 만들어 항상 같은 값이 나온다 (테스트·스토리용).
  */
+
+export type MemoryRemoteWorkspace = {
+  name: string;
+  /** 이미 연결된 기기 (이름과 마지막 확인 시각) */
+  devices: { name: string; lastSeenAt: string | null }[];
+};
 
 export type MemorySyncOptions = {
   /** 연결하지 않았을 때 쓰는 기본 기기 이름 (컴퓨터 이름) */
@@ -21,8 +30,10 @@ export type MemorySyncOptions = {
   pickResult?: SyncProbe | null;
   /** 경로별 검사 결과 흉내. 문제가 있으면 그 문제를 돌려준다 */
   problemOf?: (path: string) => SyncProbeProblem | null;
-  /** 원격 폴더에 이미 있는 다른 기기 (처음 연결하는 경로에 한 번 넣는다) */
-  otherDevices?: { name: string; lastSeenAt: string | null }[];
+  /** 원격 폴더에 이미 있는 워크스페이스 (경로를 처음 볼 때 한 번 넣는다) */
+  remoteWorkspaces?: MemoryRemoteWorkspace[];
+  /** 처음 맞추기 개수 흉내 (SYNC-02). 원격 페이지가 0이면 upload, 이 기기가 0이면 download, 아니면 merge */
+  firstCounts?: { localPages: number; remotePages: number };
 };
 
 const ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
@@ -41,6 +52,15 @@ const PROBLEM_CODE: Record<SyncProbeProblem, StorageErrorCode> = {
   bad_remote: "sync_bad_remote",
 };
 
+type MemDevice = { name: string; lastSeenAt: string | null };
+type MemWorkspace = {
+  workspaceId: string;
+  name: string;
+  createdAt: string | null;
+  /** deviceId → 기기 */
+  devices: Map<string, MemDevice>;
+};
+
 export function createMemorySync(options: MemorySyncOptions = {}) {
   const computerName = options.computerName ?? "MacBook";
   let seq = 0;
@@ -49,16 +69,38 @@ export function createMemorySync(options: MemorySyncOptions = {}) {
     workspaceId: string;
     deviceId: string;
     deviceName: string;
+    initialized: boolean;
   } | null = null;
-  /** 경로 → 그 원격 폴더의 기기들 (연결할 때마다 같은 목록을 본다) */
-  const remotes = new Map<string, Map<string, { name: string; lastSeenAt: string | null }>>();
+  /** 경로 → 그 원격 폴더의 워크스페이스들 */
+  const remotes = new Map<string, MemWorkspace[]>();
+
+  const workspacesOf = (path: string): MemWorkspace[] => {
+    let list = remotes.get(path);
+    if (!list) {
+      list = (options.remoteWorkspaces ?? []).map((w) => ({
+        workspaceId: fakeId(seq++),
+        name: w.name,
+        createdAt: null,
+        devices: new Map(
+          w.devices.map((d) => [fakeId(seq++), { name: d.name, lastSeenAt: d.lastSeenAt }]),
+        ),
+      }));
+      remotes.set(path, list);
+    }
+    return list;
+  };
+
+  const localWorkspace = (): MemWorkspace | undefined =>
+    local
+      ? workspacesOf(local.remotePath).find((w) => w.workspaceId === local!.workspaceId)
+      : undefined;
 
   const devicesOf = (): SyncDevice[] => {
     if (!local) return [];
-    const list = remotes.get(local.remotePath);
-    if (!list) return [];
+    const ws = localWorkspace();
+    if (!ws) return [];
     // 이 기기를 맨 앞에 둔다
-    return [...list.entries()]
+    return [...ws.devices.entries()]
       .map(([deviceId, d]) => ({
         deviceId,
         name: deviceId === local!.deviceId ? local!.deviceName : d.name,
@@ -76,10 +118,30 @@ export function createMemorySync(options: MemorySyncOptions = {}) {
     deviceName: local?.deviceName ?? computerName,
     reachable: !!local,
     devices: devicesOf(),
+    initialized: local?.initialized ?? false,
   });
 
   const requireName = (name: string) => {
     if (!isValidDeviceName(name)) throw new StorageError("sync_bad_name", "invalid device name");
+  };
+
+  const requireLocal = () => {
+    if (!local) throw new StorageError("sync_not_connected", "not connected to sync");
+    return local;
+  };
+
+  const toRemote = (w: MemWorkspace): SyncRemoteWorkspace => ({
+    workspaceId: w.workspaceId,
+    name: w.name,
+    createdAt: w.createdAt,
+    devices: [...w.devices.values()].map((d) => d.name),
+  });
+
+  const planOf = (): SyncFirstPlan => {
+    const counts = options.firstCounts ?? { localPages: 0, remotePages: 0 };
+    const mode =
+      counts.remotePages === 0 ? "upload" : counts.localPages === 0 ? "download" : "merge";
+    return { mode, ...counts };
   };
 
   return {
@@ -88,29 +150,85 @@ export function createMemorySync(options: MemorySyncOptions = {}) {
     },
     async syncPickRemote(): Promise<SyncProbe | null> {
       if (options.pickResult !== undefined) return options.pickResult;
-      return { path: "/memory/Sync", ok: true, problem: null };
+      const path = "/memory/Sync";
+      return {
+        path,
+        ok: true,
+        problem: null,
+        workspaces: workspacesOf(path).map(toRemote),
+      };
     },
-    async syncConnect(remotePath: string, deviceName: string): Promise<SyncStatus> {
+    async syncConnect(
+      remotePath: string,
+      deviceName: string,
+      workspaceId?: string | null,
+    ): Promise<SyncStatus> {
       requireName(deviceName);
       const problem = options.problemOf?.(remotePath) ?? null;
       if (problem)
         throw new StorageError(PROBLEM_CODE[problem], `sync folder unusable (${problem})`);
-      if (!remotes.has(remotePath)) {
-        const others = new Map<string, { name: string; lastSeenAt: string | null }>();
-        for (const d of options.otherDevices ?? []) others.set(fakeId(seq++), d);
-        remotes.set(remotePath, others);
+      const list = workspacesOf(remotePath);
+      let ws: MemWorkspace | undefined;
+      if (workspaceId) {
+        // 합류: 목록에 있는 워크스페이스만 받는다
+        ws = list.find((w) => w.workspaceId === workspaceId);
+        if (!ws) throw new StorageError("sync_bad_remote", "no such remote workspace");
+      } else {
+        ws = {
+          workspaceId: fakeId(seq++),
+          name: "CetusNote",
+          createdAt: null,
+          devices: new Map(),
+        };
+        list.push(ws);
       }
-      const workspaceId = fakeId(seq++);
       const deviceId = fakeId(seq++);
-      remotes.get(remotePath)!.set(deviceId, { name: deviceName, lastSeenAt: null });
-      local = { remotePath, workspaceId, deviceId, deviceName };
+      ws.devices.set(deviceId, { name: deviceName, lastSeenAt: null });
+      local = {
+        remotePath,
+        workspaceId: ws.workspaceId,
+        deviceId,
+        deviceName,
+        initialized: false,
+      };
       return status();
     },
+    async syncFirstPlan(): Promise<SyncFirstPlan> {
+      requireLocal();
+      return planOf();
+    },
+    async syncFirstRun(): Promise<SyncFirstResult> {
+      const current = requireLocal();
+      const plan = planOf();
+      const none: SyncFirstResult = {
+        uploaded: 0,
+        downloaded: 0,
+        same: 0,
+        conflictCopies: 0,
+        templatesRemoved: 0,
+        blocked: 0,
+        invalid: 0,
+        assetsUploaded: 0,
+        assetsDownloaded: 0,
+        backup: null,
+        written: [],
+        removed: [],
+      };
+      // 다시 실행해도 안전하다: 이미 맞춘 뒤에는 모두 같은 것으로 본다
+      if (current.initialized) return { ...none, same: plan.localPages };
+      local = { ...current, initialized: true };
+      return {
+        ...none,
+        uploaded: plan.mode === "download" ? 0 : plan.localPages,
+        downloaded: plan.mode === "upload" ? 0 : plan.remotePages,
+        backup: plan.mode === "merge" ? "/memory/backup/before-first-sync.zip" : null,
+      };
+    },
     async syncRenameDevice(name: string): Promise<SyncStatus> {
-      if (!local) throw new StorageError("sync_not_connected", "not connected to sync");
+      const current = requireLocal();
       requireName(name);
-      local = { ...local, deviceName: name };
-      remotes.get(local.remotePath)?.set(local.deviceId, { name, lastSeenAt: null });
+      local = { ...current, deviceName: name };
+      localWorkspace()?.devices.set(current.deviceId, { name, lastSeenAt: null });
       return status();
     },
     async syncDisconnect(): Promise<SyncStatus> {

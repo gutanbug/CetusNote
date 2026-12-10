@@ -250,6 +250,7 @@ export type StorageErrorCode =
   | "sync_bad_remote"
   | "sync_bad_name"
   | "sync_not_connected"
+  | "sync_unreachable"
   | "io";
 
 /** Rust 커맨드가 돌려주는 오류 */
@@ -473,8 +474,16 @@ export interface Storage {
   syncStatus(): Promise<SyncStatus>;
   /** 폴더 선택 대화상자 → 검사 결과. 취소하면 null */
   syncPickRemote(): Promise<SyncProbe | null>;
-  /** 원격 폴더에 연결한다. 기기 이름은 검사한 뒤 쓴다. 실패하면 sync_* 오류 */
-  syncConnect(remotePath: string, deviceName: string): Promise<SyncStatus>;
+  /** 원격 폴더에 연결한다. 기기 이름은 검사한 뒤 쓴다. workspaceId가 있으면 그 워크스페이스에 합류하고, 없으면 새로 만든다. 실패하면 sync_* 오류 */
+  syncConnect(
+    remotePath: string,
+    deviceName: string,
+    workspaceId?: string | null,
+  ): Promise<SyncStatus>;
+  /** 처음 맞추기 계획 (SYNC-02). 쓰기 없이 모드와 개수만 본다 */
+  syncFirstPlan(): Promise<SyncFirstPlan>;
+  /** 처음 맞추기 실행 (SYNC-02). 원격 내용을 로컬 페이지로 받고 이 기기 내용을 올린다 */
+  syncFirstRun(args: { maxSchema: number; conflictSuffix: string }): Promise<SyncFirstResult>;
   /** 이 기기 이름을 바꾼다 (원격 devices 파일도 고친다) */
   syncRenameDevice(name: string): Promise<SyncStatus>;
   /** 연결을 끊는다. 로컬 상태 파일만 지운다 — 원격과 페이지는 그대로 */
@@ -505,6 +514,18 @@ export interface SyncStatus {
   reachable: boolean;
   /** 원격 devices/*.json에서 읽은 목록. 연결하지 않았거나 읽지 못하면 [] */
   devices: SyncDevice[];
+  /** 처음 맞추기를 끝냈는지 (SYNC-02). 연결하지 않았으면 false */
+  initialized: boolean;
+}
+
+/** 원격 폴더 안에 있는 워크스페이스 하나 (SYNC-02 검사 결과) */
+export interface SyncRemoteWorkspace {
+  workspaceId: string;
+  /** sync.json의 표시 이름. 없으면 null */
+  name: string | null;
+  createdAt: string | null;
+  /** 기기 이름 목록 */
+  devices: string[];
 }
 
 export type SyncProbeProblem =
@@ -515,6 +536,41 @@ export interface SyncProbe {
   /** 쓰기·이름 바꾸기 검사를 통과하고 문제가 없다 */
   ok: boolean;
   problem: SyncProbeProblem | null;
+  /** 원격 폴더 안의 유효한 워크스페이스 목록 (문제가 없을 때만 채운다) */
+  workspaces: SyncRemoteWorkspace[];
+}
+
+/** 처음 맞추기 방식 (SYNC-02): 원격이 비면 upload, 이 기기가 비면 download, 둘 다 있으면 merge */
+export type SyncFirstMode = "upload" | "download" | "merge";
+
+export interface SyncFirstPlan {
+  mode: SyncFirstMode;
+  /** 비어 있지 않은 이 기기 페이지 수 (수정하지 않은 내장 템플릿 제외) */
+  localPages: number;
+  /** 원격에 머리(head)가 있는 페이지 수 */
+  remotePages: number;
+}
+
+export interface SyncFirstResult {
+  uploaded: number;
+  downloaded: number;
+  same: number;
+  /** 원격 내용으로 새로 만든 페이지 (충돌 사본) */
+  conflictCopies: number;
+  /** 지운 미수정 내장 템플릿 중복 수 */
+  templatesRemoved: number;
+  /** 이 앱이 읽을 수 없는 새 버전 페이지라 건너뛴 수 */
+  blocked: number;
+  /** 이름·크기·해시·JSON이 맞지 않아 건너뛴 수 */
+  invalid: number;
+  assetsUploaded: number;
+  assetsDownloaded: number;
+  /** 병합 전에 만든 백업 zip 경로. 병합일 때만 있다 */
+  backup: string | null;
+  /** 이번에 새로 쓴 페이지 id(받은 것·충돌 사본). 동기화가 쓴 파일은 바깥 변경 확인이 잡지 않으므로 이 목록을 읽어 반영한다 */
+  written: string[];
+  /** 이번에 지운 페이지 id(중복 기본 템플릿) */
+  removed: string[];
 }
 
 /** 워크스페이스 내보내기 목록의 한 항목: 글이거나 워크스페이스 이미지(assets/…) 복사 */

@@ -1,5 +1,13 @@
 import { createStore } from "zustand/vanilla";
-import { StorageError, type Storage, type SyncProbe, type SyncStatus } from "@/lib/storage/types";
+import { PAGE_SCHEMA_VERSION } from "@/lib/storage/schema";
+import {
+  StorageError,
+  type Storage,
+  type SyncFirstPlan,
+  type SyncFirstResult,
+  type SyncProbe,
+  type SyncStatus,
+} from "@/lib/storage/types";
 
 /**
  * 폴더 동기화 스토어 (SYNC-01, docs/product/sync.md §9). 설정 › 동기화 탭이 읽는다.
@@ -11,26 +19,57 @@ export type SyncState = {
   status: SyncStatus | null;
   /** 마지막으로 고른 폴더의 검사 결과 (연결하지 않은 상태에서 쓴다) */
   probe: SyncProbe | null;
+  /** 처음 맞추기 계획 (SYNC-02). 확인 창을 열 때 다시 읽는다 */
+  firstPlan: SyncFirstPlan | null;
   loading: boolean;
   errorCode: string | null;
   load(): Promise<void>;
   /** 폴더 고르기. 취소하면 이전 검사 결과를 그대로 둔다 */
   pick(): Promise<void>;
-  /** 고른 폴더에 연결한다. 검사를 통과한 폴더만 쓴다 */
-  connect(deviceName: string): Promise<boolean>;
+  /**
+   * 고른 폴더에 연결한다. 검사를 통과한 폴더만 쓴다.
+   * workspaceId가 있으면 그 워크스페이스에 합류하고, 없으면 새 워크스페이스를 만든다
+   */
+  connect(deviceName: string, workspaceId?: string | null): Promise<boolean>;
   rename(name: string): Promise<boolean>;
   disconnect(): Promise<boolean>;
+  /** 처음 맞추기 계획을 읽는다 (쓰지 않는다). 실패하면 null */
+  plan(): Promise<SyncFirstPlan | null>;
+  /**
+   * 처음 맞추기를 실행한다 (SYNC-02). 먼저 페이지 저장을 모두 쓰고, 끝나면 바깥 변경 확인으로 화면에 반영한다.
+   * 성공하면 결과를 돌려주고 연결 상태를 다시 읽는다(initialized). 실패하면 null
+   */
+  runFirst(conflictSuffix: string): Promise<SyncFirstResult | null>;
   clearError(): void;
 };
 
 export type SyncDeps = Pick<
   Storage,
-  "syncStatus" | "syncPickRemote" | "syncConnect" | "syncRenameDevice" | "syncDisconnect"
+  | "syncStatus"
+  | "syncPickRemote"
+  | "syncConnect"
+  | "syncRenameDevice"
+  | "syncDisconnect"
+  | "syncFirstPlan"
+  | "syncFirstRun"
 >;
+
+/** 화면이 넘기는 연결점. 앱에서는 페이지 저장과 바깥 변경 확인(features/app)을 잇는다 */
+export type SyncHooks = {
+  /** 남은 페이지 저장을 모두 쓴다. false면 처음 맞추기를 시작하지 않는다 */
+  flush: () => Promise<boolean>;
+  /** 처음 맞추기가 새로 쓰거나 지운 페이지를 화면(페이지 스토어)에 반영한다 */
+  applyOutside: (result: SyncFirstResult) => Promise<unknown>;
+};
+
+const noHooks: SyncHooks = {
+  flush: async () => true,
+  applyOutside: async () => undefined,
+};
 
 const codeOf = (e: unknown): string => (e instanceof StorageError ? e.code : "io");
 
-export function createSyncStore(storage: SyncDeps) {
+export function createSyncStore(storage: SyncDeps, hooks: SyncHooks = noHooks) {
   return createStore<SyncState>()((set, get) => {
     /** 명령 하나를 실행한다. 실패하면 코드만 남기고 false */
     const run = async (task: () => Promise<SyncStatus | null>): Promise<boolean> => {
@@ -49,6 +88,7 @@ export function createSyncStore(storage: SyncDeps) {
     return {
       status: null,
       probe: null,
+      firstPlan: null,
       loading: false,
       errorCode: null,
       async load() {
@@ -63,16 +103,51 @@ export function createSyncStore(storage: SyncDeps) {
           set({ loading: false, errorCode: codeOf(e) });
         }
       },
-      async connect(deviceName) {
+      async connect(deviceName, workspaceId) {
         const probe = get().probe;
         if (!probe?.ok) return false;
-        return run(() => storage.syncConnect(probe.path, deviceName));
+        return run(() => storage.syncConnect(probe.path, deviceName, workspaceId ?? null));
       },
       async rename(name) {
         return run(() => storage.syncRenameDevice(name));
       },
       async disconnect() {
         return run(() => storage.syncDisconnect());
+      },
+      async plan() {
+        set({ loading: true, errorCode: null, firstPlan: null });
+        try {
+          const plan = await storage.syncFirstPlan();
+          set({ loading: false, firstPlan: plan });
+          return plan;
+        } catch (e) {
+          set({ loading: false, errorCode: codeOf(e) });
+          return null;
+        }
+      },
+      async runFirst(conflictSuffix) {
+        // 두 번 눌러도 한 번만 돈다 — 같은 내용을 두 번 올리거나 충돌 사본을 겹쳐 만들지 않게
+        if (get().loading) return null;
+        set({ loading: true, errorCode: null });
+        try {
+          // 저장이 남아 있으면 오래된 내용을 올리게 된다. 저장을 끝낸 뒤에만 시작한다
+          if (!(await hooks.flush())) {
+            set({ loading: false, errorCode: "io" });
+            return null;
+          }
+          const result = await storage.syncFirstRun({
+            maxSchema: PAGE_SCHEMA_VERSION,
+            conflictSuffix,
+          });
+          // 받은 내용을 화면에 반영한다. 실패해도 다음 주기 확인이 다시 본다
+          await hooks.applyOutside(result).catch(() => undefined);
+          const fresh = await storage.syncStatus().catch(() => null);
+          set({ loading: false, firstPlan: null, ...(fresh ? { status: fresh } : {}) });
+          return result;
+        } catch (e) {
+          set({ loading: false, errorCode: codeOf(e) });
+          return null;
+        }
       },
       clearError() {
         set({ errorCode: null });

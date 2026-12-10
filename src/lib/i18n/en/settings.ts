@@ -344,6 +344,48 @@ export const settings: Messages["settings"] = {
     disconnectedToast: "Disconnected from sync",
     renamedToast: "Device name changed",
     loadFailed: "Couldn't read the sync status. Reopen the app",
+    workspace: "Workspace",
+    workspaceDesc: "Join a workspace already in this folder, or create a new one.",
+    joinWorkspace: (name: string) => `Connect to ${name}`,
+    joinDevices: (names: string) => `Devices: ${names}`,
+    newWorkspace: "Create new",
+    newWorkspaceDesc: "Create a new workspace in this folder.",
+    firstSync: "First sync",
+    firstSyncDesc: "Connected, but the contents aren't synced yet.",
+    firstTitle: {
+      upload: "Upload this device's contents",
+      download: "Download the remote contents",
+      merge: "Merge both sides. A backup is made automatically first",
+    },
+    firstCounts: (local: number, remote: number) =>
+      `This device: ${local} pages · Folder: ${remote} pages`,
+    firstLoading: "Checking the folder…",
+    firstModeDesc: {
+      upload:
+        "Uploads this device's pages, images and attachments to the folder. Nothing on this device changes.",
+      download:
+        "Downloads the folder's pages, images and attachments to this device. Untouched built-in templates that duplicate the folder's are removed here.",
+      merge:
+        "Fills in what each side is missing. If the same page differs, this device's version stays and the folder's version arrives as a \"conflict copy\" page.",
+    },
+    firstStart: "Start sync",
+    firstLater: "Later",
+    firstBackup: "A backup was also made before syncing",
+    firstDone: (r: {
+      uploaded: number;
+      downloaded: number;
+      conflictCopies: number;
+      blocked: number;
+      invalid: number;
+    }) =>
+      [
+        `${r.uploaded} uploaded`,
+        `${r.downloaded} downloaded`,
+        ...(r.conflictCopies ? [`${r.conflictCopies} conflict copies`] : []),
+        ...(r.blocked ? [`${r.blocked} newer-version pages skipped`] : []),
+        ...(r.invalid ? [`${r.invalid} damaged items skipped`] : []),
+      ].join(" · "),
+    conflictSuffix: " (conflict copy · {device})",
     problems: {
       not_dir: "This is not a folder",
       symlink: "Symbolic links can't be used",
@@ -359,6 +401,7 @@ export const settings: Messages["settings"] = {
       sync_bad_remote: "This folder holds another note set. Choose another folder",
       sync_bad_name: "Use 1 to 60 characters without control characters",
       sync_not_connected: "Not connected to sync",
+      sync_unreachable: "Can't read the remote folder. Check the connection",
       io: "Couldn't process the sync settings. Try again",
     },
   },

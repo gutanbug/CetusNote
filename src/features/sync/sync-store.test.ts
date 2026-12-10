@@ -22,7 +22,12 @@ describe("동기화 스토어 (SYNC-01)", () => {
     const { store } = make();
     await store.getState().load();
     await store.getState().pick();
-    expect(store.getState().probe).toEqual({ path: "/memory/Sync", ok: true, problem: null });
+    expect(store.getState().probe).toEqual({
+      path: "/memory/Sync",
+      ok: true,
+      problem: null,
+      workspaces: [],
+    });
     expect(await store.getState().connect("내 맥")).toBe(true);
     expect(store.getState().status).toMatchObject({
       connected: true,
@@ -42,7 +47,9 @@ describe("동기화 스토어 (SYNC-01)", () => {
 
   it("문제가 있는 폴더는 연결하지 않는다", async () => {
     const { store } = make({
-      sync: { pickResult: { path: "/memory/A", ok: false, problem: "not_writable" } },
+      sync: {
+        pickResult: { path: "/memory/A", ok: false, problem: "not_writable", workspaces: [] },
+      },
     });
     await store.getState().pick();
     expect(store.getState().probe?.ok).toBe(false);
@@ -68,9 +75,13 @@ describe("동기화 스토어 (SYNC-01)", () => {
   });
 
   it("이름을 바꾸면 목록의 이 기기 이름도 바뀐다", async () => {
-    const { store } = make({ sync: { otherDevices: [{ name: "아이패드", lastSeenAt: null }] } });
+    const { store } = make({
+      sync: {
+        remoteWorkspaces: [{ name: "노트", devices: [{ name: "아이패드", lastSeenAt: null }] }],
+      },
+    });
     await store.getState().pick();
-    await store.getState().connect("내 맥");
+    await store.getState().connect("내 맥", store.getState().probe!.workspaces[0]!.workspaceId);
     expect(await store.getState().rename("맥 스튜디오")).toBe(true);
     const names = store.getState().status?.devices.map((d) => `${d.name}${d.current ? "*" : ""}`);
     expect(names).toEqual(["맥 스튜디오*", "아이패드"]);
