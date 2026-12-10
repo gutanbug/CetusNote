@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.13] - 2026-12-10
+
+### Changed
+
+- Every block in a note now carries a stable block id, in preparation for folder sync (SYNC-10). The page format moves to version 11. Existing notes are read as before and are rewritten in the new format only when you edit them. Notes saved by this version cannot be opened by Cetus Note 0.1.12 or older, so update every device that opens the same workspace.
+
 ## [0.1.12] - 2026-12-10
 
 ### Added
@@ -273,7 +279,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Initial development version. Not released publicly.
 
-[Unreleased]: https://github.com/gutanbug/CetusNote/compare/v0.1.12...HEAD
+[Unreleased]: https://github.com/gutanbug/CetusNote/compare/v0.1.13...HEAD
+[0.1.13]: https://github.com/gutanbug/CetusNote/compare/v0.1.12...v0.1.13
 [0.1.12]: https://github.com/gutanbug/CetusNote/compare/v0.1.11...v0.1.12
 [0.1.11]: https://github.com/gutanbug/CetusNote/compare/v0.1.10...v0.1.11
 [0.1.10]: https://github.com/gutanbug/CetusNote/compare/v0.1.9...v0.1.10
