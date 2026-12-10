@@ -1,6 +1,6 @@
 import { mergeAttributes, Node, type Editor, type JSONContent } from "@tiptap/core";
 import { cardAllowedAt } from "./block-placement";
-import { Plugin, PluginKey } from "@tiptap/pm/state";
+import { Plugin, PluginKey, type Transaction } from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
 import { NodeViewWrapper, ReactNodeViewRenderer, type ReactNodeViewProps } from "@tiptap/react";
 import * as React from "react";
@@ -84,7 +84,7 @@ function otherFiles(data: DataTransfer | null): File[] {
 }
 
 /** 파일을 차례로 저장해 pos부터 넣는다. 실패한 파일은 건너뛴다(알림은 저장 쪽이 한다) */
-async function insertFiles(
+export async function insertFiles(
   editor: Editor,
   files: File[],
   pos: number,
@@ -92,27 +92,47 @@ async function insertFiles(
   openDropped: DroppedOpener | null,
 ) {
   let at = pos;
-  for (const file of files) {
-    // 열 수 있는 파일(문서 · 코드 · 표 · 노트북)은 블록으로 펼친다. 카드를 놓을 수 없는 자리(표 셀·코드 안)는 카드로 둔다
-    const size = editor.state.doc.content.size;
-    const opened =
-      openDropped && cardAllowedAt(editor.state.doc.resolve(Math.min(at, size)))
-        ? await openDropped(file).catch(() => null)
-        : null;
-    if (editor.isDestroyed) return;
-    if (opened?.length) {
+  // 저장·열기를 기다리는 동안 사용자가 고친 것만큼 자리를 옮긴다. 우리가 넣은 것은 아래에서 직접 센다
+  let inserting = false;
+  const follow = ({ transaction }: { transaction: Transaction }) => {
+    if (!inserting && transaction.docChanged) at = transaction.mapping.map(at);
+  };
+  editor.on("transaction", follow);
+  try {
+    for (const file of files) {
+      // 열 수 있는 파일(문서 · 코드 · 표 · 노트북)은 블록으로 펼친다. 카드를 놓을 수 없는 자리(표 셀·코드 안)는 카드로 둔다
+      const size = editor.state.doc.content.size;
+      const opened =
+        openDropped && cardAllowedAt(editor.state.doc.resolve(Math.min(at, size)))
+          ? await openDropped(file).catch(() => null)
+          : null;
+      if (editor.isDestroyed) return;
+      if (opened?.length) {
+        const before = editor.state.doc.content.size;
+        const from = Math.min(at, before);
+        inserting = true;
+        try {
+          editor.chain().insertContentAt(from, opened).run();
+        } finally {
+          inserting = false;
+        }
+        at = from + (editor.state.doc.content.size - before);
+        continue;
+      }
+      const info = await importFile(file).catch(() => null);
+      if (!info) continue;
+      if (editor.isDestroyed) return;
       const before = editor.state.doc.content.size;
-      const from = Math.min(at, before);
-      editor.chain().insertContentAt(from, opened).run();
-      at = from + (editor.state.doc.content.size - before);
-      continue;
+      inserting = true;
+      try {
+        editor.commands.insertAttachment(info, Math.min(at, before));
+      } finally {
+        inserting = false;
+      }
+      at = Math.min(at, before) + (editor.state.doc.content.size - before);
     }
-    const info = await importFile(file).catch(() => null);
-    if (!info) continue;
-    if (editor.isDestroyed) return;
-    const before = editor.state.doc.content.size;
-    editor.commands.insertAttachment(info, Math.min(at, before));
-    at = Math.min(at, before) + (editor.state.doc.content.size - before);
+  } finally {
+    editor.off("transaction", follow);
   }
 }
 

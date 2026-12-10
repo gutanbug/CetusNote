@@ -348,6 +348,81 @@ pub fn attachment_file_at(root: &Path, path: &str) -> Result<PathBuf> {
     Ok(file)
 }
 
+/// 실행될 수 있는 확장자 (대소문자 무시). 근거:
+/// - 앱·설치 파일: app, pkg, mpkg, dmg (macOS 더블클릭 시 설치·실행)
+/// - 셸 스크립트·명령 파일: command, tool, sh, bash, zsh, fish, ksh, terminal (macOS Terminal로 실행)
+/// - 스크립트: py, scpt, applescript, workflow (Automator 포함), js, jse, vbs, vbe, wsf, hta (Windows 스크립트 호스트)
+/// - Windows 실행 파일·바로 가기: exe, msi, bat, cmd, com, scr, lnk, ps1, jar
+/// - 명령·주소를 여는 바로 가기: url, webloc, inetloc (Windows·macOS 인터넷 바로 가기)
+const EXECUTABLE_EXTS: &[&str] = &[
+    "app",
+    "pkg",
+    "mpkg",
+    "dmg",
+    "command",
+    "tool",
+    "sh",
+    "bash",
+    "zsh",
+    "fish",
+    "ksh",
+    "terminal",
+    "py",
+    "scpt",
+    "applescript",
+    "workflow",
+    "js",
+    "jse",
+    "vbs",
+    "vbe",
+    "wsf",
+    "hta",
+    "exe",
+    "msi",
+    "bat",
+    "cmd",
+    "com",
+    "scr",
+    "lnk",
+    "ps1",
+    "jar",
+    "url",
+    "webloc",
+    "inetloc",
+];
+
+/// 실행 비트가 있는 파일 (Unix). 확장자가 없어도 실행 비트가 있으면 실행형으로 본다
+#[cfg(unix)]
+fn has_exec_bit(file: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    fs::metadata(file).is_ok_and(|m| m.permissions().mode() & 0o111 != 0)
+}
+
+#[cfg(not(unix))]
+fn has_exec_bit(_file: &Path) -> bool {
+    false
+}
+
+/// 실행형 파일인지: 실행 확장자 목록에 있거나 실행 비트가 있으면 참 (열기 전 확인 대상)
+pub fn is_executable(file: &Path) -> bool {
+    let by_ext = file
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| EXECUTABLE_EXTS.iter().any(|x| x.eq_ignore_ascii_case(e)));
+    by_ext || has_exec_bit(file)
+}
+
+/// 기본 앱으로 여기 전에 확인을 거쳤는지 본다. 실행형인데 확인 없이 요청하면 `confirm_required`로 거절한다
+pub fn check_open(file: &Path, confirmed: bool) -> Result<()> {
+    if !confirmed && is_executable(file) {
+        return Err(StorageError::new(
+            "confirm_required",
+            "실행될 수 있는 파일이라 먼저 확인이 필요해요",
+        ));
+    }
+    Ok(())
+}
+
 /// 경로 없이 바이트로만 받은 파일(웹뷰의 끌어 놓기·붙여 넣기)을 첨부한다. 상한은 바이트 길이로 먼저 거른다.
 /// 원본 이름의 임시 파일을 만들어 `import_at`으로 복사하고, 임시 폴더는 결과와 상관없이 지운다.
 pub fn import_bytes_at(
@@ -402,6 +477,49 @@ mod tests {
         let target = sub.join(name);
         fs::write(&target, vec![7u8; bytes]).unwrap();
         target
+    }
+
+    #[test]
+    fn executable_detection_by_extension() {
+        let (dir, _ws) = ws();
+        for name in [
+            "a.app",
+            "x.PKG",
+            "run.sh",
+            "t.py",
+            "s.ps1",
+            "u.webloc",
+            "e.EXE",
+            "k.Terminal",
+        ] {
+            assert!(is_executable(&src(&dir, name, 1)), "{name}");
+        }
+        for name in ["doc.pdf", "photo.PNG", "notes.txt", "archive.zip", "noext"] {
+            assert!(!is_executable(&src(&dir, name, 1)), "{name}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn exec_bit_makes_an_extensionless_file_executable() {
+        use std::os::unix::fs::PermissionsExt;
+        let (dir, _ws) = ws();
+        let f = src(&dir, "tool-no-ext", 1);
+        assert!(!is_executable(&f));
+        fs::set_permissions(&f, fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(is_executable(&f));
+    }
+
+    #[test]
+    fn open_without_confirmation_is_refused_for_executables() {
+        let (dir, _ws) = ws();
+        let exe = src(&dir, "run.sh", 1);
+        assert_eq!(
+            check_open(&exe, false).unwrap_err().code,
+            "confirm_required"
+        );
+        assert!(check_open(&exe, true).is_ok());
+        assert!(check_open(&src(&dir, "a.pdf", 1), false).is_ok());
     }
 
     #[test]

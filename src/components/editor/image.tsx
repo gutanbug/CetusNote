@@ -1,5 +1,5 @@
 import { mergeAttributes, Node, type Editor } from "@tiptap/core";
-import { Plugin, PluginKey, TextSelection } from "@tiptap/pm/state";
+import { Plugin, PluginKey, TextSelection, type Transaction } from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
 import {
   NodeViewContent,
@@ -49,24 +49,39 @@ function imageFiles(data: DataTransfer | null): File[] {
 }
 
 /** 파일을 차례로 저장해 pos부터 넣는다. 실패한 파일은 건너뛴다(알림은 upload가) */
-async function insertFiles(
+export async function insertFiles(
   editor: Editor,
   files: File[],
   pos: number,
   upload: ImageSource["upload"],
 ) {
   let at = pos;
-  for (const file of files) {
-    let src: string;
-    try {
-      src = await upload(file);
-    } catch {
-      continue;
+  // 저장을 기다리는 동안 사용자가 고친 것(입력·붙여 넣기 등)만큼 자리를 옮긴다. 우리가 넣은 것은 아래에서 직접 센다
+  let inserting = false;
+  const follow = ({ transaction }: { transaction: Transaction }) => {
+    if (!inserting && transaction.docChanged) at = transaction.mapping.map(at);
+  };
+  editor.on("transaction", follow);
+  try {
+    for (const file of files) {
+      let src: string;
+      try {
+        src = await upload(file);
+      } catch {
+        continue;
+      }
+      if (editor.isDestroyed) return;
+      const before = editor.state.doc.content.size;
+      inserting = true;
+      try {
+        editor.commands.insertImage(src, Math.min(at, before));
+      } finally {
+        inserting = false;
+      }
+      at = Math.min(at, before) + (editor.state.doc.content.size - before);
     }
-    if (editor.isDestroyed) return;
-    const before = editor.state.doc.content.size;
-    editor.commands.insertImage(src, Math.min(at, before));
-    at = Math.min(at, before) + (editor.state.doc.content.size - before);
+  } finally {
+    editor.off("transaction", follow);
   }
 }
 

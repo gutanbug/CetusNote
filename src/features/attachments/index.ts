@@ -12,6 +12,9 @@ import {
   type Storage,
 } from "@/lib/storage";
 import { getStorage } from "@/lib/storage/default";
+import { openConfirmStore } from "./open-confirm";
+
+export { openConfirmStore } from "./open-confirm";
 
 /**
  * 파일 첨부(EDIT-31~33, ADR-025) — 저장 계층(lib/storage)과 에디터 사이.
@@ -86,9 +89,28 @@ export function attachmentSrc(path: string, storage: Storage = getStorage()): Pr
   return storage.resolveAssetSrc(path);
 }
 
-/** 기본 앱으로 열기 */
-export function openAttachment(path: string, storage: Storage = getStorage()): Promise<void> {
-  return storage.openAsset(path);
+/**
+ * 기본 앱으로 열기. 실행될 수 있는 파일(`confirm_required`)이면 바로 열지 않고 확인 대화상자를 연다.
+ * 확인 뒤에는 `openAttachmentConfirmed`로 연다
+ */
+export async function openAttachment(path: string, storage: Storage = getStorage()): Promise<void> {
+  try {
+    await storage.openAsset(path);
+  } catch (e) {
+    if (e instanceof StorageError && e.code === "confirm_required") {
+      openConfirmStore.getState().ask(path);
+      return;
+    }
+    throw e;
+  }
+}
+
+/** 확인 대화상자에서 「열기」를 골랐을 때 */
+export function openAttachmentConfirmed(
+  path: string,
+  storage: Storage = getStorage(),
+): Promise<void> {
+  return storage.openAsset(path, true);
 }
 
 /** Finder·탐색기에서 보기 */

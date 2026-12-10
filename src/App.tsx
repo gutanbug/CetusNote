@@ -23,6 +23,7 @@ import { ReminderAlertsDialog } from "@/screens/main/reminder-dialog";
 import { WhatsNewDialog } from "@/screens/main/whats-new-dialog";
 import { useWhatsNewOnStart } from "@/features/release-notes";
 import { UnsavedSwitchDialog } from "@/screens/main/unsaved-switch-dialog";
+import { ExecutableAttachmentDialog } from "@/screens/main/executable-attachment-dialog";
 import { SetupScreen } from "@/screens/setup/setup-screen";
 import { lazy, Suspense, useEffect, useState } from "react";
 import { startTrayTimerStatus } from "@/features/reminders/tray-timer";
@@ -130,6 +131,7 @@ export default function App() {
     <>
       <Toaster />
       <UnsavedSwitchDialog />
+      <ExecutableAttachmentDialog />
       <ReminderAlertsDialog />
       <WhatsNewDialog />
       <AnimatePresence mode="wait" initial={false}>
