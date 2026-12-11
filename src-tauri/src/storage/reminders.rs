@@ -36,7 +36,9 @@ impl Workspace {
         if bytes.len() > REMINDERS_MAX_BYTES {
             return Err(too_large());
         }
-        atomic_write(&self.root.join(REMINDERS_FILE), &bytes)?;
+        let path = self.root.join(REMINDERS_FILE);
+        atomic_write(&path, &bytes)?;
+        self.stamps.remember(REMINDERS_FILE, &path);
         Ok(())
     }
 }

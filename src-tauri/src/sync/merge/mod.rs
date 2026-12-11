@@ -7,6 +7,7 @@ mod fields;
 mod tests;
 mod text;
 mod tree;
+pub(in crate::sync) use tree::merge_order;
 
 use crate::storage;
 use serde::{Deserialize, Serialize};

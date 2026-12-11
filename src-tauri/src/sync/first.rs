@@ -3,7 +3,8 @@
 //! 쓰는 순서: 자산 → rev → 일지 조각 → 기기 파일 (§4). 다시 실행해도 같은 결과가 나온다.
 
 use super::assets;
-use super::cycle::{Upload, publish};
+use super::cycle::{Upload, publish_with_meta};
+use super::meta::{self, MetaEntry, MetaItem};
 use super::pages::{LocalPages, content_hash};
 use super::remote::{self, SMALL_JSON_CAP};
 use super::state::{self, LocalState};
@@ -97,6 +98,8 @@ pub(super) struct LogEntry {
 #[derive(Debug, Default)]
 pub(super) struct LogRead {
     pub entries: Vec<LogEntry>,
+    /// 메타 항목 (키별 최신 값은 `meta::latest`로 구한다)
+    pub meta: Vec<MetaItem>,
     /// 기기 id → 기기 파일의 lastSeq (내 기기 포함)
     pub device_last: BTreeMap<String, u64>,
     /// 기기 id → 실제로 읽은 마지막 연속 seq (커서)
@@ -110,6 +113,8 @@ pub(super) struct LogRead {
 /// 원격 일지를 읽은 결과
 #[derive(Debug, Default)]
 struct Remote {
+    /// 키 → 원격에서 이기는 메타 값 (§7.3)
+    meta: BTreeMap<String, MetaEntry>,
     /// 페이지 id → head 목록. 여러 개면 rev 이름이 큰 것이 먼저다
     heads: BTreeMap<String, Vec<Head>>,
     /// 기기 id → 기기 파일의 lastSeq (내 기기 포함)
@@ -246,6 +251,24 @@ fn parse_entry(item: &Value) -> std::result::Result<Option<(String, Head)>, ()> 
     )))
 }
 
+/// 메타 항목 한 개 (§7.3). 키·값 모양·clock이 맞아야 한다. 기기는 일지의 주인이다
+fn parse_meta(item: &Value, device: &str) -> std::result::Result<MetaItem, ()> {
+    let key = item.get("key").and_then(Value::as_str).ok_or(())?;
+    let value = item.get("value").ok_or(())?;
+    let clock = item.get("clock").and_then(Value::as_u64).ok_or(())?;
+    if !meta::valid_entry(key, value, clock) {
+        return Err(());
+    }
+    Ok(MetaItem {
+        key: key.to_owned(),
+        entry: MetaEntry {
+            value: meta::norm_value(value),
+            clock,
+            device_id: device.to_owned(),
+        },
+    })
+}
+
 /// 원격 폴더의 일지를 `from` 커서 뒤부터 읽는다. 기기 파일의 lastSeq까지 연속으로 읽고, 빈 곳에서 멈춘다 (§4.1).
 /// `skip` 기기(이 기기)의 일지는 읽지 않는다. 커서는 그대로 둔다
 pub(super) fn read_log(ws_dir: &Path, from: &BTreeMap<String, u64>, skip: Option<&str>) -> LogRead {
@@ -285,6 +308,13 @@ pub(super) fn read_log(ws_dir: &Path, from: &BTreeMap<String, u64>, skip: Option
             match remote::read_log_fragment(ws_dir, &dev, seq) {
                 Ok(Some(Value::Array(items))) => {
                     for item in &items {
+                        if item.get("kind").and_then(Value::as_str) == Some("meta") {
+                            match parse_meta(item, &dev) {
+                                Ok(m) => out.meta.push(m),
+                                Err(()) => out.invalid += 1,
+                            }
+                            continue;
+                        }
                         match parse_entry(item) {
                             Ok(Some((page_id, head))) => out.entries.push(LogEntry {
                                 device: dev.clone(),
@@ -316,6 +346,7 @@ pub(super) fn read_log(ws_dir: &Path, from: &BTreeMap<String, u64>, skip: Option
 fn read_remote(ws_dir: &Path) -> Remote {
     let log = read_log(ws_dir, &BTreeMap::new(), None);
     let mut out = Remote {
+        meta: meta::latest(log.meta),
         device_last: log.device_last,
         cursors: log.cursors,
         device_names: log.device_names,
@@ -807,7 +838,16 @@ pub fn run(ws: &Workspace, max_schema: u64, conflict_suffix: &str) -> Result<Fir
     }
 
     let own_start = remote.device_last.get(&device_id).copied().unwrap_or(0);
-    let pushed = publish(&ws_dir, root, &st, own_start, pending)?;
+    // 메타 (SYNC-08): 원격 값과 맞추고, 올릴 항목은 같은 일지 조각에 적는다
+    let base = meta::read_base(root)?;
+    let synced = meta::sync_files(ws, &base, &remote.meta, &device_id, st.clock, true)?;
+    st.clock = synced.clock;
+    let meta_items: Vec<Value> = synced
+        .pushes
+        .iter()
+        .map(|(k, v, c)| meta::push_json(k, v, *c))
+        .collect();
+    let pushed = publish_with_meta(&ws_dir, root, &st, own_start, pending, meta_items)?;
     result.uploaded += pushed.revs.len() as u64;
     result.assets_uploaded += pushed.assets_uploaded;
     for (up, rev) in &pushed.revs {
@@ -823,6 +863,7 @@ pub fn run(ws: &Workspace, max_schema: u64, conflict_suffix: &str) -> Result<Fir
     st.cursors = cursors.into_iter().collect();
     st.initialized = true;
     st.last_sync_at = Some(now);
+    meta::write_base(root, &synced.base)?;
     state::write(root, &st)?;
     Ok(result)
 }

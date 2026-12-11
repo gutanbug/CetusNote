@@ -19,6 +19,7 @@ use super::first::{
     ReadErr, RemotePage,
 };
 use super::merge::{Conflict, ConflictKind, Side, empty_like, merge_page};
+use super::meta;
 use super::pages::{LocalPages, content_hash};
 use super::remote;
 use super::state::{self, LocalState};
@@ -65,6 +66,10 @@ pub struct CycleResult {
     pub written: Vec<String>,
     /// 지운 페이지 id
     pub removed: Vec<String>,
+    /// 원격 메타로 workspace.json을 바꿔 썼는가 (설정·태그·즐겨찾기·빠른 메모·순서)
+    pub meta_changed: bool,
+    /// 원격 메타로 reminders.json을 바꿔 썼는가
+    pub reminders_changed: bool,
 }
 
 /// 올릴 rev 한 개
@@ -99,6 +104,18 @@ pub fn publish(
     st: &LocalState,
     own_start: u64,
     items: Vec<Upload>,
+) -> Result<Published> {
+    publish_with_meta(ws_dir, root, st, own_start, items, Vec::new())
+}
+
+/// `publish`에 메타 항목(`{kind:"meta"}`)을 더한다. 메타 항목은 페이지 항목과 같은 조각에 든다
+pub fn publish_with_meta(
+    ws_dir: &Path,
+    root: &Path,
+    st: &LocalState,
+    own_start: u64,
+    items: Vec<Upload>,
+    meta_items: Vec<Value>,
 ) -> Result<Published> {
     let device_id = st.device_id.as_str();
     let now = now_iso();
@@ -140,6 +157,7 @@ pub fn publish(
         entries.push(json!({"kind": "page", "pageId": up.id, "rev": rev, "parents": up.parents}));
         out.revs.push((up, rev));
     }
+    entries.extend(meta_items);
     if entries.is_empty() {
         return Ok(out);
     }
@@ -1007,6 +1025,20 @@ pub fn run(ws: &Workspace, max_schema: u64, conflict_suffix: &str) -> Result<Cyc
         }
     }
 
+    // 1-3. 메타 받기 → 맞추기 (SYNC-08 §7.3). 바뀐 파일만 다시 쓰고, 올릴 키는 아래 일지 조각에 같이 적는다
+    let remote_meta = meta::latest(log.meta);
+    let base = meta::read_base(root)?;
+    let synced = meta::sync_files(ws, &base, &remote_meta, &st.device_id, st.clock, false)?;
+    cy.result.meta_changed = synced.workspace_changed;
+    cy.result.reminders_changed = synced.reminders_changed;
+    st.clock = synced.clock;
+    let meta_items: Vec<Value> = synced
+        .pushes
+        .iter()
+        .map(|(k, v, c)| meta::push_json(k, v, *c))
+        .collect();
+    let meta_base = synced.base;
+
     // 2. 이 기기에서 바뀐 페이지 (크기·수정 시각이 기준과 같으면 읽지 않는다)
     let mut changed: BTreeMap<String, (Value, String)> = BTreeMap::new();
     let mut builtin_changed = false;
@@ -1127,7 +1159,7 @@ pub fn run(ws: &Workspace, max_schema: u64, conflict_suffix: &str) -> Result<Cyc
         .copied()
         .unwrap_or(0)
         .max(st.cursors.get(&st.device_id).copied().unwrap_or(0));
-    let pushed = publish(&ws_dir, root, &st, own_start, uploads)?;
+    let pushed = publish_with_meta(&ws_dir, root, &st, own_start, uploads, meta_items)?;
     cy.result.assets_uploaded += pushed.assets_uploaded;
     for (up, rev) in &pushed.revs {
         if up.tombstone {
@@ -1167,6 +1199,7 @@ pub fn run(ws: &Workspace, max_schema: u64, conflict_suffix: &str) -> Result<Cyc
     cursors.insert(st.device_id.clone(), pushed.own_last);
     st.cursors = cursors;
     st.last_sync_at = Some(now);
+    meta::write_base(root, &meta_base)?;
     state::write(root, &st)?;
 
     let mut result = cy.result;

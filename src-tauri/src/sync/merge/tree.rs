@@ -445,7 +445,7 @@ fn uniform_cols(table: &Value) -> Option<usize> {
 /// 목록 순서 병합 (§7.2 목록 순서 규칙). members는 결과 집합이고 lists는 base·ours·theirs의 자식 순서다.
 /// 공통 항목은 한쪽만 순서를 바꿨으면 그쪽, 둘 다 바꿨으면 deviceId가 작은 쪽 순서를 따른다.
 /// 새 항목은 그 쪽 목록에서 바로 앞의 결과 항목 뒤에 넣고, 같은 자리는 deviceId가 작은 쪽 묶음이 먼저다.
-pub(super) fn merge_order(
+pub(in crate::sync) fn merge_order(
     members: &BTreeSet<String>,
     lists: [&[String]; 3],
     ours_first: bool,

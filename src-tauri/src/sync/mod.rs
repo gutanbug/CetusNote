@@ -10,6 +10,7 @@ mod converge_tests;
 pub mod cycle;
 pub mod first;
 pub mod merge;
+pub mod meta;
 pub mod pages;
 pub mod remote;
 pub mod state;
