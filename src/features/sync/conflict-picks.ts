@@ -256,3 +256,52 @@ export function prevConflict(session: ConflictSession, index: number): number {
   if (n === 0) return -1;
   return (((index - 1) % n) + n) % n;
 }
+
+/** 필드 충돌 (제목·아이콘·속성 등): 두 쪽 중 하나만 고른다 */
+export const isField = (c: ConflictItem) => c.kind !== "page" && !c.path.startsWith("block:");
+/** 블록 충돌 (블록 자리의 카드, 직접 고치기 가능) */
+export const isBlock = (c: ConflictItem) => c.kind !== "page" && c.path.startsWith("block:");
+
+/**
+ * 「둘 다」를 줄 수 있는가. 페이지는 두 쪽 사본을 남기므로 항상, 필드는 없고,
+ * 삭제-수정은 두 쪽 내용이 모두 있을 때만 (한쪽이 지웠으면 합칠 것이 없다).
+ */
+export function canPickBoth(c: ConflictItem): boolean {
+  if (c.kind === "page") return true;
+  if (isField(c)) return false;
+  if (c.kind === "deleteEdit") return c.ours !== null && c.theirs !== null;
+  return true;
+}
+
+export type ConflictKeyInput = {
+  key: string;
+  /** ⌘ 또는 Ctrl */
+  mod: boolean;
+  alt: boolean;
+  shift: boolean;
+  /** 글을 치는 중 (편집 영역이나 입력칸에 포커스가 있다) */
+  inText: boolean;
+  /** 지금 선택된 충돌 (↑/↓로 고른 것) */
+  current: ConflictItem | undefined;
+};
+
+export type ConflictKeyAction =
+  | { type: "save" }
+  | { type: "move"; dir: "next" | "prev" }
+  | { type: "pick"; choice: "ours" | "theirs" | "both" | "custom" }
+  | null;
+
+/** 해결 화면 키 → 동작. 순수 함수: ⌘↵ 저장, ↑/↓ 이동, 1·2 고르기, 3 둘 다, E 직접 고치기 */
+export function conflictKeyAction(input: ConflictKeyInput): ConflictKeyAction {
+  const { key, mod, alt, shift, inText, current } = input;
+  if (mod && key === "Enter") return { type: "save" };
+  if (inText || mod || alt || shift) return null;
+  if (key === "ArrowDown") return { type: "move", dir: "next" };
+  if (key === "ArrowUp") return { type: "move", dir: "prev" };
+  if (!current) return null;
+  if (key === "1") return { type: "pick", choice: "ours" };
+  if (key === "2") return { type: "pick", choice: "theirs" };
+  if (key === "3") return canPickBoth(current) ? { type: "pick", choice: "both" } : null;
+  if ((key === "e" || key === "E") && isBlock(current)) return { type: "pick", choice: "custom" };
+  return null;
+}

@@ -56,9 +56,15 @@ pub fn new_page_id() -> Res<String> {
 
 /// 지금 시각 (UTC, `2026-11-26T12:00:00.000Z`)
 pub fn now_iso() -> String {
-    let d = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default();
+    iso_at(
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default(),
+    )
+}
+
+/// 1970-01-01 이후 경과 시간을 ISO 8601(UTC, 밀리초)로 쓴다
+pub fn iso_at(d: std::time::Duration) -> String {
     let secs = d.as_secs() as i64;
     let ms = d.subsec_millis();
     let days = secs.div_euclid(86_400);

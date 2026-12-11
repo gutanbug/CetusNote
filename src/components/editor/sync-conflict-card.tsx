@@ -48,6 +48,8 @@ function ConflictCard({
   const m = useMessages();
   const copy = m.page.conflictCard;
   const isPage = kind === "page";
+  // 삭제-수정은 한쪽에 내용이 없으면 「둘 다」가 없다 (합칠 것이 없다)
+  const bothAllowed = kind !== "deleteEdit" || (ours !== null && theirs !== null);
 
   const oursOn = picked === "ours" || picked === "both";
   const theirsOn = picked === "theirs" || picked === "both";
@@ -79,7 +81,7 @@ function ConflictCard({
     <>
       {pickButton(copy.pickOurs, picked === "ours", "1", "ours")}
       {pickButton(copy.pickTheirs, picked === "theirs", "2", "theirs")}
-      {pickButton(copy.pickBoth, picked === "both", "3", "both")}
+      {bothAllowed ? pickButton(copy.pickBoth, picked === "both", "3", "both") : null}
       <button
         type="button"
         aria-pressed={picked === "custom"}

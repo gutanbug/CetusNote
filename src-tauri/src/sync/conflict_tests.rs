@@ -198,3 +198,49 @@ fn legacy_record_without_snapshot_is_rebuilt_on_open() {
     assert!(!s.conflicts.is_empty());
     assert!(read_snapshot(&e.b.root, &id).unwrap().is_some());
 }
+
+#[test]
+fn theirs_side_names_the_other_device_after_our_merge_is_pushed() {
+    // B가 먼저 올리고 A가 병합했다 (충돌은 B 쪽에 남는다): 원격 쪽 이름은 A여야 한다
+    let id = pid(1);
+    let e = conflict_on_b(&id);
+    let s = open(&e.b, &id).unwrap().expect("session");
+    assert_eq!(s.ours_side.device_name, "B");
+    assert_eq!(s.theirs_side.device_name, "A");
+    // 다시 열어도 (B의 병합 rev가 원격 머리가 된 뒤에도) 같다
+    set_text(&e.b, &id, "abWWWef");
+    let again = open(&e.b, &id).unwrap().expect("session");
+    assert_eq!(again.theirs_side.device_name, "A");
+}
+
+#[test]
+fn sides_carry_times() {
+    let id = pid(1);
+    let e = conflict_on_b(&id);
+    let s = open(&e.b, &id).unwrap().expect("session");
+    assert!(s.ours_side.at.is_some(), "ours time");
+    assert!(s.theirs_side.at.is_some(), "theirs time");
+}
+
+#[test]
+fn field_conflicts_come_before_block_conflicts() {
+    let id = pid(1);
+    let e = env(&[para_page(&id, "abcdef")]);
+    set_text(&e.a, &id, "abXYZef");
+    edit(&e.a, &id, "A1");
+    now(&e.a);
+    set_text(&e.b, &id, "abQQQef");
+    edit(&e.b, &id, "B1");
+    assert!(now(&e.b).conflicts >= 1);
+    let s = open(&e.b, &id).unwrap().expect("session");
+    let paths: Vec<&str> = s.conflicts.iter().map(|c| c.path.as_str()).collect();
+    let title = paths
+        .iter()
+        .position(|p| *p == "title")
+        .expect("title conflict");
+    let block = paths
+        .iter()
+        .position(|p| p.starts_with("block:"))
+        .expect("block conflict");
+    assert!(title < block, "fields first: {paths:?}");
+}

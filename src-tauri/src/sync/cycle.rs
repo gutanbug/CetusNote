@@ -644,11 +644,17 @@ impl Cycle<'_> {
         };
         self.force.insert(id.to_owned(), parents);
         self.chain.insert(id.to_owned(), interim);
+        // 원격 쪽 기기: 머리 중 이 기기가 아닌 마지막 것 (이 기기의 아직 안 접힌 머리는 제외)
+        let other_dev = seq
+            .iter()
+            .rev()
+            .find(|h| !h.tombstone && h.device_id != self.device_id)
+            .map_or_else(|| acc_dev.clone(), |h| h.device_id.clone());
         let snapshot = (!conflicts.is_empty()).then(|| Snapshot {
             ancestor: anc.clone(),
             theirs: acc_page.clone(),
             theirs_rev: live[live.len() - 1].rev.clone(),
-            theirs_device: acc_dev.clone(),
+            theirs_device: other_dev,
             picks: BTreeMap::new(),
         });
         self.pending.insert(

@@ -9,7 +9,7 @@ use super::merge::{Conflict, ConflictKind, Side, merge_page};
 use super::pages::{LocalPages, PageSync, content_hash};
 use super::remote;
 use super::state::{self, LocalState, SYNC_DIR};
-use crate::mcp::tools::{PAGE_SCHEMA_VERSION, now_iso};
+use crate::mcp::tools::{PAGE_SCHEMA_VERSION, iso_at, now_iso};
 use crate::storage::{self, Result, StorageError, Workspace, is_valid_id, validate_page};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -245,6 +245,8 @@ struct Refreshed {
     snapshot: Snapshot,
     heads: Option<Vec<RemotePage>>,
     names: BTreeMap<String, String>,
+    ours_at: Option<String>,
+    theirs_at: Option<String>,
 }
 
 /// 원격 최신을 따라잡아 다시 병합한다 (§11.2). 충돌 기록이 없으면 None.
@@ -291,7 +293,10 @@ fn refresh(ws: &Workspace, id: &str) -> Result<Option<Refreshed>> {
         }
         let last = &hs[hs.len() - 1];
         snapshot.theirs_rev = last.rev.clone();
-        snapshot.theirs_device = last.device_id.clone();
+        // 원격 쪽 기기: 이 기기가 낸 병합 rev만 남았으면 이전 스냅숏의 기기를 그대로 쓴다
+        if let Some(other) = hs.iter().rev().find(|h| h.device_id != st.device_id) {
+            snapshot.theirs_device = other.device_id.clone();
+        }
     }
     let merged = merge_page(
         &snapshot.ancestor,
@@ -304,6 +309,10 @@ fn refresh(ws: &Workspace, id: &str) -> Result<Option<Refreshed>> {
             device: &snapshot.theirs_device,
         },
     );
+    let ours_at =
+        page_at(&ours).or_else(|| file_time_iso(&ws.pages_dir().join(format!("{id}.json"))));
+    let theirs_at =
+        page_at(&snapshot.theirs).or_else(|| rev_time(&ws_dir, id, &snapshot.theirs_rev));
     let (merged, conflicts) = match merged {
         Some(m) => (m.page, m.conflicts),
         None => (
@@ -326,7 +335,49 @@ fn refresh(ws: &Workspace, id: &str) -> Result<Option<Refreshed>> {
         snapshot,
         heads,
         names,
+        ours_at,
+        theirs_at,
     }))
+}
+
+/// 페이지의 `updatedAt` (없으면 None)
+fn page_at(p: &Value) -> Option<String> {
+    p.get("updatedAt")
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+}
+
+/// 파일 수정 시각 (ISO)
+fn file_time_iso(path: &Path) -> Option<String> {
+    let modified = fs::metadata(path).ok()?.modified().ok()?;
+    let d = modified.duration_since(std::time::UNIX_EPOCH).ok()?;
+    Some(iso_at(d))
+}
+
+/// 원격 rev를 낸 시각 (rev 봉투의 `at`)
+fn rev_time(ws_dir: &Path, id: &str, rev: &str) -> Option<String> {
+    remote::read_rev(ws_dir, id, rev)
+        .ok()
+        .flatten()?
+        .get("at")
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+}
+
+/// 병합 문서에 나오는 블록 id를 문서 순서(깊이 우선)로 모은다
+fn block_order(node: &Value, out: &mut Vec<String>) {
+    if let Some(bid) = node
+        .get("attrs")
+        .and_then(|a| a.get("bid"))
+        .and_then(Value::as_str)
+    {
+        out.push(bid.to_owned());
+    }
+    if let Some(children) = node.get("content").and_then(Value::as_array) {
+        for c in children {
+            block_order(c, out);
+        }
+    }
 }
 
 /// 블록 id로 노드를 찾는다 (문서 순서 깊이 우선)
@@ -360,13 +411,17 @@ fn value_at(page: &Value, path: &str) -> Value {
     cur.clone()
 }
 
+/// 충돌 목록: 필드·페이지 충돌을 먼저, 블록 충돌은 병합 문서 순서로 둔다
 fn items(
     conflicts: &[Conflict],
+    merged: &Value,
     ancestor: &Value,
     ours: &Value,
     theirs: &Value,
 ) -> Vec<ConflictItem> {
-    conflicts
+    let mut order = Vec::new();
+    block_order(&merged["content"], &mut order);
+    let mut out: Vec<ConflictItem> = conflicts
         .iter()
         .map(|c| {
             let (a, o, t) = if c.kind == ConflictKind::Page {
@@ -386,25 +441,31 @@ fn items(
                 theirs: t,
             }
         })
-        .collect()
+        .collect();
+    out.sort_by_key(|c| match c.path.strip_prefix("block:") {
+        None => (0, 0),
+        Some(bid) => (1, order.iter().position(|b| b == bid).unwrap_or(usize::MAX)),
+    });
+    out
 }
 
 fn session(id: &str, r: &Refreshed) -> ConflictSession {
-    let at = |p: &Value| {
-        p.get("updatedAt")
-            .and_then(Value::as_str)
-            .map(str::to_owned)
-    };
     ConflictSession {
         page_id: id.to_owned(),
         merged: r.merged.clone(),
         ours: r.ours.clone(),
         theirs: r.theirs.clone(),
-        conflicts: items(&r.conflicts, &r.snapshot.ancestor, &r.ours, &r.theirs),
+        conflicts: items(
+            &r.conflicts,
+            &r.merged,
+            &r.snapshot.ancestor,
+            &r.ours,
+            &r.theirs,
+        ),
         picks: r.snapshot.picks.clone(),
         ours_side: ConflictSide {
             device_name: r.st.device_name.clone(),
-            at: at(&r.ours),
+            at: r.ours_at.clone(),
         },
         theirs_side: ConflictSide {
             device_name: r
@@ -412,7 +473,7 @@ fn session(id: &str, r: &Refreshed) -> ConflictSession {
                 .get(&r.snapshot.theirs_device)
                 .cloned()
                 .unwrap_or_else(|| OTHER_DEVICE.to_owned()),
-            at: at(&r.theirs),
+            at: r.theirs_at.clone(),
         },
         remote_refreshed: r.heads.is_some(),
     }

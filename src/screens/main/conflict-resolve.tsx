@@ -23,6 +23,9 @@ import {
   allPicked,
   applyPicks,
   defaultPicks,
+  conflictKeyAction,
+  isBlock,
+  isField,
   nextConflict,
   prevConflict,
 } from "@/features/sync/conflict-picks";
@@ -58,8 +61,6 @@ import {
 const EXTRA_EXTENSIONS = [ConflictDecorations];
 type Slot = { path: string; el: HTMLElement };
 
-const isField = (c: ConflictItem) => c.kind !== "page" && !c.path.startsWith("block:");
-const isBlock = (c: ConflictItem) => c.kind !== "page" && c.path.startsWith("block:");
 const bidOf = (path: string) => path.slice("block:".length);
 
 /** 세션 객체가 바뀌었는지 (고른 값만 바뀌면 같은 합친 결과라 편집기를 다시 만들지 않는다) */
@@ -167,6 +168,16 @@ function pickBlock(
   const hit = findBlock(editor, anchor);
   if (hit) editor.commands.focus(hit.pos + 1);
   return { choice: "custom", content: blockJSON(editor, anchor) };
+}
+
+/**
+ * 글을 치는 중인가. 충돌 카드(편집기 안에 포털로 붙은 버튼)는 편집 영역 안에 있어도 글이 아니다.
+ * 편집 영역 자체나 입력칸에 포커스가 있을 때만 true.
+ */
+function isTextFocus(el: Element | null): boolean {
+  if (!(el instanceof HTMLElement)) return false;
+  if (el.closest("[data-conflict-card]")) return false;
+  return el.isContentEditable || el.closest("input, textarea, select") !== null;
 }
 
 export function ConflictResolve({ pageId }: { pageId: string }) {
@@ -353,28 +364,28 @@ export function ConflictResolve({ pageId }: { pageId: string }) {
         void onSave();
         return;
       }
-      const inText = (document.activeElement as HTMLElement | null)?.closest?.(".sn-prose");
-      if (inText || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
       const cur = focusRef.current;
-      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-        e.preventDefault();
+      const action = conflictKeyAction({
+        key: e.key,
+        mod: e.metaKey || e.ctrlKey,
+        alt: e.altKey,
+        shift: e.shiftKey,
+        inText: isTextFocus(document.activeElement),
+        current: s.conflicts[cur],
+      });
+      if (!action) return;
+      e.preventDefault();
+      if (action.type === "move") {
         const next =
-          e.key === "ArrowDown"
+          action.dir === "next"
             ? nextConflict(s, cur)
             : cur < 0
               ? s.conflicts.length - 1
               : prevConflict(s, cur);
         if (next >= 0) focusTo(next, s);
-        return;
+      } else if (action.type === "pick") {
+        choose(s.conflicts[cur], action.choice);
       }
-      const c = s.conflicts[cur];
-      if (!c) return;
-      if (e.key === "1") choose(c, "ours");
-      else if (e.key === "2") choose(c, "theirs");
-      else if (e.key === "3" && c.kind !== "page" && !isField(c)) choose(c, "both");
-      else if ((e.key === "e" || e.key === "E") && isBlock(c)) choose(c, "custom");
-      else return;
-      e.preventDefault();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -498,16 +509,17 @@ export function ConflictResolve({ pageId }: { pageId: string }) {
         {fields.length ? (
           <section aria-label={t.fieldsTitle} className="flex flex-col gap-2 px-6 py-4">
             {fields.map((c) => (
-              <PropConflict
-                key={c.path}
-                label={t.fieldLabels[c.path] ?? c.path}
-                ours={valueText(c.ours)}
-                theirs={valueText(c.theirs)}
-                deviceNames={devices}
-                picked={sideOf(session.picks[c.path])}
-                onPick={(side) => choose(c, side)}
-                focused={focusIdx === session.conflicts.indexOf(c)}
-              />
+              <div key={c.path} data-conflict-card={c.path}>
+                <PropConflict
+                  label={t.fieldLabels[c.path] ?? c.path}
+                  ours={valueText(c.ours)}
+                  theirs={valueText(c.theirs)}
+                  deviceNames={devices}
+                  picked={sideOf(session.picks[c.path])}
+                  onPick={(side) => choose(c, side)}
+                  focused={focusIdx === session.conflicts.indexOf(c)}
+                />
+              </div>
             ))}
           </section>
         ) : null}

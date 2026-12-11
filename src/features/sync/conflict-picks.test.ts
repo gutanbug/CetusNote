@@ -3,6 +3,8 @@ import type { ConflictItem, ConflictSession, Page } from "@/lib/storage/types";
 import {
   allPicked,
   applyPicks,
+  canPickBoth,
+  conflictKeyAction,
   defaultPicks,
   nextConflict,
   pickAll,
@@ -253,5 +255,83 @@ describe("선택 도우미 (SYNC-07)", () => {
     expect(prevConflict(s, 2)).toBe(1);
     expect(nextConflict(session(), 0)).toBe(-1);
     expect(prevConflict(session(), 0)).toBe(-1);
+  });
+});
+
+describe("conflictKeyAction (SYNC-07 키보드)", () => {
+  const field: ConflictItem = {
+    path: "title",
+    kind: "field",
+    ancestor: "a",
+    ours: "x",
+    theirs: "y",
+  };
+  const block: ConflictItem = {
+    path: "block:b1",
+    kind: "block",
+    ancestor: {},
+    ours: {},
+    theirs: {},
+  };
+  const del = (ours: unknown, theirs: unknown): ConflictItem => ({
+    path: "block:b2",
+    kind: "deleteEdit",
+    ancestor: {},
+    ours,
+    theirs,
+  });
+  const base = { mod: false, alt: false, shift: false, inText: false };
+
+  it("moves with arrows even with no current conflict", () => {
+    expect(conflictKeyAction({ ...base, key: "ArrowDown", current: undefined })).toEqual({
+      type: "move",
+      dir: "next",
+    });
+    expect(conflictKeyAction({ ...base, key: "ArrowUp", current: field })).toEqual({
+      type: "move",
+      dir: "prev",
+    });
+  });
+
+  it("picks a field with 1 and 2, but not 3 or E", () => {
+    expect(conflictKeyAction({ ...base, key: "1", current: field })).toEqual({
+      type: "pick",
+      choice: "ours",
+    });
+    expect(conflictKeyAction({ ...base, key: "2", current: field })).toEqual({
+      type: "pick",
+      choice: "theirs",
+    });
+    expect(conflictKeyAction({ ...base, key: "3", current: field })).toBeNull();
+    expect(conflictKeyAction({ ...base, key: "e", current: field })).toBeNull();
+  });
+
+  it("E opens direct edit only on block conflicts", () => {
+    expect(conflictKeyAction({ ...base, key: "E", current: block })).toEqual({
+      type: "pick",
+      choice: "custom",
+    });
+  });
+
+  it("3 is allowed on a deleteEdit only when both sides have content", () => {
+    expect(canPickBoth(del({}, {}))).toBe(true);
+    expect(canPickBoth(del(null, {}))).toBe(false);
+    expect(canPickBoth(del({}, null))).toBe(false);
+    expect(conflictKeyAction({ ...base, key: "3", current: del(null, {}) })).toBeNull();
+    expect(conflictKeyAction({ ...base, key: "3", current: del({}, {}) })).toEqual({
+      type: "pick",
+      choice: "both",
+    });
+  });
+
+  it("ignores keys while typing text, and handles save with mod+Enter", () => {
+    expect(conflictKeyAction({ ...base, key: "1", inText: true, current: field })).toBeNull();
+    expect(
+      conflictKeyAction({ ...base, key: "ArrowDown", inText: true, current: field }),
+    ).toBeNull();
+    expect(
+      conflictKeyAction({ ...base, key: "Enter", mod: true, inText: true, current: field }),
+    ).toEqual({ type: "save" });
+    expect(conflictKeyAction({ ...base, key: "1", alt: true, current: field })).toBeNull();
   });
 });
