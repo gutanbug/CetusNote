@@ -1016,6 +1016,14 @@ pub(super) fn run_tuned(
         st.device_id = super::new_id()?;
         st.initialized = false;
         st.cursors.clear();
+        // 새 id의 일지 폴더와 기기 파일을 연결할 때처럼 먼저 만든다. 없으면 다음 동기화가 실패한다
+        let now = now_iso();
+        remote::create_log_dir(&ws_dir, &st.device_id)?;
+        remote::write_device(
+            &ws_dir,
+            &st.device_id,
+            &remote::device_file(&st.device_id, &st.device_name, 0, 0, Some(&now)),
+        )?;
         state::write(root, &st)?;
         return Err(StorageError::new(
             "sync_not_initialized",

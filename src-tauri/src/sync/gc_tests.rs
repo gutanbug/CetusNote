@@ -326,6 +326,26 @@ fn returning_removed_device_gets_a_new_id() {
     assert_ne!(after.device_id, old);
     assert!(!after.initialized);
     assert!(after.cursors.is_empty());
+    // 새 id로 합치기를 마치면 다시 동기화되고, 다른 기기 목록에 다시 보인다
+    crate::sync::first::run(&e.b, 11, SUFFIX).unwrap();
+    // 메타가 바뀌어 새 id의 일지 조각을 쓴다 (실제 앱에서 일지 폴더가 없어 실패하던 경우)
+    e.b.append_quick_note(
+        &json!({"id": pid(9), "text": "돌아옴", "createdAt": "2026-12-11T00:00:00Z"}),
+    )
+    .unwrap();
+    cycle::run(&e.b, 11, SUFFIX).unwrap();
+    let frags = fs::read_dir(e.ws_dir.join("log").join(&after.device_id))
+        .unwrap()
+        .count();
+    assert!(frags > 0, "the new device wrote its log");
+    let listed = crate::sync::status(&e.a.root).unwrap();
+    assert!(
+        listed
+            .devices
+            .iter()
+            .any(|d| d.device_id == after.device_id)
+    );
+    assert_eq!(title(&e.b.root, &pid(1)).as_deref(), Some("가"));
 }
 
 fn walk(dir: &Path) -> Vec<PathBuf> {
