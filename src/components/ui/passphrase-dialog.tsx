@@ -96,7 +96,7 @@ function PassphraseForm({ variant, error, busy = false, onSubmit, onCancel }: Fo
       ? pass.length > 0
       : verdict === null && (variant !== "set" || understood));
 
-  const submit = (e: React.FormEvent) => {
+  const submit = (e: React.SubmitEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (canSubmit) onSubmit(pass);
   };

@@ -15,7 +15,6 @@ const meta = {
     onChangePassphrase: fn(),
     onUnlock: fn(),
   },
-  parameters: { debug: { isolate: true } },
   decorators: [
     (Story) => (
       <div className="w-160 bg-app px-6">

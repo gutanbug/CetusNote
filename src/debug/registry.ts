@@ -112,15 +112,15 @@ export const registry = {
   "SY-EncryptionSection": {
     layer: "L2",
     name: "암호화 영역",
-    status: "implemented",
-    sheet: "—",
+    status: "ready",
+    sheet: "sync-encryption-sheet.html",
     priority: "P1",
   },
   "SY-PassphraseDialog": {
     layer: "L2",
     name: "암호 대화상자",
-    status: "implemented",
-    sheet: "—",
+    status: "ready",
+    sheet: "sync-encryption-sheet.html",
     priority: "P1",
   },
   "OV-CommandPalette": {
