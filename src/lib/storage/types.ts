@@ -491,8 +491,12 @@ export interface Storage {
    * 원격 내용으로 덮기 전에는 버전 기록에 남긴다. 갈라지면 원격 내용을 충돌 사본 페이지로 만든다
    */
   syncNow(args: { maxSchema: number; conflictSuffix: string }): Promise<SyncNowResult>;
+  /** 원격 저장소 정리 (SYNC-08). force가 아니면 정리 기준을 넘은 것만 지운다 */
+  syncGc(force: boolean): Promise<SyncGcResult>;
   /** 이 기기 이름을 바꾼다 (원격 devices 파일도 고친다) */
   syncRenameDevice(name: string): Promise<SyncStatus>;
+  /** 원격 기기 목록에서 기기 한 대를 뺀다 (SYNC-08). 그 기기가 올린 내용은 그대로 둔다. 이 기기는 뺄 수 없다(무시) */
+  syncRemoveDevice(deviceId: string): Promise<SyncStatus>;
   /** 연결을 끊는다. 로컬 상태 파일만 지운다 — 원격과 페이지는 그대로 */
   syncDisconnect(): Promise<SyncStatus>;
   /**
@@ -698,6 +702,19 @@ export interface SyncNowResult {
   written: string[];
   /** 지운 페이지 id */
   removed: string[];
+  /** 동기화가 workspace.json을 다시 썼다 (화면은 메타 스토어를 다시 읽는다) */
+  metaChanged: boolean;
+  /** 동기화가 reminders.json을 다시 썼다 (화면은 알림 목록을 다시 읽는다) */
+  remindersChanged: boolean;
+  /** 이번 사이클에서 정리한 수 (정리를 하지 않았으면 null) */
+  gc: SyncGcResult | null;
+}
+
+/** 저장소 정리(sync_gc) 결과: 지운 개정·에셋·로그 수 */
+export interface SyncGcResult {
+  revs: number;
+  assets: number;
+  logs: number;
 }
 
 /** 워크스페이스 내보내기 목록의 한 항목: 글이거나 워크스페이스 이미지(assets/…) 복사 */

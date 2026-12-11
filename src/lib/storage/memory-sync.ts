@@ -5,6 +5,7 @@ import {
   type SyncDevice,
   type SyncFirstPlan,
   type SyncFirstResult,
+  type SyncGcResult,
   type SyncNowResult,
   type SyncProbe,
   type SyncProbeProblem,
@@ -58,6 +59,9 @@ export const EMPTY_NOW_RESULT: SyncNowResult = {
   assetsDownloaded: 0,
   written: [],
   removed: [],
+  metaChanged: false,
+  remindersChanged: false,
+  gc: null,
 };
 
 const ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
@@ -263,11 +267,21 @@ export function createMemorySync(options: MemorySyncOptions = {}) {
       local = { ...current, lastSyncAt: new Date().toISOString() };
       return { ...EMPTY_NOW_RESULT, ...options.nowResult };
     },
+    async syncGc(): Promise<SyncGcResult> {
+      requireLocal();
+      return { revs: 0, assets: 0, logs: 0 };
+    },
     async syncRenameDevice(name: string): Promise<SyncStatus> {
       const current = requireLocal();
       requireName(name);
       local = { ...current, deviceName: name };
       localWorkspace()?.devices.set(current.deviceId, { name, lastSeenAt: null });
+      return status();
+    },
+    async syncRemoveDevice(deviceId: string): Promise<SyncStatus> {
+      const current = requireLocal();
+      // 이 기기는 목록에서 뺄 수 없다 (화면에서도 버튼을 숨긴다)
+      if (deviceId !== current.deviceId) localWorkspace()?.devices.delete(deviceId);
       return status();
     },
     async syncSetEditing(pageId: string | null): Promise<void> {

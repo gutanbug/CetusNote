@@ -30,6 +30,11 @@ export type MetaState = {
   /** 지운 메모를 원래 자리에 되돌린다 */
   restoreQuickNote(removed: RemovedNote): void;
   flush(): Promise<boolean>;
+  /**
+   * 대기 중인 쓰기(사용자 변경이든 예약된 쓰기든)를 지금 쓴다. 동기화 직전에 부른다.
+   * 대기가 없으면 아무것도 쓰지 않고 true
+   */
+  flushPending(): Promise<boolean>;
   /** 바깥에서 workspace.json이 바뀌었을 때 다시 읽는다 (DATA-07). 아직 쓰지 않은 변경이 있으면 그대로 두고 false */
   reloadExternal(): Promise<boolean>;
 };
@@ -217,6 +222,7 @@ export function createMetaStore(
       },
       /** 전환 전 저장 (DATA-03). 사용자가 바꾼 내용이 없으면 쓰지 않고 통과한다 */
       flush: async () => (dirty ? write() : true),
+      flushPending: async () => (dirty || timer !== undefined ? write() : true),
     };
   });
 }

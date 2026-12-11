@@ -33,6 +33,8 @@ export type SyncState = {
    */
   connect(deviceName: string, workspaceId?: string | null): Promise<boolean>;
   rename(name: string): Promise<boolean>;
+  /** 원격 기기 목록에서 기기 한 대를 뺀다 (SYNC-08). 실패하면 errorCode를 남긴다 */
+  removeDevice(deviceId: string): Promise<boolean>;
   disconnect(): Promise<boolean>;
   /** 처음 맞추기 계획을 읽는다 (쓰지 않는다). 실패하면 null */
   plan(): Promise<SyncFirstPlan | null>;
@@ -52,7 +54,8 @@ export type SyncState = {
 };
 
 /** 동기화가 페이지 폴더에 쓰거나 지운 페이지 id (처음 맞추기·지금 동기화 공통) */
-export type SyncWrites = Pick<SyncFirstResult, "written" | "removed">;
+export type SyncWrites = Pick<SyncFirstResult, "written" | "removed"> &
+  Partial<Pick<SyncNowResult, "metaChanged" | "remindersChanged">>;
 
 export type SyncDeps = Pick<
   Storage,
@@ -60,6 +63,7 @@ export type SyncDeps = Pick<
   | "syncPickRemote"
   | "syncConnect"
   | "syncRenameDevice"
+  | "syncRemoveDevice"
   | "syncDisconnect"
   | "syncFirstPlan"
   | "syncFirstRun"
@@ -137,6 +141,9 @@ export function createSyncStore(storage: SyncDeps, hooks: SyncHooks = noHooks) {
       async rename(name) {
         return run(() => storage.syncRenameDevice(name));
       },
+      async removeDevice(deviceId) {
+        return run(() => storage.syncRemoveDevice(deviceId));
+      },
       async disconnect() {
         return run(() => storage.syncDisconnect());
       },
@@ -166,7 +173,12 @@ export function createSyncStore(storage: SyncDeps, hooks: SyncHooks = noHooks) {
             conflictSuffix,
           });
           // 받은 내용을 화면에 반영한다. 파일은 이미 맞춰졌으므로 실패해도 결과는 돌려주고 알리기만 한다
-          const applied = await applyQuietly(result);
+          // 처음 맞추기는 메타·알림도 합치므로(SYNC-08) 둘 다 다시 읽는다
+          const applied = await applyQuietly({
+            ...result,
+            metaChanged: true,
+            remindersChanged: true,
+          });
           const fresh = await storage.syncStatus().catch(() => null);
           set({
             loading: false,
