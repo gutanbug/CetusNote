@@ -210,6 +210,7 @@ export const page: Messages["page"] = {
     held: "Edited with a newer app on another device · Update to sync",
     heldAction: "Check for updates",
     conflict: (n) => `${n} ${n === 1 ? "place" : "places"} edited differently from another device`,
+    conflictAny: "Some places were edited differently from another device",
     conflictAction: "Resolve",
     dismiss: "Dismiss notice",
   },

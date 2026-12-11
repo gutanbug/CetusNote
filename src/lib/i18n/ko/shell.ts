@@ -28,6 +28,7 @@ export const shell = {
     syncing: "맞추는 중…",
     offline: "동기화 폴더에 연결할 수 없어요",
     conflict: (n: number) => `충돌 ${n}`,
+    conflictList: "충돌이 남은 페이지",
     held: (n: number) => `보류 ${n}`,
     error: "동기화 오류",
   },

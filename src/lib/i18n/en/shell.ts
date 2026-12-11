@@ -30,6 +30,7 @@ export const shell: Messages["shell"] = {
     syncing: "Syncing…",
     offline: "Can't reach the sync folder",
     conflict: (n) => `${n} ${n === 1 ? "conflict" : "conflicts"}`,
+    conflictList: "Pages with conflicts",
     held: (n) => `${n} held`,
     error: "Sync error",
   },

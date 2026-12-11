@@ -10,7 +10,7 @@ export type SyncBannerProps = {
   kind: SyncBannerKind;
   /** recent-edit에서 보이는 기기 이름. 없으면 "다른 기기" */
   deviceName?: string;
-  /** conflict에서 보이는 충돌 곳 수 (기본 1) */
+  /** conflict에서 보이는 충돌 곳 수. 모르면 주지 않는다(수 없는 문구로 보인다) */
   count?: number;
   /** 행동 버튼(보류: 업데이트 확인 · 충돌: 해결하기). 없으면 버튼을 그리지 않는다 */
   onAction?: () => void;
@@ -26,7 +26,7 @@ export type SyncBannerProps = {
 function SyncBanner({
   kind,
   deviceName,
-  count = 1,
+  count,
   onAction,
   onDismiss,
   className,
@@ -48,7 +48,9 @@ function SyncBanner({
       ? copy.recentEdit(deviceName ?? copy.otherDevice)
       : kind === "held"
         ? copy.held
-        : copy.conflict(count);
+        : count === undefined
+          ? copy.conflictAny
+          : copy.conflict(count);
 
   const actionLabel =
     kind === "held" ? copy.heldAction : kind === "conflict" ? copy.conflictAction : null;

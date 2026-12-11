@@ -75,6 +75,8 @@ type PageTreeProps = {
   canDrop?: (id: string, targetId: string, position: DropPosition) => boolean;
   /** 놓을 자리 표시를 고정해서 보인다(Debug·스토리용) */
   dropTarget?: { id: string; position: DropPosition };
+  /** 충돌이 남은 페이지 id. 든 행에 경고 점을 붙인다 (SY-ConflictBanner §11.1) */
+  conflictIds?: ReadonlySet<string>;
   /** 트리 이름 */
   label?: string;
   className?: string;
@@ -102,6 +104,7 @@ const PageTree = React.memo(function PageTree({
   onDrop,
   canDrop = () => true,
   dropTarget: dropProp,
+  conflictIds,
   label: labelProp,
   className,
 }: PageTreeProps) {
@@ -518,6 +521,14 @@ const PageTree = React.memo(function PageTree({
           >
             {untitledRowName(node)}
           </span>
+          {conflictIds?.has(node.id) ? (
+            <span
+              role="img"
+              aria-label={m.shell.sidebar.conflict}
+              data-slot="conflict-dot"
+              className="size-1.5 shrink-0 rounded-pill bg-yellow-fg"
+            />
+          ) : null}
         </span>
         {rowMenu || onAddChild || addMenu ? (
           <span

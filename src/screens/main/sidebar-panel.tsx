@@ -1,6 +1,7 @@
 import { PageIcon } from "@/components/ui/page-icon";
 import { SyncStatus } from "@/components/shell/sync-status";
-import { syncIndicator, useSync } from "@/features/sync";
+import { conflictedPages, syncIndicator, useSync } from "@/features/sync";
+import { openConflict } from "./conflict-nav";
 import { RemindersSidebarItem } from "./reminders-view";
 import { TrashPopover, type TrashItem } from "@/components/page/trash-popover";
 import { PageTree, type PageNode } from "@/components/shell/page-tree";
@@ -24,6 +25,8 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Kbd } from "@/components/ui/kbd";
+import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover";
+import { menuItem, menuLabel } from "@/components/ui/menu-parts";
 import { useMeta } from "@/features/meta";
 import { pagesStore, planDrop, usePages } from "@/features/pages";
 import { buildPageTree } from "@/features/pages/tree";
@@ -113,19 +116,68 @@ function SaveAwareFooter(props: Omit<SidebarFooterProps, "saveState" | "status">
   return <SidebarFooter {...props} saveState={saveState} status={<SyncAwareStatus />} />;
 }
 
-/** 동기화 상태 (SYNC-05). 연결·처음 맞추기 전에는 그리지 않는다. 누르면 설정 › 동기화 */
+/**
+ * 동기화 상태 (SYNC-05·SYNC-07). 연결·처음 맞추기 전에는 그리지 않는다.
+ * 누르면 설정 › 동기화. 충돌이면 충돌 페이지로 간다 (한 곳이면 바로, 여러 곳이면 목록에서 고른다)
+ */
 function SyncAwareStatus() {
+  const m = useMessages();
   const status = useSync((s) => s.status);
   const syncing = useSync((s) => s.syncing);
   const errorCode = useSync((s) => s.errorCode);
   const indicator = syncIndicator({ status, syncing, errorCode });
+  const [choices, setChoices] = React.useState<{ id: string; title: string }[]>([]);
+  const [listOpen, setListOpen] = React.useState(false);
   if (!indicator) return null;
+
+  const onClick = () => {
+    if (indicator.state !== "conflict") {
+      useMainUi.getState().openSettings("sync");
+      return;
+    }
+    const ids = status?.conflicts ?? [];
+    const [only] = ids;
+    if (ids.length === 1 && only) {
+      openConflict(only);
+      return;
+    }
+    // 목록은 누를 때 고른다 — 페이지 저장소를 구독하면 입력마다 이 자리가 다시 그려진다 (SYS-10)
+    const list = conflictedPages(ids, pagesStore.getState().pages).map((p) => ({
+      id: p.id,
+      title: displayTitle(p),
+    }));
+    if (list.length === 0) {
+      useMainUi.getState().openSettings("sync");
+      return;
+    }
+    setChoices(list);
+    setListOpen(true);
+  };
+
   return (
-    <SyncStatus
-      state={indicator.state}
-      count={indicator.count}
-      onClick={() => useMainUi.getState().openSettings("sync")}
-    />
+    <Popover open={listOpen} onOpenChange={setListOpen}>
+      <PopoverAnchor asChild>
+        <div>
+          <SyncStatus state={indicator.state} count={indicator.count} onClick={onClick} />
+        </div>
+      </PopoverAnchor>
+      <PopoverContent side="top" className="p-1">
+        <div className={menuLabel}>{m.shell.syncStatus.conflictList}</div>
+        {choices.map((c) => (
+          <button
+            key={c.id}
+            type="button"
+            className={menuItem}
+            onClick={() => {
+              setListOpen(false);
+              openConflict(c.id);
+            }}
+          >
+            {c.title}
+          </button>
+        ))}
+      </PopoverContent>
+    </Popover>
   );
 }
 
@@ -155,6 +207,9 @@ function SidebarPanelImpl({ hidden = false }: { hidden?: boolean }) {
   const [renaming, setRenaming] = React.useState<string | null>(null);
 
   const order = useMeta((s) => s.meta?.order);
+  // 충돌 점 (SYNC-07): 트리·즐겨찾기 행에 남은 충돌 페이지를 표시한다
+  const conflictIds = useSync((s) => s.status?.conflicts);
+  const conflictSet = React.useMemo(() => new Set(conflictIds ?? []), [conflictIds]);
   const favoriteIds = useMeta((s) => s.meta?.favorites);
   const [moving, setMoving] = React.useState<string | null>(null);
   const tree = React.useMemo(() => buildPageTree(Object.values(pages), order), [pages, order]);
@@ -486,6 +541,7 @@ function SidebarPanelImpl({ hidden = false }: { hidden?: boolean }) {
                 emoji={p.kind !== "folder" ? (p.icon ?? undefined) : undefined}
                 label={displayTitle(p)}
                 active={p.id === activeId}
+                conflict={conflictSet.has(p.id)}
                 aria-current={p.id === activeId ? "page" : undefined}
                 onClick={(e) => openPageFrom(p.id, e)}
               />
@@ -538,6 +594,7 @@ function SidebarPanelImpl({ hidden = false }: { hidden?: boolean }) {
               expanded={expanded}
               onExpandedChange={treeExpandedChange}
               onOpen={treeOpen}
+              conflictIds={conflictSet}
               addMenu={addMenu}
               rowMenu={rowMenu}
             />

@@ -29,6 +29,10 @@ export const Conflict: Story = {
 export const ConflictSingle: Story = {
   args: { ...Conflict.args, count: 1 },
 };
+/** 충돌 곳 수를 모를 때(해결 화면을 열기 전) — 수 없는 문구 */
+export const ConflictCountUnknown: Story = {
+  args: { ...Conflict.args, count: undefined },
+};
 export const ConflictWithoutAction: Story = {
   args: { ...Conflict.args, onAction: undefined },
 };

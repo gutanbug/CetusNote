@@ -7,6 +7,7 @@ import { APPLY_FAILED, createSyncStore } from "./sync-store";
 import { createEditingHint } from "./editing-hint";
 import { findPageHint } from "./page-hint";
 import { createConflictStore } from "./conflict-store";
+import type { ConflictState } from "./conflict-store";
 import type { SyncState, SyncWrites } from "./sync-store";
 
 export {
@@ -35,6 +36,7 @@ export {
   pickAll,
   prevConflict,
 } from "./conflict-picks";
+export { conflictedPages } from "./conflict-pages";
 export { alignBlocks, type DiffCell, type DiffRow, type DiffSegment } from "./diff-align";
 
 /** 앱 단위 동기화 스토어. 설정 › 동기화 탭이 읽는다. 처음 맞추기·지금 동기화는 저장 → 실행 → 바깥 변경 반영 순서로 한다 */
@@ -99,6 +101,11 @@ export function pageHint(pageId: string): { deviceName: string } | null {
 
 export function useSync<T>(selector: (s: SyncState) => T): T {
   return useStore(syncStore, selector);
+}
+
+/** 충돌 해결 스토어 구독 (화면이 세션을 읽을 때만 쓴다) */
+export function useConflict<T>(selector: (s: ConflictState) => T): T {
+  return useStore(conflictStore, selector);
 }
 
 /** 오류 코드를 문구로. 모르는 코드는 일반 문구 */

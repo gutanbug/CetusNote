@@ -38,6 +38,11 @@ type Story = StoryObj<typeof meta>;
 
 export const Default: Story = {};
 
+/** 충돌이 남은 페이지 행에 경고 점 (SYNC-07). 이름은 그대로 읽힌다 */
+export const ConflictDots: Story = {
+  args: { initialExpanded: ["work"], conflictIds: new Set(["roadmap", "m-1118"]) },
+};
+
 /** 모두 펼침 */
 export const AllExpanded: Story = {
   args: { initialExpanded: ["work", "meetings", "study"], activeId: "m-1118" },
