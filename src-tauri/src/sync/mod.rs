@@ -22,6 +22,7 @@ use remote::{Problem, SyncDevice, SyncRemoteWorkspace};
 use serde::Serialize;
 use serde_json::json;
 use state::LocalState;
+use std::collections::HashMap;
 use std::path::Path;
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_dialog::DialogExt;
@@ -46,6 +47,8 @@ pub struct SyncStatus {
     pub blocked: Vec<String>,
     /// 충돌이 남은 페이지 id (SYNC-07). 연결하지 않았으면 []
     pub conflicts: Vec<String>,
+    /// 페이지별 남은 충돌 수 (배너의 「N곳」). 연결하지 않았으면 {}
+    pub conflict_counts: HashMap<String, usize>,
 }
 
 /// 고른 폴더 검사 결과 (SyncProbe)
@@ -80,6 +83,7 @@ fn disconnected_status() -> SyncStatus {
         devices: Vec::new(),
         blocked: Vec::new(),
         conflicts: Vec::new(),
+        conflict_counts: HashMap::new(),
     }
 }
 
@@ -100,8 +104,8 @@ pub fn status(root: &Path) -> Result<SyncStatus> {
     let blocked = pages::LocalPages::load(root)
         .map(|p| p.blocked_ids())
         .unwrap_or_default();
-    let conflicts = pages::LocalPages::load(root)
-        .map(|p| p.conflicted_ids())
+    let (conflicts, conflict_counts) = pages::LocalPages::load(root)
+        .map(|p| (p.conflicted_ids(), p.conflict_counts()))
         .unwrap_or_default();
     Ok(SyncStatus {
         connected: true,
@@ -115,6 +119,7 @@ pub fn status(root: &Path) -> Result<SyncStatus> {
         devices,
         blocked,
         conflicts,
+        conflict_counts,
     })
 }
 

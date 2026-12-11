@@ -150,6 +150,7 @@ export function createMemorySync(options: MemorySyncOptions = {}) {
     lastSyncAt: local?.lastSyncAt ?? null,
     blocked: [],
     conflicts: [],
+    conflictCounts: {},
   });
 
   const requireName = (name: string) => {

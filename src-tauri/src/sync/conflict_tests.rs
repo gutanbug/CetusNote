@@ -244,3 +244,79 @@ fn field_conflicts_come_before_block_conflicts() {
         .expect("block conflict");
     assert!(title < block, "fields first: {paths:?}");
 }
+
+/// 본문 한 글자 구간을 고치고 updatedAt을 주어진 시각으로 쓴다 (시각별 테스트용)
+fn set_text_at(ws: &crate::storage::Workspace, id: &str, text: &str, at: &str) {
+    let mut p = ws.read_page(id).unwrap().unwrap();
+    p["content"]["content"][0]["content"][0]["text"] = json!(text);
+    p["updatedAt"] = json!(at);
+    ws.write_page(&p).unwrap();
+}
+
+#[test]
+fn remote_side_time_is_the_other_device_not_ours() {
+    // B가 05:10에 올리고, A가 05:12에 고쳐 병합 rev를 올렸다 (충돌은 A에 남는다).
+    // 원격 머리가 A의 병합 rev뿐이어도 상대 쪽 시각은 B의 05:10이어야 한다.
+    let id = pid(1);
+    let e = env(&[para_page(&id, "abcdef")]);
+    set_text_at(&e.b, &id, "abQQQef", "2026-12-10T05:10:00Z");
+    now(&e.b);
+    set_text_at(&e.a, &id, "abXYZef", "2026-12-10T05:12:00Z");
+    assert_eq!(now(&e.a).conflicts, 1);
+    let s = open(&e.a, &id).unwrap().expect("session");
+    assert!(s.remote_refreshed);
+    assert_eq!(s.theirs_side.at.as_deref(), Some("2026-12-10T05:10:00Z"));
+    assert_eq!(s.theirs["updatedAt"], json!("2026-12-10T05:10:00Z"));
+    assert_eq!(s.ours_side.at.as_deref(), Some("2026-12-10T05:12:00Z"));
+    // 다시 열어도 같다
+    let again = open(&e.a, &id).unwrap().expect("session");
+    assert_eq!(
+        again.theirs_side.at.as_deref(),
+        Some("2026-12-10T05:10:00Z")
+    );
+}
+
+#[test]
+fn conflict_order_is_title_then_props_then_blocks() {
+    let id = pid(1);
+    let props = |status: &str| json!({"tags": [], "status": status, "assignee": null, "start": null, "due": null, "values": {}});
+    let mut base = para_page(&id, "abcdef");
+    base["props"] = props("todo");
+    let e = env(&[base]);
+    // A: 제목·상태·본문을 고친다
+    let mut pa = e.a.read_page(&id).unwrap().unwrap();
+    pa["title"] = json!("A-title");
+    pa["props"] = props("doing");
+    pa["content"]["content"][0]["content"][0]["text"] = json!("abXYZef");
+    pa["updatedAt"] = json!("2026-12-10T05:12:00Z");
+    e.a.write_page(&pa).unwrap();
+    now(&e.a);
+    // B: 같은 자리를 다르게 고친다
+    let mut pb = e.b.read_page(&id).unwrap().unwrap();
+    pb["title"] = json!("B-title");
+    pb["props"] = props("done");
+    pb["content"]["content"][0]["content"][0]["text"] = json!("abQQQef");
+    pb["updatedAt"] = json!("2026-12-10T05:13:00Z");
+    e.b.write_page(&pb).unwrap();
+    let n = now(&e.b).conflicts;
+    let s = open(&e.b, &id).unwrap().expect("session");
+    assert!(n >= 1, "count {n}");
+    let all: Vec<&str> = s.conflicts.iter().map(|c| c.path.as_str()).collect();
+    assert!(all.len() >= 3, "paths {all:?}");
+    let paths: Vec<&str> = s.conflicts.iter().map(|c| c.path.as_str()).collect();
+    let pos = |p: &str| {
+        paths
+            .iter()
+            .position(|x| *x == p)
+            .unwrap_or_else(|| panic!("{p} in {paths:?}"))
+    };
+    let block = paths
+        .iter()
+        .position(|p| p.starts_with("block:"))
+        .expect("block");
+    assert!(pos("title") < pos("props.status"), "title first: {paths:?}");
+    assert!(
+        pos("props.status") < block,
+        "props before blocks: {paths:?}"
+    );
+}

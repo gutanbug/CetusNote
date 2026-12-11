@@ -14,6 +14,7 @@ const base: SyncStatus = {
   lastSyncAt: null,
   blocked: [],
   conflicts: [],
+  conflictCounts: {},
 };
 
 const on = (

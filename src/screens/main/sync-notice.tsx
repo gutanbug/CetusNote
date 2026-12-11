@@ -1,6 +1,6 @@
 import * as React from "react";
 import { SyncBanner } from "@/components/page/sync-banner";
-import { pageHint, useConflict, useSync } from "@/features/sync";
+import { pageHint, useSync } from "@/features/sync";
 import { checkForUpdates } from "@/features/updater";
 import { openConflict } from "./conflict-nav";
 
@@ -12,8 +12,8 @@ import { openConflict } from "./conflict-nav";
  */
 export function SyncNotice({ pageId }: { pageId: string }) {
   const conflict = useSync((s) => !!s.status?.conflicts.includes(pageId));
-  // 충돌 수는 해결 화면을 연 동안에만 안다. 모르면 수 없는 문구를 쓴다 (Rust 상태는 id만 준다)
-  const conflictCount = useConflict((s) => s.sessions[pageId]?.conflicts.length);
+  // 충돌 수는 동기화 상태가 준다 (페이지별). 없으면 수 없는 문구를 쓴다
+  const conflictCount = useSync((s) => s.status?.conflictCounts[pageId]);
   const held = useSync((s) => !!s.status?.blocked.includes(pageId));
   // 상태를 다시 읽을 때(동기화마다) 힌트도 다시 본다
   const status = useSync((s) => s.status);

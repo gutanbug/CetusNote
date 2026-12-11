@@ -281,6 +281,8 @@ export function ConflictResolve({ pageId }: { pageId: string }) {
       }
       if (!editorRef.current) return;
       const pick = pickBlock(editorRef.current, c, choice, extrasRef.current);
+      // 직접 고치기를 닫는다: 편집 포커스를 놓아야 1·2·3 키가 다시 고르기로 동작한다
+      if (pick.choice !== "custom") editorRef.current.commands.blur();
       store.pick(pageId, c.path, pick);
     } catch {
       toast.error(t.saveFailed);

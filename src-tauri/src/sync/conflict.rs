@@ -277,25 +277,33 @@ fn refresh(ws: &Workspace, id: &str) -> Result<Option<Refreshed>> {
     };
     if let Some(hs) = &heads {
         let (hp, hd) = fold(&base, hs);
-        let merged = merge_page(
-            &base,
-            Side {
-                page: &hp,
-                device: &hd,
-            },
-            Side {
-                page: &snapshot.theirs,
-                device: &snapshot.theirs_device,
-            },
-        );
-        if let Some(m) = merged {
-            snapshot.theirs = m.page;
-        }
-        let last = &hs[hs.len() - 1];
-        snapshot.theirs_rev = last.rev.clone();
-        // 원격 쪽 기기: 이 기기가 낸 병합 rev만 남았으면 이전 스냅숏의 기기를 그대로 쓴다
-        if let Some(other) = hs.iter().rev().find(|h| h.device_id != st.device_id) {
-            snapshot.theirs_device = other.device_id.clone();
+        // H가 기준 M과 같으면 (이 기기가 낸 병합 rev만 남은 경우) 합칠 것이 없다.
+        // 합치면 H의 updatedAt(이 기기의 수정 시각)이 상대 쪽 시각으로 번진다.
+        if content_hash(&hp) != content_hash(&base) {
+            let theirs_before = page_at(&snapshot.theirs);
+            let merged = merge_page(
+                &base,
+                Side {
+                    page: &hp,
+                    device: &hd,
+                },
+                Side {
+                    page: &snapshot.theirs,
+                    device: &snapshot.theirs_device,
+                },
+            );
+            if let Some(m) = merged {
+                snapshot.theirs = m.page;
+            }
+            // H가 이 기기의 rev면 그 시각은 상대 쪽 시각이 아니다. 상대 쪽 시각은 이전 값을 유지한다.
+            if hd == st.device_id {
+                set_page_at(&mut snapshot.theirs, theirs_before);
+            }
+            snapshot.theirs_rev = hs[hs.len() - 1].rev.clone();
+            // 원격 쪽 기기: 이 기기가 낸 병합 rev만 남았으면 이전 스냅숏의 기기를 그대로 쓴다
+            if let Some(other) = hs.iter().rev().find(|h| h.device_id != st.device_id) {
+                snapshot.theirs_device = other.device_id.clone();
+            }
         }
     }
     let merged = merge_page(
@@ -345,6 +353,19 @@ fn page_at(p: &Value) -> Option<String> {
     p.get("updatedAt")
         .and_then(Value::as_str)
         .map(str::to_owned)
+}
+
+/// 페이지의 `updatedAt`을 되돌린다 (None이면 키를 뺀다)
+fn set_page_at(p: &mut Value, at: Option<String>) {
+    match (p.as_object_mut(), at) {
+        (Some(obj), Some(at)) => {
+            obj.insert("updatedAt".to_owned(), json!(at));
+        }
+        (Some(obj), None) => {
+            obj.remove("updatedAt");
+        }
+        _ => {}
+    }
 }
 
 /// 파일 수정 시각 (ISO)
@@ -411,6 +432,37 @@ fn value_at(page: &Value, path: &str) -> Value {
     cur.clone()
 }
 
+/// 페이지 속성의 화면 순서 (src/features/collection/model.ts BUILTIN_KEYS)
+const PROP_ORDER: [&str; 5] = ["status", "assignee", "start", "due", "tags"];
+/// 최상위 필드의 화면 순서. 나머지 최상위 필드는 이름 순으로 뒤에 둔다
+const TOP_ORDER: [&str; 3] = ["title", "icon", "cover"];
+
+/// 충돌 표시 순서: 페이지 → 제목·아이콘·커버 → 나머지 최상위 필드 → props(속성 순) → 블록(문서 순)
+fn display_rank(path: &str, block_order: &[String]) -> (u8, usize, String) {
+    if path == "page" {
+        return (0, 0, String::new());
+    }
+    if let Some(bid) = path.strip_prefix("block:") {
+        let pos = block_order
+            .iter()
+            .position(|b| b == bid)
+            .unwrap_or(usize::MAX);
+        return (4, pos, String::new());
+    }
+    if let Some(key) = path.strip_prefix("props.") {
+        let head = key.split('.').next().unwrap_or(key);
+        let pos = PROP_ORDER
+            .iter()
+            .position(|k| *k == head)
+            .unwrap_or(PROP_ORDER.len());
+        return (3, pos, key.to_owned());
+    }
+    match TOP_ORDER.iter().position(|k| *k == path) {
+        Some(pos) => (1, pos, String::new()),
+        None => (2, 0, path.to_owned()),
+    }
+}
+
 /// 충돌 목록: 필드·페이지 충돌을 먼저, 블록 충돌은 병합 문서 순서로 둔다
 fn items(
     conflicts: &[Conflict],
@@ -442,10 +494,7 @@ fn items(
             }
         })
         .collect();
-    out.sort_by_key(|c| match c.path.strip_prefix("block:") {
-        None => (0, 0),
-        Some(bid) => (1, order.iter().position(|b| b == bid).unwrap_or(usize::MAX)),
-    });
+    out.sort_by_key(|c| display_rank(&c.path, &order));
     out
 }
 

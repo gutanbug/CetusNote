@@ -553,6 +553,8 @@ export interface SyncStatus {
   blocked: string[];
   /** 충돌이 남은 페이지 id (SYNC-07). 연결하지 않았으면 [] */
   conflicts: string[];
+  /** 페이지별 남은 충돌 수 (배너의 「N곳」). 연결하지 않았으면 {} */
+  conflictCounts: Record<string, number>;
 }
 
 // ---- 충돌 해결 (SYNC-07, docs/product/sync.md §11)

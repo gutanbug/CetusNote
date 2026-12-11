@@ -210,6 +210,15 @@ impl LocalPages {
             .collect()
     }
 
+    /// 페이지별 남은 충돌 수 (충돌이 있는 페이지만)
+    pub fn conflict_counts(&self) -> std::collections::HashMap<String, usize> {
+        self.entries
+            .iter()
+            .filter(|(_, e)| !e.conflicts.is_empty())
+            .map(|(id, e)| (id.clone(), e.conflicts.len()))
+            .collect()
+    }
+
     /// 보류 중인 페이지 id들 (blocked 항목이 있는 것, id 순)
     pub fn blocked_ids(&self) -> Vec<String> {
         self.entries
