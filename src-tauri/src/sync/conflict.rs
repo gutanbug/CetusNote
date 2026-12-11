@@ -91,6 +91,9 @@ pub struct ConflictSession {
 pub struct ResolveResult {
     pub resolved: bool,
     pub session: Option<ConflictSession>,
+    /// 이 저장으로 바뀐 페이지 id (해결한 페이지, 휴지통으로 옮긴 사본, 사이클이 받은 페이지).
+    /// Rust가 쓴 파일은 바깥 변경 검사에 잡히지 않아 화면이 이 목록으로 다시 읽는다
+    pub changed: Vec<String>,
 }
 
 fn check_id(id: &str) -> Result<()> {
@@ -570,18 +573,19 @@ pub fn save_picks(ws: &Workspace, id: &str, picks: BTreeMap<String, Pick>) -> Re
 }
 
 /// 휴지통에 넣는다 (이미 있거나 없으면 아무것도 하지 않는다)
-fn trash_copy(ws: &Workspace, copy: &str) -> Result<()> {
+/// 옮겼으면 `true`
+fn trash_copy(ws: &Workspace, copy: &str) -> Result<bool> {
     let Some(mut page) = ws.read_page(copy)? else {
-        return Ok(());
+        return Ok(false);
     };
     if page.get("trashedAt").is_some_and(|t| !t.is_null()) {
-        return Ok(());
+        return Ok(false);
     }
     let now = now_iso();
     page["trashedAt"] = json!(&now);
     page["updatedAt"] = json!(&now);
     ws.write_page(&page)?;
-    Ok(())
+    Ok(true)
 }
 
 /// 해결 저장 (§11.2·§11.3). `page`는 화면에서 고른 값을 반영한 최종 페이지,
@@ -615,10 +619,14 @@ pub fn resolve(
     }
     validate_page(&result)?;
     ws.write_page(&result)?;
+    let mut changed = vec![id.to_owned()];
     // 3. 충돌 사본은 휴지통으로 (「둘 다」면 사본을 남긴다)
     if let Some(rev) = r.entry.conflict_rev.as_deref() {
         if whole != Some(WholePage::Both) {
-            trash_copy(ws, &first::copy_id(id, rev))?;
+            let copy = first::copy_id(id, rev);
+            if trash_copy(ws, &copy)? {
+                changed.push(copy);
+            }
         }
     }
     // 4. 기록을 지운다. 원격 head가 기준 그대로면 결과를 기준 위에 올리고, 바뀌었으면 사이클 병합에 맡긴다
@@ -665,7 +673,8 @@ pub fn resolve(
         }
         // 원격이 바뀌었다: 사이클이 이 기기 결과와 새 head를 병합한다 (새 충돌이 있으면 기록된다)
         Some(_) => {
-            cycle::run(ws, PAGE_SCHEMA_VERSION, SUFFIX)?;
+            let cy = cycle::run(ws, PAGE_SCHEMA_VERSION, SUFFIX)?;
+            changed.extend(cy.written);
         }
         // 원격에 못 닿았다: 로컬만 쓰고 다음 사이클이 올린다
         None => {}
@@ -678,5 +687,6 @@ pub fn resolve(
     Ok(ResolveResult {
         resolved: session.is_none(),
         session,
+        changed,
     })
 }

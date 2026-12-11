@@ -25,7 +25,7 @@ export type ConflictHooks = {
   /** 충돌 목록(동기화 상태)을 다시 읽는다 */
   refreshSync: () => Promise<unknown>;
   /** 해결 저장으로 바뀐 페이지(원본·휴지통으로 간 사본)를 화면에 반영한다 */
-  applyOutside: (pageId: string) => Promise<unknown>;
+  applyOutside: (pageIds: string[]) => Promise<unknown>;
 };
 
 export type ConflictState = {
@@ -167,7 +167,7 @@ export function createConflictStore(storage: ConflictDeps, hooks: ConflictHooks)
           }
           close(pageId);
           set({ busy: false });
-          await safely(() => hooks.applyOutside(pageId));
+          await safely(() => hooks.applyOutside([...new Set([pageId, ...result.changed])]));
           await safely(hooks.refreshSync);
           return true;
         } catch (e) {

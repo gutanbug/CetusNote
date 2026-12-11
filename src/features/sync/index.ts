@@ -64,14 +64,14 @@ async function applySyncWrites(result: SyncWrites): Promise<void> {
  */
 export const conflictStore = createConflictStore(getStorage(), {
   refreshSync: () => syncStore.getState().load(),
-  applyOutside: (pageId) => applyResolvedPage(pageId),
+  applyOutside: (pageIds) => applyResolvedPages(pageIds),
 });
 
-async function applyResolvedPage(pageId: string): Promise<void> {
+async function applyResolvedPages(pageIds: string[]): Promise<void> {
   const storage = getStorage();
   const base = pagesStore.getState().pages;
   const changes = await storage.scanChanges();
-  const ids = [...new Set([pageId, ...changes.changed])];
+  const ids = [...new Set([...pageIds, ...changes.changed])];
   const read = await storage.readPages(ids);
   pagesStore.getState().applyExternal({ pages: read.pages, removed: changes.removed, base });
 }

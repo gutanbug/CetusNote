@@ -280,7 +280,7 @@ export function createMemorySync(options: MemorySyncOptions = {}) {
     },
     async syncConflictSavePicks(): Promise<void> {},
     async syncConflictResolve(): Promise<ConflictResolveResult> {
-      return { resolved: true, session: null };
+      return { resolved: true, session: null, changed: [] };
     },
     async syncDisconnect(): Promise<SyncStatus> {
       local = null;

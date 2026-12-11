@@ -131,6 +131,11 @@ fn resolve_uploads_result_on_base_and_trashes_copy() {
     page["content"]["content"][0]["content"][0]["text"] = json!("abQQQef");
     let r = resolve(&e.b, &id, Some(page), None).unwrap();
     assert!(r.resolved && r.session.is_none());
+    assert_eq!(
+        r.changed,
+        vec![id.clone(), copy.clone()],
+        "화면이 다시 읽을 페이지"
+    );
     let new_rev = base_of(&e.b.root, &id);
     assert_ne!(new_rev, m);
     let envelope = remote::read_rev(&e.ws_dir, &id, &new_rev).unwrap().unwrap();

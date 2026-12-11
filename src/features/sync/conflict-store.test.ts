@@ -24,7 +24,7 @@ const make = (over: Partial<Record<keyof ConflictDeps, unknown>> = {}) => {
   const storage = {
     syncConflictOpen: vi.fn(async () => session()),
     syncConflictSavePicks: vi.fn(async () => undefined),
-    syncConflictResolve: vi.fn(async () => ({ resolved: true, session: null })),
+    syncConflictResolve: vi.fn(async () => ({ resolved: true, session: null, changed: ["p1"] })),
     ...over,
   } as unknown as ConflictDeps;
   const hooks = {
@@ -82,7 +82,7 @@ describe("충돌 해결 스토어 (SYNC-07)", () => {
       wholePage: undefined,
     });
     expect(store.getState().resolving.has("p1")).toBe(false);
-    expect(hooks.applyOutside).toHaveBeenCalledWith("p1");
+    expect(hooks.applyOutside).toHaveBeenCalledWith(["p1"]);
     expect(hooks.refreshSync).toHaveBeenCalled();
   });
 
@@ -91,7 +91,7 @@ describe("충돌 해결 스토어 (SYNC-07)", () => {
       conflicts: [{ path: "page", kind: "page", ancestor: null, ours: null, theirs: null }],
     });
     const { store } = make({
-      syncConflictResolve: vi.fn(async () => ({ resolved: false, session: next })),
+      syncConflictResolve: vi.fn(async () => ({ resolved: false, session: next, changed: [] })),
     });
     await store.getState().open("p1");
     expect(await store.getState().save("p1", null, "theirs")).toBe(false);
