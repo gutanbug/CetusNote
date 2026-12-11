@@ -82,6 +82,7 @@ function PassphraseForm({ variant, error, busy = false, onSubmit, onCancel }: Fo
   const confirmId = `${id}-confirm`;
   const agreeId = `${id}-agree`;
   const passHintId = `${id}-pass-hint`;
+  const agreeHintId = `${id}-agree-hint`;
   const confirmHintId = `${id}-confirm-hint`;
 
   const [pass, setPass] = React.useState("");
@@ -116,6 +117,7 @@ function PassphraseForm({ variant, error, busy = false, onSubmit, onCancel }: Fo
         {/* 열리면 이 칸에 포커스 (autoFocus는 Radix 포커스 가두기가 존중한다) */}
         <Input
           id={passId}
+          name="passphrase"
           type="password"
           autoFocus
           autoComplete={needsConfirm ? "new-password" : "current-password"}
@@ -143,6 +145,7 @@ function PassphraseForm({ variant, error, busy = false, onSubmit, onCancel }: Fo
           </label>
           <Input
             id={confirmId}
+            name="passphrase-confirm"
             type="password"
             autoComplete="new-password"
             value={confirm}
@@ -161,7 +164,7 @@ function PassphraseForm({ variant, error, busy = false, onSubmit, onCancel }: Fo
 
       {variant === "set" ? (
         <div className="flex flex-col gap-3">
-          <p className="rounded-md border border-line px-3 py-2 text-caption text-secondary">
+          <p className="rounded-md border border-line px-3 py-2 text-ui font-medium text-primary">
             {t.warning}
           </p>
           <label htmlFor={agreeId} className="flex items-center gap-2 text-ui text-primary">
@@ -173,6 +176,11 @@ function PassphraseForm({ variant, error, busy = false, onSubmit, onCancel }: Fo
             />
             {t.understood}
           </label>
+          {verdict === null && !understood ? (
+            <p id={agreeHintId} className="text-caption text-secondary">
+              {t.agreeHint}
+            </p>
+          ) : null}
         </div>
       ) : null}
 
@@ -180,7 +188,14 @@ function PassphraseForm({ variant, error, busy = false, onSubmit, onCancel }: Fo
         <Button type="button" variant="ghost" onClick={onCancel}>
           {m.settings.common.cancel}
         </Button>
-        <Button type="submit" disabled={!canSubmit} loading={busy}>
+        <Button
+          type="submit"
+          disabled={!canSubmit}
+          loading={busy}
+          aria-describedby={
+            variant === "set" && verdict === null && !understood ? agreeHintId : undefined
+          }
+        >
           {submitLabel}
         </Button>
       </DialogFooter>

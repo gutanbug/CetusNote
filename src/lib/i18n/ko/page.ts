@@ -235,6 +235,7 @@ export const page = {
     mismatch: "암호가 서로 달라요",
     wrong: "암호가 맞지 않아요",
     warning: "암호를 잃으면 원격 데이터를 되살릴 수 없어요. 이 기기들의 노트는 그대로 남아요.",
+    agreeHint: "「이해했어요」에 체크하면 켤 수 있어요",
     understood: "이해했어요",
     submitSet: "암호화 켜기",
     submitUnlock: "입력",

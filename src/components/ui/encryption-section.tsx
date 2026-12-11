@@ -2,7 +2,8 @@ import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
 import { useMessages } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
-import { Lock, LockOpen } from "lucide-react";
+import { Lock } from "lucide-react";
+import * as React from "react";
 
 export type EncryptionSectionProps = {
   /** off: 암호화 꺼짐 · on: 켜짐(또는 변환 중) · disabling: 끄는 중 */
@@ -51,16 +52,17 @@ function EncryptionSection({
   const converting = state === "on" && unlocked && convertLeft !== undefined && left > 0;
   const disabling = state === "disabling";
 
+  const titleId = React.useId();
   const busyAll = busy || converting || disabling;
   const showOn = state === "on" && unlocked && !converting;
 
   return (
     <section
-      aria-labelledby="encryption-section-title"
+      aria-labelledby={titleId}
       className={cn("flex flex-col gap-2 border-b border-line py-4", className)}
     >
       <header className="flex items-baseline justify-between gap-4">
-        <h3 id="encryption-section-title" className="text-ui font-medium text-primary">
+        <h3 id={titleId} className="text-ui font-medium text-primary">
           {t.title}
         </h3>
         {showOn ? (
@@ -74,20 +76,16 @@ function EncryptionSection({
       {state === "off" ? <p className="text-caption text-secondary">{t.offDesc}</p> : null}
       {locked ? (
         <p className="flex items-center gap-1 text-caption text-secondary">
-          <LockOpen strokeWidth={1.5} className="size-4" aria-hidden />
+          <Lock strokeWidth={1.5} className="size-4" aria-hidden />
           {t.lockedStatus}
         </p>
       ) : null}
       {disabling ? <p className="text-caption text-secondary">{t.disablingStatus}</p> : null}
       {converting ? (
-        <p className="text-caption text-secondary tabular-nums" aria-live="polite">
-          {t.convertEnable(done, total)}
-        </p>
+        <p className="text-caption text-secondary tabular-nums">{t.convertEnable(done, total)}</p>
       ) : null}
       {disabling && hasProgress ? (
-        <p className="text-caption text-secondary tabular-nums" aria-live="polite">
-          {t.convertDisable(done, total)}
-        </p>
+        <p className="text-caption text-secondary tabular-nums">{t.convertDisable(done, total)}</p>
       ) : null}
       {hasProgress && (converting || disabling) ? (
         <Progress aria-label={t.progressLabel} value={percent} className="mt-1" />

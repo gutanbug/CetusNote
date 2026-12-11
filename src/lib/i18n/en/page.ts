@@ -242,6 +242,7 @@ export const page: Messages["page"] = {
     wrong: "That passphrase is not correct",
     warning:
       "If you lose the passphrase, remote data cannot be recovered. Notes on these devices stay as they are.",
+    agreeHint: "Check “I understand” to turn it on",
     understood: "I understand",
     submitSet: "Turn on encryption",
     submitUnlock: "Enter",
