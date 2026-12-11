@@ -99,6 +99,9 @@ const COMMANDS: &[&str] = &[
     "sync_first_run",
     "sync_now",
     "sync_set_editing",
+    "sync_conflict_open",
+    "sync_conflict_save_picks",
+    "sync_conflict_resolve",
 ];
 
 fn main() {
