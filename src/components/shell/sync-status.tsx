@@ -2,7 +2,7 @@ import { useMessages } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { insetFocus } from "./parts";
 
-export type SyncState = "synced" | "syncing" | "offline" | "conflict" | "held" | "error";
+export type SyncState = "synced" | "syncing" | "offline" | "conflict" | "held" | "locked" | "error";
 
 export type SyncStatusProps = {
   state: SyncState;
@@ -21,12 +21,13 @@ const DOT: Record<SyncState, string> = {
   offline: "bg-tertiary",
   conflict: "bg-yellow-fg",
   held: "bg-accent",
+  locked: "bg-yellow-fg",
   error: "bg-danger",
 };
 
 /**
  * SY-SyncStatus — 폴더 동기화 상태 (sync.md §11.4). SH-SaveStatus와 같은 자리·모양.
- * 동기화됨·맞추는 중·충돌·보류는 조용히(role="status"), 오류는 바로(role="alert") 읽는다.
+ * 동기화됨·맞추는 중·충돌·보류·암호 필요는 조용히(role="status"), 오류는 바로(role="alert") 읽는다.
  */
 function SyncStatus({ state, count = 0, lastSyncAt, onClick, className }: SyncStatusProps) {
   const m = useMessages();

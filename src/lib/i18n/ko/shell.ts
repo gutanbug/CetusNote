@@ -30,6 +30,7 @@ export const shell = {
     conflict: (n: number) => `충돌 ${n}`,
     conflictList: "충돌이 남은 페이지",
     held: (n: number) => `보류 ${n}`,
+    locked: "암호 필요",
     error: "동기화 오류",
   },
   sidebar: { label: "사이드바", trash: "휴지통", conflict: "충돌 있음" },

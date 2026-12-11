@@ -17,6 +17,7 @@ export const Syncing: Story = { args: { state: "syncing", lastSyncAt: undefined 
 export const Offline: Story = { args: { state: "offline", lastSyncAt: undefined } };
 export const Conflict: Story = { args: { state: "conflict", count: 2, lastSyncAt: undefined } };
 export const Held: Story = { args: { state: "held", count: 1, lastSyncAt: undefined } };
+export const Locked: Story = { args: { state: "locked", lastSyncAt: undefined } };
 export const Error: Story = { args: { state: "error", lastSyncAt: undefined } };
 export const Clickable: Story = { args: { onClick: () => {} } };
 /** 충돌 n을 누르면 충돌 목록을 연다 (화면이 onClick으로 연결) */

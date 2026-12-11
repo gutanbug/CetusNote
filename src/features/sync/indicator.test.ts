@@ -80,3 +80,27 @@ describe("syncIndicator (SYNC-05)", () => {
     expect(on()).toEqual({ state: "synced", count: 0 });
   });
 });
+
+describe("암호 필요 (SYNC-09)", () => {
+  const locked = {
+    ...base,
+    encryption: { state: "on", unlocked: false, convertLeft: 0, keychainSaved: false },
+  } as SyncStatus;
+  it("잠긴 원격이면 암호 필요로 본다", () => {
+    expect(syncIndicator({ status: locked, syncing: false, errorCode: null })).toEqual({
+      state: "locked",
+      count: 0,
+    });
+  });
+  it("sync_key_required 오류도 암호 필요로 본다", () => {
+    expect(syncIndicator({ status: base, syncing: false, errorCode: "sync_key_required" })).toEqual(
+      { state: "locked", count: 0 },
+    );
+  });
+  it("맞추는 중이면 암호 필요보다 먼저 보인다", () => {
+    expect(syncIndicator({ status: locked, syncing: true, errorCode: null })).toEqual({
+      state: "syncing",
+      count: 0,
+    });
+  });
+});

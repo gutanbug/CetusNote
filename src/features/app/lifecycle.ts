@@ -8,6 +8,7 @@ import { workspaceStore } from "@/features/workspace";
 import { runAutoBackup, runQuitBackup } from "@/features/backup";
 import { createAutoSync, editingHint, runAutoSync, syncReady, syncStore } from "@/features/sync";
 import { AUTO_POLL_MS } from "@/features/sync/auto";
+import { isLocked } from "@/features/sync/encryption";
 import { getStorage, isTauri } from "@/lib/storage/default";
 import {
   confirmQuit,
@@ -146,7 +147,14 @@ export function useExternalChanges() {
 export const autoSync = createAutoSync({
   canSync: () => {
     const path = workspaceStore.getState().workspace?.path;
-    return !!path && launchGate.isReady(path) && syncReady() && !syncStore.getState().loading;
+    return (
+      !!path &&
+      launchGate.isReady(path) &&
+      syncReady() &&
+      !syncStore.getState().loading &&
+      // 암호가 필요하면 자동으로 돌리지 않는다 (상태 막대가 「암호 필요」를 보인다, SYNC-09)
+      !isLocked(syncStore.getState().status)
+    );
   },
   run: () => runAutoSync(),
 });

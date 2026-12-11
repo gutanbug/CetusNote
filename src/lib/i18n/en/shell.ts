@@ -32,6 +32,7 @@ export const shell: Messages["shell"] = {
     conflict: (n) => `${n} ${n === 1 ? "conflict" : "conflicts"}`,
     conflictList: "Pages with conflicts",
     held: (n) => `${n} held`,
+    locked: "Passphrase needed",
     error: "Sync error",
   },
   sidebar: { label: "Sidebar", trash: "Trash", conflict: "Has conflicts" },

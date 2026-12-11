@@ -19,6 +19,9 @@ import { canReveal, revealInFinder } from "@/lib/storage/open-link";
 import { DeviceRow } from "@/components/page/device-row";
 import { isInactive } from "@/features/sync/inactive";
 import { isValidDeviceName } from "@/lib/storage/sync-name";
+import { EncryptionSection } from "@/components/ui/encryption-section";
+import { PassphraseDialog } from "@/components/ui/passphrase-dialog";
+import { needsPassphrase, passphraseErrorKey, showKeychainNote } from "@/features/sync/encryption";
 import type { SyncStatus } from "@/lib/storage/types";
 
 /** 설정 › 동기화 탭 (SYNC-01·02·03, docs/product/sync.md §9 · §10). 원격 폴더 연결 · 이 기기 이름 · 지금 동기화 · 기기 목록 · 연결 끊기 */
@@ -28,6 +31,17 @@ const isICloudPath = (path: string) => path.includes("Mobile Documents/com~apple
 
 /** 기존 워크스페이스 대신 새로 만드는 선택지 값 (ULID와 겹치지 않는다) */
 const NEW_WORKSPACE = "new";
+
+/** 암호 창을 여는 목적 (SYNC-09) */
+type PassPurpose = "connect-new" | "connect-existing" | "enable" | "unlock" | "change";
+
+/** 목적에 맞는 암호 창 모양 */
+const variantOf = (purpose: PassPurpose): "set" | "unlock" | "change" =>
+  purpose === "connect-new" || purpose === "enable"
+    ? "set"
+    : purpose === "change"
+      ? "change"
+      : "unlock";
 
 export function SettingsSync() {
   const m = useMessages();
@@ -65,6 +79,13 @@ function SyncBody({ status }: { status: SyncStatus }) {
   /** 목록에서 빼는 중인 기기 (SYNC-08) */
   const [removingId, setRemovingId] = React.useState<string | null>(null);
   const devicesTitleRef = React.useRef<HTMLHeadingElement>(null);
+  const convertTotal = useSync((s) => s.convertTotal);
+  /** 암호 입력 창: 무엇을 위해 여는지 (SYNC-09). null이면 닫혀 있다 */
+  const [pass, setPass] = React.useState<{ purpose: PassPurpose } | null>(null);
+  const [passError, setPassError] = React.useState<string | undefined>(undefined);
+  const [disableOpen, setDisableOpen] = React.useState(false);
+  /** 암호를 받은 뒤 이어 할 연결 (처음 연결이 암호를 요구하거나 암호화해서 연결할 때) */
+  const pendingConnect = React.useRef<{ name: string; joinId: string | null } | null>(null);
   /** 「오래 쓰지 않음」을 판단할 시각 (화면을 열 때 한 번) */
   const [now] = React.useState(() => Date.now());
   /** 원격 워크스페이스 선택 (고르지 않으면 첫 번째 워크스페이스에 합류한다) */
@@ -104,7 +125,78 @@ function SyncBody({ status }: { status: SyncStatus }) {
       setNameError(true);
       return;
     }
-    if (await act(() => syncStore.getState().connect(trimmed, joinId))) toast(t.connectedToast);
+    if (await syncStore.getState().connect(trimmed, joinId)) {
+      toast(t.connectedToast);
+      return;
+    }
+    const code = syncStore.getState().errorCode;
+    // 원격이 암호화돼 있으면 암호를 받아 같은 연결을 다시 한다 (§18 처음 연결)
+    if (needsPassphrase(code)) {
+      pendingConnect.current = { name: trimmed, joinId };
+      setPassError(undefined);
+      setPass({ purpose: "connect-existing" });
+      return;
+    }
+    toast.error(errorText(code));
+  };
+
+  /** 빈 원격에 새 워크스페이스를 암호화해서 만든다 (§18: 처음부터 암호화) */
+  const connectEncrypted = () => {
+    if (!nameOk) {
+      setNameError(true);
+      return;
+    }
+    pendingConnect.current = { name: trimmed, joinId: null };
+    setPassError(undefined);
+    setPass({ purpose: "connect-new" });
+  };
+
+  /** 암호 창의 확인: 목적에 맞는 동작을 하고, 암호가 틀리면 창에 머문다 */
+  const submitPass = async (passphrase: string) => {
+    if (!pass) return;
+    const store = syncStore.getState();
+    const purpose = pass.purpose;
+    let ok: boolean;
+    let done: string;
+    if (purpose === "connect-new" || purpose === "connect-existing") {
+      const pc = pendingConnect.current;
+      if (!pc) return;
+      ok = await store.connect(pc.name, pc.joinId, passphrase);
+      done = t.encryption.connectedEncryptedToast;
+    } else if (purpose === "enable") {
+      ok = await store.enableEncryption(passphrase);
+      done = t.encryption.enabledToast;
+    } else if (purpose === "unlock") {
+      ok = await store.unlock(passphrase);
+      done = t.encryption.unlockedToast;
+    } else {
+      ok = await store.changePassphrase(passphrase);
+      done = t.encryption.changedToast;
+    }
+    if (ok) {
+      pendingConnect.current = null;
+      setPass(null);
+      setPassError(undefined);
+      toast(done);
+      return;
+    }
+    const code = syncStore.getState().errorCode;
+    const key = passphraseErrorKey(code);
+    if (key) {
+      // 암호 문제는 창 안에서 알리고, 다시 입력하게 둔다
+      setPassError(m.page.passphraseDialog[key]);
+      return;
+    }
+    pendingConnect.current = null;
+    setPass(null);
+    toast.error(errorText(code));
+  };
+
+  const disableEncryption = async () => {
+    setDisableOpen(false);
+    if (await act(() => syncStore.getState().disableEncryption())) {
+      toast(t.encryption.disabledToast);
+    }
   };
 
   /** 연결한 뒤 이름 바꾸기: 빠져나갈 때(blur)나 Enter에 저장한다. 같거나 잘못된 이름이면 아무것도 하지 않는다 */
@@ -196,7 +288,7 @@ function SyncBody({ status }: { status: SyncStatus }) {
             options={[
               ...workspaces.map((w) => ({
                 value: w.workspaceId,
-                title: t.joinWorkspace(w.name ?? t.workspace),
+                title: t.joinWorkspace(w.name ?? t.encryption.encryptedWorkspace),
                 description: t.joinDevices(w.devices.join(", ")),
               })),
               { value: NEW_WORKSPACE, title: t.newWorkspace, description: t.newWorkspaceDesc },
@@ -236,6 +328,15 @@ function SyncBody({ status }: { status: SyncStatus }) {
           ) : null}
           {!status.connected ? (
             <div className="flex justify-end">
+              {choice === NEW_WORKSPACE ? (
+                <Button
+                  variant="secondary"
+                  disabled={!probe?.ok || !nameOk || loading}
+                  onClick={connectEncrypted}
+                >
+                  {t.encryption.connectEncrypted}
+                </Button>
+              ) : null}
               <Button
                 disabled={!probe?.ok || !nameOk}
                 loading={loading}
@@ -249,6 +350,36 @@ function SyncBody({ status }: { status: SyncStatus }) {
       </SettingsRow>
 
       {status.connected && status.initialized ? <SyncNowRow status={status} /> : null}
+
+      {status.connected ? (
+        <div className="grid gap-2">
+          <EncryptionSection
+            state={status.encryption.state}
+            unlocked={status.encryption.unlocked}
+            convertLeft={status.encryption.convertLeft}
+            convertTotal={convertTotal}
+            busy={loading}
+            onEnable={() => {
+              setPassError(undefined);
+              setPass({ purpose: "enable" });
+            }}
+            onDisable={() => setDisableOpen(true)}
+            onChangePassphrase={() => {
+              setPassError(undefined);
+              setPass({ purpose: "change" });
+            }}
+            onUnlock={() => {
+              setPassError(undefined);
+              setPass({ purpose: "unlock" });
+            }}
+          />
+          {showKeychainNote(status.encryption) ? (
+            <p role="note" className="text-caption text-tertiary">
+              {t.encryption.keychainNote}
+            </p>
+          ) : null}
+        </div>
+      ) : null}
 
       {status.connected ? (
         <section aria-labelledby="sync-devices-title" className="grid gap-2">
@@ -294,6 +425,35 @@ function SyncBody({ status }: { status: SyncStatus }) {
       {status.connected && !status.initialized ? (
         <FirstSyncDialog open={firstOpen} onClose={() => setFirstOpen(false)} />
       ) : null}
+
+      <PassphraseDialog
+        variant={pass ? variantOf(pass.purpose) : "set"}
+        open={pass !== null}
+        error={passError}
+        busy={loading}
+        onSubmit={(p) => void submitPass(p)}
+        onCancel={() => {
+          pendingConnect.current = null;
+          setPass(null);
+        }}
+      />
+
+      <Dialog open={disableOpen} onOpenChange={(o) => !o && setDisableOpen(false)}>
+        <DialogContent size="sm">
+          <DialogHeader>
+            <DialogTitle>{t.encryption.disableTitle}</DialogTitle>
+            <DialogDescription>{t.encryption.disableDesc}</DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button type="button" variant="ghost" onClick={() => setDisableOpen(false)}>
+              {m.settings.common.cancel}
+            </Button>
+            <Button type="button" variant="danger" onClick={() => void disableEncryption()}>
+              {t.encryption.disableSubmit}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={confirming} onOpenChange={(o) => !o && setConfirming(false)}>
         <DialogContent size="sm">

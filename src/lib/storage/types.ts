@@ -253,6 +253,12 @@ export type StorageErrorCode =
   | "sync_unreachable"
   | "sync_not_initialized"
   | "sync_timeout"
+  | "sync_key_required"
+  | "sync_key_wrong"
+  | "sync_json_changed"
+  | "sync_already_encrypted"
+  | "sync_not_encrypted"
+  | "sync_passphrase_short"
   | "io";
 
 /** Rust 커맨드가 돌려주는 오류 */
@@ -481,7 +487,16 @@ export interface Storage {
     remotePath: string,
     deviceName: string,
     workspaceId?: string | null,
+    passphrase?: string | null,
   ): Promise<SyncStatus>;
+  /** 암호로 원격을 푼다 (SYNC-09). 키체인에 저장하고 연결을 잇는다. 틀리면 sync_key_wrong */
+  syncUnlock(passphrase: string): Promise<SyncStatus>;
+  /** 원격 암호화를 켠다 (SYNC-09, §18). 파일을 점진적으로 바꾼다. 10자 미만이면 sync_passphrase_short */
+  syncEncryptionEnable(passphrase: string): Promise<SyncStatus>;
+  /** 원격 암호화를 끈다 (SYNC-09, §18). 파일을 점진적으로 되돌린다. 키가 없으면 sync_key_required */
+  syncEncryptionDisable(): Promise<SyncStatus>;
+  /** 암호를 바꾼다 (SYNC-09, §18). 파일은 그대로이고 감싼 키만 다시 쓴다 */
+  syncChangePassphrase(passphrase: string): Promise<SyncStatus>;
   /** 처음 맞추기 계획 (SYNC-02). 쓰기 없이 모드와 개수만 본다 */
   syncFirstPlan(): Promise<SyncFirstPlan>;
   /** 처음 맞추기 실행 (SYNC-02). 원격 내용을 로컬 페이지로 받고 이 기기 내용을 올린다 */

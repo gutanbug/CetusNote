@@ -108,3 +108,69 @@ describe("동기화 스토어 (SYNC-01)", () => {
     expect(store.getState().errorCode).toBeNull();
   });
 });
+
+describe("동기화 스토어 암호화 (SYNC-09)", () => {
+  // 테스트용 더미 암호 (실제 비밀 아님)
+  const PASS = "test-passphrase-1";
+  const WRONG = "test-passphrase-2";
+
+  const encryptedRemote = () =>
+    make({
+      sync: {
+        remoteWorkspaces: [{ name: "노트", passphrase: PASS, devices: [] }],
+        convertPending: 2,
+      },
+    });
+
+  it("암호화된 원격에 암호 없이 연결하면 암호 필요 오류를 남기고 연결하지 않는다", async () => {
+    const { store } = encryptedRemote();
+    await store.getState().pick();
+    const id = store.getState().probe?.ok ? store.getState().probe!.workspaces[0]!.workspaceId : "";
+    expect(await store.getState().connect("맥북", id)).toBe(false);
+    expect(store.getState().errorCode).toBe("sync_key_required");
+    expect(store.getState().status?.connected ?? false).toBe(false);
+  });
+
+  it("암호가 맞으면 연결하고 풀린 상태가 된다", async () => {
+    const { store } = encryptedRemote();
+    await store.getState().pick();
+    const id = store.getState().probe!.workspaces[0]!.workspaceId;
+    expect(await store.getState().connect("맥북", id, PASS)).toBe(true);
+    expect(store.getState().status?.encryption).toMatchObject({ state: "on", unlocked: true });
+  });
+
+  it("틀린 암호는 sync_key_wrong으로 알린다", async () => {
+    const { store } = encryptedRemote();
+    await store.getState().pick();
+    const id = store.getState().probe!.workspaces[0]!.workspaceId;
+    expect(await store.getState().connect("맥북", id, WRONG)).toBe(false);
+    expect(store.getState().errorCode).toBe("sync_key_wrong");
+    expect(store.getState().status?.connected ?? false).toBe(false);
+  });
+
+  it("짧은 암호로 켜면 sync_passphrase_short, 맞는 암호로 끄는 것까지 가능", async () => {
+    const { store } = make({ sync: {} });
+    await store.getState().pick();
+    expect(await store.getState().connect("맥북", null)).toBe(true);
+    expect(await store.getState().enableEncryption("short")).toBe(false);
+    expect(store.getState().errorCode).toBe("sync_passphrase_short");
+    expect(await store.getState().enableEncryption(PASS)).toBe(true);
+    expect(store.getState().status?.encryption.state).toBe("on");
+    expect(await store.getState().disableEncryption()).toBe(true);
+    expect(store.getState().status?.encryption.state).toBe("disabling");
+  });
+
+  it("변환 전체 수는 시작 때 기억하고, 끝나면 0으로 돌아간다", async () => {
+    const { store } = make({ sync: { convertPending: 2 } });
+    await store.getState().pick();
+    await store.getState().connect("맥북", null);
+    await store.getState().runFirst("충돌");
+    expect(await store.getState().enableEncryption(PASS)).toBe(true);
+    expect(store.getState().convertTotal).toBe(2);
+    await store.getState().syncNow("충돌");
+    expect(store.getState().status?.encryption.convertLeft).toBe(1);
+    expect(store.getState().convertTotal).toBe(2);
+    await store.getState().syncNow("충돌");
+    expect(store.getState().convertTotal).toBe(0);
+  });
+});

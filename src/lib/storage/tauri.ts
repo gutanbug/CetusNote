@@ -229,12 +229,19 @@ export function createTauriStorage(): Storage {
     readPdfExportBytes: () => call<ArrayBuffer>("pdf_export_bytes"),
     syncStatus: () => call<SyncStatus>("sync_status"),
     syncPickRemote: () => call<SyncProbe | null>("sync_pick_remote"),
-    syncConnect: (remotePath, deviceName, workspaceId) =>
+    syncConnect: (remotePath, deviceName, workspaceId, passphrase) =>
       call<SyncStatus>("sync_connect", {
         remotePath,
         deviceName,
         workspaceId: workspaceId ?? null,
+        passphrase: passphrase ?? null,
       }),
+    syncUnlock: (passphrase) => call<SyncStatus>("sync_unlock", { passphrase }),
+    syncEncryptionEnable: (passphrase) =>
+      call<SyncStatus>("sync_encryption_enable", { passphrase }),
+    syncEncryptionDisable: () => call<SyncStatus>("sync_encryption_disable"),
+    syncChangePassphrase: (passphrase) =>
+      call<SyncStatus>("sync_change_passphrase", { passphrase }),
     syncFirstPlan: () => call<SyncFirstPlan>("sync_first_plan"),
     syncFirstRun: (args) => call<SyncFirstResult>("sync_first_run", { ...args }),
     syncNow: (args) => call<SyncNowResult>("sync_now", { ...args }),

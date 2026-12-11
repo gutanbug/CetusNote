@@ -422,6 +422,21 @@ export const settings: Messages["settings"] = {
       inside_workspace: "This overlaps the workspace folder. Choose another folder",
       bad_remote: "This folder holds another note set. Choose another folder",
     },
+    encryption: {
+      connectEncrypted: "Connect encrypted",
+      keychainNote:
+        "This device can't remember the passphrase · You'll enter it each time you open the app",
+      encryptedWorkspace: "Encrypted workspace",
+      disableTitle: "Turn off encryption?",
+      disableDesc:
+        "Notes in the remote folder go back to plain files. This can take a while with many files.",
+      disableSubmit: "Turn off encryption",
+      enabledToast: "Encryption is on",
+      disabledToast: "Encryption is off",
+      changedToast: "Passphrase changed",
+      unlockedToast: "Passphrase entered",
+      connectedEncryptedToast: "Connected with encryption",
+    },
     errors: {
       sync_not_dir: "Choose a folder",
       sync_symlink: "Symbolic links can't be used",
@@ -435,6 +450,12 @@ export const settings: Messages["settings"] = {
       sync_timeout: "The remote folder is too slow. Try again in a moment",
       sync_apply_failed:
         "Sync finished, but the changes couldn't be shown yet. Reopen the workspace to see them",
+      sync_key_required: "Enter the passphrase to sync",
+      sync_key_wrong: "Wrong passphrase",
+      sync_json_changed: "The encryption settings changed on another device. Try again",
+      sync_already_encrypted: "Already encrypted",
+      sync_not_encrypted: "Not encrypted",
+      sync_passphrase_short: "The passphrase must be at least 10 characters",
       io: "Couldn't process the sync settings. Try again",
     },
   },

@@ -1,5 +1,6 @@
 import { createStore } from "zustand/vanilla";
 import { PAGE_SCHEMA_VERSION } from "@/lib/storage/schema";
+import { nextConvertTotal } from "./encryption";
 import {
   StorageError,
   type Storage,
@@ -24,6 +25,8 @@ export type SyncState = {
   firstPlan: SyncFirstPlan | null;
   loading: boolean;
   errorCode: string | null;
+  /** 암호화 변환의 전체 파일 수 (진행률용). 변환이 끝나면 0 (SYNC-09) */
+  convertTotal: number;
   load(): Promise<void>;
   /** 폴더 고르기. 취소하면 이전 검사 결과를 그대로 둔다 */
   pick(): Promise<void>;
@@ -31,7 +34,19 @@ export type SyncState = {
    * 고른 폴더에 연결한다. 검사를 통과한 폴더만 쓴다.
    * workspaceId가 있으면 그 워크스페이스에 합류하고, 없으면 새 워크스페이스를 만든다
    */
-  connect(deviceName: string, workspaceId?: string | null): Promise<boolean>;
+  connect(
+    deviceName: string,
+    workspaceId?: string | null,
+    passphrase?: string | null,
+  ): Promise<boolean>;
+  /** 암호로 원격을 푼다 (SYNC-09). 틀리면 false와 sync_key_wrong */
+  unlock(passphrase: string): Promise<boolean>;
+  /** 원격 암호화를 켠다 (SYNC-09). 짧으면 sync_passphrase_short */
+  enableEncryption(passphrase: string): Promise<boolean>;
+  /** 원격 암호화를 끈다 (SYNC-09) */
+  disableEncryption(): Promise<boolean>;
+  /** 암호를 바꾼다 (SYNC-09) */
+  changePassphrase(passphrase: string): Promise<boolean>;
   rename(name: string): Promise<boolean>;
   /** 원격 기기 목록에서 기기 한 대를 뺀다 (SYNC-08). 실패하면 errorCode를 남긴다 */
   removeDevice(deviceId: string): Promise<boolean>;
@@ -68,6 +83,10 @@ export type SyncDeps = Pick<
   | "syncFirstPlan"
   | "syncFirstRun"
   | "syncNow"
+  | "syncUnlock"
+  | "syncEncryptionEnable"
+  | "syncEncryptionDisable"
+  | "syncChangePassphrase"
 >;
 
 /** 화면이 넘기는 연결점. 앱에서는 페이지 저장과 바깥 변경 확인(features/app)을 잇는다 */
@@ -84,6 +103,12 @@ const noHooks: SyncHooks = {
 };
 
 const codeOf = (e: unknown): string => (e instanceof StorageError ? e.code : "io");
+
+/** 받은 상태를 스토어 값으로: 연결 상태와 변환 진행률 전체 수를 함께 갱신한다 */
+const withStatus = (prevTotal: number, status: SyncStatus) => ({
+  status,
+  convertTotal: nextConvertTotal(prevTotal, status.encryption),
+});
 
 /**
  * 동기화는 끝났지만 받은 페이지를 화면에 반영하지 못했을 때의 errorCode.
@@ -105,7 +130,11 @@ export function createSyncStore(storage: SyncDeps, hooks: SyncHooks = noHooks) {
       set({ loading: true, errorCode: null });
       try {
         const next = await task();
-        if (next) set({ status: next, probe: next.connected ? null : get().probe });
+        if (next)
+          set({
+            ...withStatus(get().convertTotal, next),
+            probe: next.connected ? null : get().probe,
+          });
         set({ loading: false });
         return !!next;
       } catch (e) {
@@ -116,6 +145,7 @@ export function createSyncStore(storage: SyncDeps, hooks: SyncHooks = noHooks) {
 
     return {
       status: null,
+      convertTotal: 0,
       probe: null,
       firstPlan: null,
       loading: false,
@@ -133,10 +163,24 @@ export function createSyncStore(storage: SyncDeps, hooks: SyncHooks = noHooks) {
           set({ loading: false, errorCode: codeOf(e) });
         }
       },
-      async connect(deviceName, workspaceId) {
+      async connect(deviceName, workspaceId, passphrase) {
         const probe = get().probe;
         if (!probe?.ok) return false;
-        return run(() => storage.syncConnect(probe.path, deviceName, workspaceId ?? null));
+        return run(() =>
+          storage.syncConnect(probe.path, deviceName, workspaceId ?? null, passphrase ?? null),
+        );
+      },
+      async unlock(passphrase) {
+        return run(() => storage.syncUnlock(passphrase));
+      },
+      async enableEncryption(passphrase) {
+        return run(() => storage.syncEncryptionEnable(passphrase));
+      },
+      async disableEncryption() {
+        return run(() => storage.syncEncryptionDisable());
+      },
+      async changePassphrase(passphrase) {
+        return run(() => storage.syncChangePassphrase(passphrase));
       },
       async rename(name) {
         return run(() => storage.syncRenameDevice(name));
@@ -184,7 +228,7 @@ export function createSyncStore(storage: SyncDeps, hooks: SyncHooks = noHooks) {
             loading: false,
             firstPlan: null,
             errorCode: applied ? null : APPLY_FAILED,
-            ...(fresh ? { status: fresh } : {}),
+            ...(fresh ? withStatus(get().convertTotal, fresh) : {}),
           });
           return result;
         } catch (e) {
@@ -207,7 +251,7 @@ export function createSyncStore(storage: SyncDeps, hooks: SyncHooks = noHooks) {
           set({
             syncing: false,
             errorCode: applied ? null : APPLY_FAILED,
-            ...(fresh ? { status: fresh } : {}),
+            ...(fresh ? withStatus(get().convertTotal, fresh) : {}),
           });
           return result;
         } catch (e) {
