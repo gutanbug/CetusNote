@@ -753,6 +753,8 @@ pub fn write_log_fragment(
         .join("log")
         .join(device_id)
         .join(format!("{seq:012}.json"));
+    // 일지 폴더가 없으면 만든다 (연결 뒤 지워졌거나, 예전 앱이 새 기기 id만 남긴 경우)
+    create_log_dir(ws_dir, device_id)?;
     write_immutable(&path, &bytes)
 }
 
@@ -1004,6 +1006,14 @@ mod tests {
             Ok(1)
         });
         assert_eq!(slow.unwrap_err().code, "sync_timeout");
+    }
+
+    #[test]
+    fn log_fragment_creates_missing_log_dir() {
+        let (_tmp, _remote, ws) = dirs();
+        fs::create_dir_all(ws.join("log")).unwrap();
+        write_log_fragment(&ws, DEV, 1, &json!([])).unwrap();
+        assert!(ws.join("log").join(DEV).join("000000000001.json").is_file());
     }
 
     #[test]
