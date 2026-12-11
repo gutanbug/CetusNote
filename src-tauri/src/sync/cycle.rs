@@ -546,9 +546,12 @@ impl Cycle<'_> {
             return Ok(false);
         };
 
-        // 이 기기가 고쳤으면 기준과 3-way 병합, 아니면 원격 접은 내용을 그대로
+        // 이 기기가 고쳤으면 기준과 3-way 병합, 아니면 원격 접은 내용을 그대로.
+        // 「고쳤다」는 공통 조상(anc) 기준이다: 기준 M이 갈라진 옛 rev의 원격 쪽과 다른 조상을 쓰면
+        // 이 기기 내용이 M과 같아도 조상과는 달라 병합에 들어가야 한다 (SYNC-07 fork)
+        let local_moved = local.is_some_and(|l| content_hash(l) != content_hash(&anc));
         let content = match local {
-            Some(l) if local_changed => match merge_page(
+            Some(l) if local_changed || local_moved => match merge_page(
                 &anc,
                 Side {
                     page: l,
@@ -656,6 +659,7 @@ impl Cycle<'_> {
             theirs_rev: live[live.len() - 1].rev.clone(),
             theirs_device: other_dev,
             picks: BTreeMap::new(),
+            ours_hash: None,
         });
         self.pending.insert(
             id.to_owned(),

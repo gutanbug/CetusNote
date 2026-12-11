@@ -53,6 +53,9 @@ pub struct Snapshot {
     pub theirs_device: String,
     #[serde(default)]
     pub picks: BTreeMap<String, Pick>,
+    /// 해결 화면을 열 때 본 이 기기 내용의 해시 (없으면 옛 기록). 저장 때 파일이 바뀌었는지 가린다
+    #[serde(default)]
+    pub ours_hash: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -91,6 +94,8 @@ pub struct ConflictSession {
 pub struct ResolveResult {
     pub resolved: bool,
     pub session: Option<ConflictSession>,
+    /// 해결 화면을 연 뒤 이 기기 파일이 바뀌어 저장하지 않았다 (session은 새 화면)
+    pub local_changed: bool,
     /// 이 저장으로 바뀐 페이지 id (해결한 페이지, 휴지통으로 옮긴 사본, 사이클이 받은 페이지).
     /// Rust가 쓴 파일은 바깥 변경 검사에 잡히지 않아 화면이 이 목록으로 다시 읽는다
     pub changed: Vec<String>,
@@ -223,6 +228,7 @@ fn legacy_snapshot(
             theirs_rev: rev,
             theirs_device: rp.device_id,
             picks: BTreeMap::new(),
+            ours_hash: None,
         });
     }
     let theirs = ws
@@ -234,6 +240,7 @@ fn legacy_snapshot(
         theirs_rev: rev,
         theirs_device: String::new(),
         picks: BTreeMap::new(),
+        ours_hash: None,
     })
 }
 
@@ -558,7 +565,9 @@ pub fn open(ws: &Workspace, id: &str) -> Result<Option<ConflictSession>> {
     let mut sync = LocalPages::load(root)?;
     sync.set_conflicts(id, r.conflicts.clone(), r.entry.conflict_rev.clone());
     sync.save()?;
-    write_snapshot(root, id, &r.snapshot)?;
+    let mut snap = r.snapshot.clone();
+    snap.ours_hash = Some(content_hash(&r.ours));
+    write_snapshot(root, id, &snap)?;
     Ok(Some(session(id, &r)))
 }
 
@@ -600,6 +609,19 @@ pub fn resolve(
     let Some(r) = refresh(ws, id)? else {
         return Err(StorageError::new("not_found", "충돌이 없어요"));
     };
+    // 0. 해결 화면을 연 뒤 이 기기 파일이 바뀌었으면 (바깥 편집) 화면의 페이지는 낡았다. 쓰지 않고 새 화면을 돌려준다
+    if let Some(seen) = r.snapshot.ours_hash.as_deref() {
+        if seen != content_hash(&r.ours) {
+            // 바깥 편집으로 충돌이 없어졌다면 open이 합친 결과를 쓰고 None을 돌려준다
+            let session = open(ws, id)?;
+            return Ok(ResolveResult {
+                resolved: session.is_none(),
+                session,
+                local_changed: true,
+                changed: vec![id.to_owned()],
+            });
+        }
+    }
     // 1. 두 내용을 버전 기록에 남긴다 (잘못 골랐을 때 되돌릴 수 있게)
     ws.save_version(&r.ours)?;
     ws.save_version(&r.theirs)?;
@@ -687,6 +709,7 @@ pub fn resolve(
     Ok(ResolveResult {
         resolved: session.is_none(),
         session,
+        local_changed: false,
         changed,
     })
 }

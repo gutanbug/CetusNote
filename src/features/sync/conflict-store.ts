@@ -38,6 +38,8 @@ export type ConflictState = {
   /** 열기·저장·나중에가 도는 중 */
   busy: boolean;
   errorCode: string | null;
+  /** 마지막 저장이 이 기기 파일이 바뀌어 낡은 화면을 버렸는가 (새 세션을 보여 준다) */
+  localChanged: boolean;
   /** 해결 화면을 연다. 충돌이 없으면 false (목록을 다시 읽는다) */
   open(pageId: string): Promise<boolean>;
   /** 한 충돌에 고른 값을 둔다 (저장하지 않는다) */
@@ -84,6 +86,7 @@ export function createConflictStore(storage: ConflictDeps, hooks: ConflictHooks)
       view: "merged",
       busy: false,
       errorCode: null,
+      localChanged: false,
 
       async open(pageId) {
         set({ busy: true, errorCode: null });
@@ -154,13 +157,14 @@ export function createConflictStore(storage: ConflictDeps, hooks: ConflictHooks)
 
       async save(pageId, page, wholePage) {
         if (get().busy) return false;
-        set({ busy: true, errorCode: null });
+        set({ busy: true, errorCode: null, localChanged: false });
         try {
           const result = await storage.syncConflictResolve({ pageId, page, wholePage });
           if (!result.resolved && result.session) {
             // 원격이 그사이 바뀌어 새 충돌이 남았다. 화면은 닫지 않고 새 세션을 보여 준다
             set({
               busy: false,
+              localChanged: result.localChanged,
               sessions: { ...get().sessions, [pageId]: result.session },
             });
             return false;

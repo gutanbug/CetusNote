@@ -1,11 +1,13 @@
 //! 충돌 해결 테스트 (SYNC-07). 기기 두 대와 원격 폴더는 cycle.rs 테스트의 `env` 헬퍼를 쓴다.
 
 use super::conflict::{Pick, WholePage, clear_snapshot, open, read_snapshot, resolve, save_picks};
-use super::cycle::tests::{Env, base_of, edit, env, now, para_page, pid, set_text, text_of};
+use super::connect_with;
+use super::cycle::tests::{Env, base_of, edit, env, now, para_page, pid, set_text, text_of, title};
 use super::first;
 use super::merge::{Conflict, ConflictKind};
 use super::pages::LocalPages;
 use super::remote;
+use crate::storage::Workspace;
 use serde_json::json;
 use std::collections::BTreeMap;
 
@@ -324,4 +326,116 @@ fn conflict_order_is_title_then_props_then_blocks() {
         pos("props.status") < block,
         "props before blocks: {paths:?}"
     );
+}
+
+/// 문단 두 개짜리 페이지 (블록 단위 병합 테스트용)
+fn two_para(id: &str) -> serde_json::Value {
+    let mut p = para_page(id, "abcdef");
+    p["content"]["content"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"type": "paragraph", "attrs": {"bid": "p2"}, "content": [{"type": "text", "text": "ghi"}]}));
+    p
+}
+
+#[test]
+fn resolve_refuses_stale_page_when_local_file_changed_after_open() {
+    // H1: 해결 화면을 연 뒤 바깥에서 제목을 고치면, 오래된 페이지로 덮어쓰지 않는다
+    let id = pid(1);
+    let e = conflict_on_b(&id);
+    let s = open(&e.b, &id).unwrap().expect("session");
+    let stale = s.merged.clone();
+    edit(&e.b, &id, "바깥 수정");
+    let r = resolve(&e.b, &id, Some(stale), None).unwrap();
+    assert!(!r.resolved, "바뀐 로컬 파일을 덮어쓰면 안 된다");
+    assert!(r.local_changed);
+    assert!(r.session.is_some());
+    assert_eq!(title(&e.b.root, &id).as_deref(), Some("바깥 수정"));
+    assert_eq!(conflict_count(&e.b.root, &id), 1, "충돌 기록은 남는다");
+}
+
+#[test]
+fn ours_pick_then_remote_edit_on_other_block_and_title_merges() {
+    // H2: 「이 기기」를 고른 뒤 원격이 다른 블록과 제목을 고쳤다면 둘 다 남는다
+    let id = pid(1);
+    let e = env(&[two_para(&id)]);
+    set_text(&e.a, &id, "abXYZef");
+    now(&e.a);
+    set_text(&e.b, &id, "abQQQef");
+    assert_eq!(now(&e.b).conflicts, 1);
+    let s = open(&e.b, &id).unwrap().expect("session");
+    // 이 기기 선택 = 현재 파일(= M의 값)을 그대로 저장
+    let page = s.ours.clone();
+    // 원격(다른 기기)이 M을 받아 다른 블록과 제목을 고쳐 올린다
+    now(&e.a);
+    let mut pa = e.a.read_page(&id).unwrap().unwrap();
+    pa["content"]["content"][1]["content"][0]["text"] = json!("GHI");
+    pa["title"] = json!("T2");
+    pa["updatedAt"] = json!("2026-12-10T00:00:00Z");
+    e.a.write_page(&pa).unwrap();
+    now(&e.a);
+    let r = resolve(&e.b, &id, Some(page), None).unwrap();
+    assert!(
+        r.resolved,
+        "새 충돌이 없어야 한다: {:?}",
+        r.session.map(|s| s.conflicts.len())
+    );
+    let got = e.b.read_page(&id).unwrap().unwrap();
+    assert_eq!(
+        got["content"]["content"][0]["content"][0]["text"],
+        json!("abQQQef")
+    );
+    assert_eq!(
+        got["content"]["content"][1]["content"][0]["text"],
+        json!("GHI")
+    );
+    assert_eq!(got["title"], json!("T2"));
+}
+
+#[test]
+fn fork_head_from_older_rev_is_a_conflict_not_a_silent_overwrite() {
+    // H3: 다른 기기 C가 M과 갈라진 옛 rev(R0)에서 올린 head H. 이 기기가 고른 값을 H가 조용히 덮으면 안 된다
+    let id = pid(1);
+    let e = env(&[two_para(&id)]);
+    let r0 = base_of(&e.a.root, &id);
+    set_text(&e.a, &id, "abXYZef");
+    now(&e.a);
+    set_text(&e.b, &id, "abQQQef");
+    assert_eq!(now(&e.b).conflicts, 1);
+    // 세 번째 기기 C: 옛 rev(R0)를 기준으로 p1을 ZZZ로 고쳐 올린다
+    let remote_path =
+        std::path::PathBuf::from(super::state::read(&e.b.root).unwrap().unwrap().remote_path);
+    let c_root = e._tmp.path().join("c");
+    let c = Workspace::open(c_root.clone()).unwrap();
+    let ws_id = super::state::read(&e.b.root).unwrap().unwrap().workspace_id;
+    let ws_id = Some(ws_id);
+    connect_with(&c_root, &remote_path, "C", ws_id.as_deref()).unwrap();
+    let st_c = super::state::read(&c.root).unwrap().unwrap();
+    let mut h = two_para(&id);
+    h["content"]["content"][0]["content"][0]["text"] = json!("abZZZef");
+    super::cycle::publish(
+        &e.ws_dir,
+        &c.root,
+        &st_c,
+        0,
+        vec![super::cycle::Upload {
+            id: id.clone(),
+            hash: super::pages::content_hash(&h),
+            page: h,
+            parents: vec![r0],
+            tombstone: false,
+            rev: Some(format!("{}-fork01", pid(77))),
+            interim: false,
+        }],
+    )
+    .unwrap();
+    let s = open(&e.b, &id).unwrap().expect("session");
+    let r = resolve(&e.b, &id, Some(s.ours.clone()), None).unwrap();
+    let got = e.b.read_page(&id).unwrap().unwrap();
+    let p1 = got["content"]["content"][0]["content"][0]["text"].clone();
+    assert!(
+        !(r.resolved && p1 != json!("abQQQef")),
+        "C의 값이 이 기기 선택을 조용히 덮었다: p1={p1}"
+    );
+    assert!(!r.resolved, "갈라진 두 변경은 충돌로 남아야 한다: p1={p1}");
 }

@@ -254,6 +254,7 @@ export const page: Messages["page"] = {
       "props.status": "Status",
     } as Record<string, string>,
     newConflicts: (n: number) => `The remote changed meanwhile, ${n} new conflicts remain`,
+    localChanged: "This device changed meanwhile, so nothing was saved. Pick again",
     saved: "Resolved",
     pageNotice: "The merge did not pass checks, so pick a whole version of the page.",
     saveFailed: "Could not save",

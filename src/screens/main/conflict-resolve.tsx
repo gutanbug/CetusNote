@@ -335,8 +335,12 @@ export function ConflictResolve({ pageId }: { pageId: string }) {
     if (!after.sessions[pageId] && !after.errorCode) {
       toast(t.saved, { id: "conflict-resolved" });
     } else if (after.sessions[pageId] && !after.errorCode) {
-      const n = after.sessions[pageId]!.conflicts.length;
-      toast(t.newConflicts(n), { id: "conflict-new" });
+      if (after.localChanged) {
+        toast(t.localChanged, { id: "conflict-local" });
+      } else {
+        const n = after.sessions[pageId]!.conflicts.length;
+        toast(t.newConflicts(n), { id: "conflict-new" });
+      }
     }
   };
 

@@ -250,6 +250,7 @@ export const page = {
       "props.status": "상태",
     } as Record<string, string>,
     newConflicts: (n: number) => `원격이 그사이 바뀌어 새 충돌 ${n}곳만 남았어요`,
+    localChanged: "이 기기에서 그사이 바뀌어 저장하지 않았어요. 다시 골라 주세요",
     saved: "해결했어요",
     pageNotice: "병합 결과가 맞지 않아 페이지를 통째로 골라야 해요.",
     saveFailed: "저장하지 못했어요",

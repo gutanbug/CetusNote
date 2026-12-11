@@ -610,6 +610,8 @@ export interface ConflictSession {
 export interface ConflictResolveResult {
   resolved: boolean;
   session: ConflictSession | null;
+  /** 해결 화면을 연 뒤 이 기기 파일이 바뀌어 저장하지 않았다 (session은 새 화면) */
+  localChanged: boolean;
   /** 이 저장으로 바뀐 페이지 id (해결한 페이지·휴지통으로 옮긴 사본·사이클이 받은 페이지) */
   changed: string[];
 }
