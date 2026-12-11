@@ -215,6 +215,27 @@ export const registry = {
   },
   "ED-Quote": { layer: "L4", name: "인용", status: "audited", sheet: "§7", priority: "P0" },
   "ED-Callout": { layer: "L4", name: "콜아웃", status: "audited", sheet: "§7", priority: "P0" },
+  "SY-ConflictCard": {
+    layer: "L4",
+    name: "블록 충돌 카드",
+    status: "implemented",
+    sheet: "sync-sheet.html",
+    priority: "P1",
+  },
+  "SY-PropConflict": {
+    layer: "L4",
+    name: "속성 충돌 행",
+    status: "implemented",
+    sheet: "sync-sheet.html",
+    priority: "P1",
+  },
+  "SY-DiffView": {
+    layer: "L4",
+    name: "나란히 비교",
+    status: "planned",
+    sheet: "sync-sheet.html",
+    priority: "P1",
+  },
   "ED-TableOfContents": { layer: "L4", name: "목차 블록", status: "ready", priority: "P2" },
   "ED-Divider": { layer: "L4", name: "구분선", status: "audited", sheet: "§7", priority: "P0" },
   "ED-CodeBlock": {
