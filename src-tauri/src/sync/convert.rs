@@ -378,11 +378,17 @@ fn is_enc_file(path: &Path) -> bool {
         .unwrap_or(false)
 }
 
-/// 아직 바뀌지 않은 파일 수 (모든 기기 파일 포함). `to_enc`면 평문이 남은 수, 아니면 암호문이 남은 수
+/// 아직 바뀌지 않은 파일 수. `to_enc`면 평문이 남은 수, 아니면 암호문이 남은 수.
+/// 켜는 중에는 최근에 쓰인 기기 파일을 세지 않는다 — 주인 기기가 다음 주기에 직접 바꾸고, 쉬고 있으면
+/// `OTHER_DEVICE_IDLE` 뒤 이 기기가 바꾼다. 화면이 「암호화하는 중」에 머물지 않게 한다.
+/// 끄는 중에는 모두 센다(암호문이 하나도 없어야 끝난다).
 pub fn count_left(ws_dir: &Path, to_enc: bool) -> u64 {
     candidates(ws_dir, None)
         .iter()
-        .filter(|(_, p)| is_enc_file(p) != to_enc)
+        .filter(|(rel, p)| {
+            is_enc_file(p) != to_enc
+                && !(to_enc && rel.starts_with("devices/") && !idle_for(p, OTHER_DEVICE_IDLE))
+        })
         .count() as u64
 }
 

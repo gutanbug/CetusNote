@@ -604,3 +604,22 @@ fn tampered_record_surfaces_in_status_instead_of_off() {
         "sync_encryption_tampered"
     );
 }
+
+/// 켜는 중: 최근에 쓰인 다른 기기 파일은 남은 수에 세지 않는다 (주인이 곧 바꾼다).
+/// 그 파일은 평문으로 남아 있고, 유휴가 되면 이 기기가 바꾼다
+#[test]
+fn fresh_foreign_device_file_is_not_counted_while_enabling() {
+    let tmp = tempfile::tempdir().unwrap();
+    let p = pair(tmp.path());
+    encryption_enable_root(p.a.root.as_path(), PASS).unwrap();
+    let left = convert::step(&p.ws_dir, &p.ws_id, &p.dev_a, usize::MAX).unwrap();
+    assert_eq!(left, 0);
+    let plain_devices = fs::read_dir(p.ws_dir.join("devices"))
+        .unwrap()
+        .flatten()
+        .filter(|e| !fs::read(e.path()).unwrap().starts_with(b"CNE1"))
+        .count();
+    assert_eq!(plain_devices, 1, "B의 기기 파일은 아직 평문");
+    assert_eq!(convert_all(&p.ws_dir, &p.ws_id, &p.dev_a), 0);
+    assert_all_encrypted(&p.ws_dir, &p.dev_a);
+}
