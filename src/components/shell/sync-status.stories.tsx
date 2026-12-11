@@ -19,3 +19,7 @@ export const Conflict: Story = { args: { state: "conflict", count: 2, lastSyncAt
 export const Held: Story = { args: { state: "held", count: 1, lastSyncAt: undefined } };
 export const Error: Story = { args: { state: "error", lastSyncAt: undefined } };
 export const Clickable: Story = { args: { onClick: () => {} } };
+/** 충돌 n을 누르면 충돌 목록을 연다 (화면이 onClick으로 연결) */
+export const ConflictClickable: Story = {
+  args: { state: "conflict", count: 3, lastSyncAt: undefined, onClick: () => {} },
+};

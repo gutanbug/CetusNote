@@ -33,7 +33,7 @@ export const shell: Messages["shell"] = {
     held: (n) => `${n} held`,
     error: "Sync error",
   },
-  sidebar: { label: "Sidebar", trash: "Trash" },
+  sidebar: { label: "Sidebar", trash: "Trash", conflict: "Has conflicts" },
   tag: {
     pageCount: (n) => `${n} ${n === 1 ? "page" : "pages"}`,
     menu: (name) => `${name} tag menu`,

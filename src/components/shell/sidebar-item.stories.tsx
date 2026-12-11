@@ -40,6 +40,17 @@ export const Variants: Story = {
   ),
 };
 
+/** 충돌 — 행 오른쪽 끝 경고 점(경고 토큰, 포인트 색 아님). 선택·hover와 함께 본다 */
+export const Conflict: Story = {
+  render: () => (
+    <>
+      <SidebarItem emoji="🗒️" label="회의록 2026-12" conflict />
+      <SidebarItem emoji="🗒️" label="회의록 (선택됨)" conflict active />
+      <SidebarItem emoji="🗒️" label="충돌 없는 페이지" />
+    </>
+  ),
+};
+
 /** 트리 행 — 하위 펼침 · 선택 */
 export const TreeRow: Story = {
   render: () => <Rows />,

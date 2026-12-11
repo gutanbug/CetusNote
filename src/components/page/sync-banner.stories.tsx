@@ -18,5 +18,17 @@ export const Held: Story = {
   args: { kind: "held", deviceName: undefined, onDismiss: undefined, onAction: fn() },
 };
 export const Conflict: Story = {
-  args: { kind: "conflict", deviceName: undefined, onDismiss: undefined, onAction: fn() },
+  args: {
+    kind: "conflict",
+    deviceName: undefined,
+    count: 3,
+    onDismiss: undefined,
+    onAction: fn(),
+  },
+};
+export const ConflictSingle: Story = {
+  args: { ...Conflict.args, count: 1 },
+};
+export const ConflictWithoutAction: Story = {
+  args: { ...Conflict.args, onAction: undefined },
 };

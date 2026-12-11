@@ -205,7 +205,7 @@ export const page = {
     recentEdit: (device: string) => `${device}에서 최근에 편집했어요`,
     held: "다른 기기의 새 버전 앱으로 고친 페이지예요 · 업데이트하면 맞춰져요",
     heldAction: "업데이트 확인",
-    conflict: "다른 기기와 내용이 갈라졌어요",
+    conflict: (n: number) => `다른 기기와 다르게 고친 곳이 ${n}곳 있어요`,
     conflictAction: "해결하기",
     dismiss: "알림 닫기",
   },

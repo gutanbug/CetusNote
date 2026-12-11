@@ -31,7 +31,7 @@ export const shell = {
     held: (n: number) => `보류 ${n}`,
     error: "동기화 오류",
   },
-  sidebar: { label: "사이드바", trash: "휴지통" },
+  sidebar: { label: "사이드바", trash: "휴지통", conflict: "충돌 있음" },
   tag: {
     pageCount: (n: number) => `페이지 ${n}개`,
     menu: (name: string) => `${name} 태그 메뉴`,

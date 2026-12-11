@@ -4,6 +4,7 @@ import { cn } from "@/lib/utils";
 import type * as React from "react";
 import { insetFocus, revealOnRow, rowActive, rowBase } from "./parts";
 import { PageIcon } from "@/components/ui/page-icon";
+import { useMessages } from "@/lib/i18n";
 
 type SidebarItemProps = Omit<React.ComponentProps<"button">, "children"> & {
   /** lucide 아이콘. emoji를 주면 emoji가 우선이다 */
@@ -19,6 +20,8 @@ type SidebarItemProps = Omit<React.ComponentProps<"button">, "children"> & {
   active?: boolean;
   /** 오른쪽 끝에 붙는 요소 (포인트 색 칩 등) */
   trailing?: React.ReactNode;
+  /** 이 페이지에 충돌이 남았는지. 주면 경고 점(경고 토큰)을 붙인다 (SY-ConflictBanner §11.1) */
+  conflict?: boolean;
 };
 
 /**
@@ -33,10 +36,12 @@ function SidebarItem({
   count,
   active,
   trailing,
+  conflict,
   className,
   type = "button",
   ...props
 }: SidebarItemProps) {
+  const m = useMessages();
   return (
     <button
       type={type}
@@ -65,6 +70,14 @@ function SidebarItem({
       {shortcut ? <Kbd keys={shortcut} aria-hidden className={revealOnRow} /> : null}
       {count !== undefined ? (
         <span className="shrink-0 text-label text-tertiary tabular-nums">{count}</span>
+      ) : null}
+      {conflict ? (
+        <span
+          role="img"
+          aria-label={m.shell.sidebar.conflict}
+          data-slot="conflict-dot"
+          className="size-1.5 shrink-0 rounded-pill bg-yellow-fg"
+        />
       ) : null}
       {trailing}
     </button>

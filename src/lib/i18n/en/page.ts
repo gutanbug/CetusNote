@@ -209,7 +209,7 @@ export const page: Messages["page"] = {
     recentEdit: (device) => `Edited recently on ${device}`,
     held: "Edited with a newer app on another device · Update to sync",
     heldAction: "Check for updates",
-    conflict: "This page's content has diverged from another device",
+    conflict: (n) => `${n} ${n === 1 ? "place" : "places"} edited differently from another device`,
     conflictAction: "Resolve",
     dismiss: "Dismiss notice",
   },
