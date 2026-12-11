@@ -228,6 +228,18 @@ export const page = {
   propConflict: {
     groupLabel: "속성 충돌 선택",
   },
+  diffView: {
+    caption: "이 기기와 원격의 나란한 비교",
+    emptyOurs: "이 기기에 없어요",
+    emptyTheirs: "원격에 없어요",
+    added: "추가",
+    removed: "삭제",
+    conflict: "충돌",
+    changed: "바뀐 블록",
+    legendAdded: "추가",
+    legendRemoved: "삭제",
+    legendConflict: "충돌 블록",
+  },
   templateBar: {
     edit: "템플릿 편집",
     editing: "템플릿 편집 중",

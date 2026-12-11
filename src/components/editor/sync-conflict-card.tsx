@@ -122,7 +122,7 @@ function ConflictCard({
       data-kind={kind}
       data-picked={picked ?? undefined}
       className={cn(
-        "grid gap-2 rounded-lg border border-line bg-app px-4 py-3 text-body text-primary",
+        "grid gap-2 rounded-lg border border-line bg-app px-4 py-3 text-caption text-primary",
         focused && "outline-2 outline-offset-2 outline-accent outline-solid",
         className,
       )}

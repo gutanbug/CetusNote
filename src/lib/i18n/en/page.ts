@@ -232,6 +232,18 @@ export const page: Messages["page"] = {
   propConflict: {
     groupLabel: "Choose a property version",
   },
+  diffView: {
+    caption: "Side-by-side comparison of this device and the remote",
+    emptyOurs: "Not on this device",
+    emptyTheirs: "Not on the remote",
+    added: "Added",
+    removed: "Removed",
+    conflict: "Conflict",
+    changed: "Changed block",
+    legendAdded: "Added",
+    legendRemoved: "Removed",
+    legendConflict: "Conflicting block",
+  },
   templateBar: {
     edit: "Edit template",
     editing: "Editing template",

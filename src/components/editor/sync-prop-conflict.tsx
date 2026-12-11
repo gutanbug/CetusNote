@@ -70,7 +70,7 @@ function PropConflict({
       data-slot="sync-prop-conflict"
       data-picked={picked ?? undefined}
       className={cn(
-        "flex flex-wrap items-center gap-x-6 gap-y-2 rounded-md border border-line bg-app px-3 py-2 text-ui text-primary",
+        "flex flex-wrap items-center gap-x-6 gap-y-2 rounded-md border border-line bg-app px-3 py-2 text-caption text-primary",
         focused && "outline-2 outline-offset-2 outline-accent outline-solid",
         className,
       )}
