@@ -282,7 +282,7 @@ SH-SplitHeader는 SH-TopBar `variant="pane"`에 합쳤다(머리 두 줄 → 한
 | PG-PdfPreview       | PDF 미리보기 대화상자 | 쪽마다 그린 그림을 세로로 미리 보기(브라우저 PDF 뷰어·안내 막대 없음) · 확대·축소·너비 맞추기(IconButton) · 준비 중 안내 · 저장 중 상태 · 실패 이유(웹 미리보기 등) · 닫기(기본) · PDF로 저장(준비됨일 때만) (DATA-06, 프로토타입 없음 → 기존 OV-Dialog·Button·토큰으로 조립)          | —               | P2   | 구현      |
 | PG-ConnectionList   | 연결 목록             | 연결마다 서비스 · 계정 · 상태(연결됨 · 확인 필요) · ⋯(수정 · 연결 끊기). 비었으면 설명과 「Atlassian 연결」「GitHub 연결」. 연결됨 · 확인 필요 · 비어 있음 · GitHub 추가 꺼짐                                                                                                          | —               | P2   | 구현      |
 | PG-ConnectionForm   | 연결 추가 · 수정 폼   | Atlassian(사이트 · 이메일 · 토큰) · GitHub(토큰), 「토큰 만드는 곳」, 「연결 확인」 성공 뒤에만 「저장」 켜짐. 확인 전 · 확인 중 · 확인됨 · 실패 이유 · 수정(토큰 비움 = 그대로)                                                                                                       | —               | P2   | 구현      |
-| SY-ConflictBanner   | 동기화 안내 띠        | 페이지 상단 한 줄: 최근 편집(다른 기기 이름 · X 닫기) · 보류(업데이트 확인) · 충돌(「다르게 고친 곳이 n곳 있어요 · 해결하기」, `count`·`onAction`. `count`를 모르면 「다르게 고친 곳이 있어요」, 편집은 계속 된다) 변형 3종 (SYNC-05·SYNC-07)                                                                                        | sync-sheet.html | P1   | Ready     |
+| SY-ConflictBanner   | 동기화 안내 띠        | 페이지 상단 한 줄: 최근 편집(다른 기기 이름 · X 닫기) · 보류(업데이트 확인) · 충돌(「다르게 고친 곳이 n곳 있어요 · 해결하기」, `count`·`onAction`. `count`를 모르면 「다르게 고친 곳이 있어요」, 편집은 계속 된다) 변형 3종 (SYNC-05·SYNC-07)                                          | sync-sheet.html | P1   | Ready     |
 
 ### L5 메모 (2026-11-19)
 

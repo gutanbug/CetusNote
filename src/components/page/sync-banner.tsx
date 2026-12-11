@@ -23,14 +23,7 @@ export type SyncBannerProps = {
  * SY-ConflictBanner — 페이지 상단의 한 줄 동기화 안내 (sync.md §6.3·§6.5·§11.4).
  * 막지 않는 힌트다. 최근 편집은 조용히 알리고, 보류·충돌은 행동 버튼을 붙인다.
  */
-function SyncBanner({
-  kind,
-  deviceName,
-  count,
-  onAction,
-  onDismiss,
-  className,
-}: SyncBannerProps) {
+function SyncBanner({ kind, deviceName, count, onAction, onDismiss, className }: SyncBannerProps) {
   const m = useMessages();
   const copy = m.page.syncBanner;
 

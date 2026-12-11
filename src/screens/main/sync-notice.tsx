@@ -22,11 +22,7 @@ export function SyncNotice({ pageId }: { pageId: string }) {
 
   if (conflict)
     return (
-      <SyncBanner
-        kind="conflict"
-        count={conflictCount}
-        onAction={() => openConflict(pageId)}
-      />
+      <SyncBanner kind="conflict" count={conflictCount} onAction={() => openConflict(pageId)} />
     );
   if (held) return <SyncBanner kind="held" onAction={() => void checkForUpdates()} />;
   if (!hint || dismissed.has(pageId)) return null;
