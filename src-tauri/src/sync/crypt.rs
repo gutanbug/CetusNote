@@ -494,15 +494,46 @@ pub(crate) fn seal_for(path: &Path, plain: &[u8]) -> Result<Vec<u8>> {
     }
 }
 
-/// 읽은 뒤: `CNE1`이면 복호화한다 (키가 없으면 `sync_key_required`). 아니면 평문으로 본다.
+/// 읽은 뒤: `CNE1`이면 복호화한다. 아니면 평문으로 본다.
+/// 등록된 키(keyId가 맞는 것)가 없으면 키체인에서 이 파일의 keyId로 찾아 본다.
+/// 그래도 없으면 `sync_bad_remote`: 이 파일만 건너뛰고 나머지 동기화는 계속한다(다음 주기에 다시 본다).
 pub(crate) fn open_for(path: &Path, raw: Vec<u8>) -> Result<Vec<u8>> {
     if !is_encrypted(&raw) {
         return Ok(raw);
     }
-    let Some((e, rel)) = resolve(path) else {
-        return Err(key_required());
-    };
-    decrypt_file(&e.key, &rel, &raw)
+    let bad = || Problem::BadRemote.error();
+    let file_key_id = raw.get(5..5 + KEY_ID_LEN).ok_or_else(bad)?;
+    if let Some((e, rel)) = resolve(path)
+        && e.key.key_id.as_slice() == file_key_id
+    {
+        return decrypt_file(&e.key, &rel, &raw);
+    }
+    let (ws_id, rel) = ws_id_and_rel(path).ok_or_else(bad)?;
+    let key_id = hex(file_key_id);
+    match load_key(KEYCHAIN_SERVICE, &ws_id, &key_id) {
+        Ok(Some(key)) => decrypt_file(&key, &rel, &raw),
+        _ => Err(bad()),
+    }
+}
+
+/// `<원격>/CetusNote-sync/<workspaceId>/<상대 경로>`에서 워크스페이스 id와 `/` 구분 상대 경로를 뽑는다
+fn ws_id_and_rel(path: &Path) -> Option<(String, String)> {
+    let mut dir = path.parent();
+    while let Some(d) = dir {
+        let parent_is_root = d
+            .parent()
+            .and_then(Path::file_name)
+            .is_some_and(|n| n == super::remote::REMOTE_DIR);
+        if parent_is_root {
+            let ws_id = d.file_name()?.to_str()?.to_owned();
+            let rel = path.strip_prefix(d).ok()?;
+            let parts: Option<Vec<&str>> =
+                rel.components().map(|c| c.as_os_str().to_str()).collect();
+            return Some((ws_id, parts?.join("/")));
+        }
+        dir = d.parent();
+    }
+    None
 }
 
 /// 암호화된 자산 이름(hex)을 키로 만든다. 키가 없으면 `sync_key_required`
@@ -579,19 +610,83 @@ pub fn open_name(key: &Key, sealed: &str) -> Result<String> {
     String::from_utf8(plain).map_err(|_| Problem::BadRemote.error())
 }
 
-// 테스트는 실제 키체인을 건드리지 않는다
+// 테스트는 실제 키체인을 건드리지 않는다. 메모리 흉내를 쓰고, `test_keychain::set_failing`으로 저장 실패를 만든다
 #[cfg(test)]
-pub fn store_key(_service: &str, _ws_id: &str, _key: &Key) -> Result<()> {
+pub mod test_keychain {
+    use std::collections::{HashMap, HashSet};
+    use std::sync::{LazyLock, Mutex};
+
+    pub(super) static STORE: LazyLock<Mutex<HashMap<String, String>>> =
+        LazyLock::new(|| Mutex::new(HashMap::new()));
+    pub(super) static FAILING: LazyLock<Mutex<HashSet<String>>> =
+        LazyLock::new(|| Mutex::new(HashSet::new()));
+
+    /// 워크스페이스 `ws_id`의 `store_key`를 실패시킨다 (키체인을 못 쓰는 기기 흉내)
+    pub fn set_failing(ws_id: &str, on: bool) {
+        let mut set = FAILING.lock().unwrap_or_else(|e| e.into_inner());
+        if on {
+            set.insert(ws_id.to_owned());
+        } else {
+            set.remove(ws_id);
+        }
+    }
+
+    /// 이 워크스페이스의 키체인 항목을 모두 지운다 (키 없는 기기 흉내)
+    pub fn forget(ws_id: &str) {
+        let prefix = format!("sync:{ws_id}:");
+        STORE
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain(|k, _| !k.starts_with(&prefix));
+    }
+
+    pub fn has(ws_id: &str, key_id: &str) -> bool {
+        STORE
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains_key(&super::account(ws_id, key_id))
+    }
+}
+
+#[cfg(test)]
+pub fn store_key(_service: &str, ws_id: &str, key: &Key) -> Result<()> {
+    let failing = test_keychain::FAILING
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .contains(ws_id);
+    if failing {
+        return Err(StorageError::new("keychain", "키체인에 접근하지 못했어요"));
+    }
+    let mut store = test_keychain::STORE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    store.insert(account(ws_id, &key.key_id_hex()), hex(&key.dek[..]));
     Ok(())
 }
 
 #[cfg(test)]
-pub fn load_key(_service: &str, _ws_id: &str, _key_id: &str) -> Result<Option<Arc<Key>>> {
-    Ok(None)
+pub fn load_key(_service: &str, ws_id: &str, key_id: &str) -> Result<Option<Arc<Key>>> {
+    let store = test_keychain::STORE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let Some(secret) = store.get(&account(ws_id, key_id)).cloned() else {
+        return Ok(None);
+    };
+    drop(store);
+    let raw = unhex(&secret).ok_or_else(|| Problem::BadRemote.error())?;
+    let dek: [u8; DEK_LEN] = raw
+        .as_slice()
+        .try_into()
+        .map_err(|_| Problem::BadRemote.error())?;
+    Ok(Some(Arc::new(Key::from_dek(dek)?)))
 }
 
 #[cfg(test)]
-pub fn delete_key(_service: &str, _ws_id: &str, _key_id: &str) -> Result<()> {
+pub fn delete_key(_service: &str, ws_id: &str, key_id: &str) -> Result<()> {
+    test_keychain::STORE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(&account(ws_id, key_id));
     Ok(())
 }
 

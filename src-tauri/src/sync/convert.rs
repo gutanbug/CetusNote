@@ -5,6 +5,7 @@
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use serde_json::{Value, json};
 
@@ -14,6 +15,8 @@ use crate::storage::{self, Result, StorageError};
 
 /// 한 번의 주기에서 바꾸는 파일 수 상한
 pub const STEP_BUDGET: usize = 200;
+/// 다른 기기의 기기 파일은 이만큼 수정되지 않았을 때만 바꾼다 (주인이 쓰는 중인 파일을 덮지 않게)
+pub const OTHER_DEVICE_IDLE: Duration = Duration::from_secs(10 * 60);
 const SYNC_JSON: &str = "sync.json";
 const ENC_FORMAT: &str = "2.0";
 const PLAIN_FORMAT: &str = "1.0";
@@ -207,8 +210,8 @@ pub fn change_passphrase(ws_dir: &Path, passphrase: &str) -> Result<()> {
     })
 }
 
-/// 끄기 완료: 이름을 평문으로 되돌리고 `format 1.0`, `encryption: null`로 쓴다
-fn finish_disable(ws_dir: &Path, key: &Key, enc: &SyncEncryption) -> Result<()> {
+/// 끄기 완료: 이름을 평문으로 되돌리고 `format 1.0`, `encryption: null`로 쓴 뒤 키체인 항목과 등록을 지운다
+fn finish_disable(ws_dir: &Path, ws_id: &str, key: &Key, enc: &SyncEncryption) -> Result<()> {
     let name = match &enc.name {
         Some(sealed) => crypt::open_name(key, sealed)?,
         None => String::new(),
@@ -220,6 +223,8 @@ fn finish_disable(ws_dir: &Path, key: &Key, enc: &SyncEncryption) -> Result<()> 
         o.insert("encryption".to_owned(), Value::Null);
         Ok(())
     })?;
+    // 원격은 이제 평문이다. 키체인 정리는 실패해도 끄기는 끝난 것이다
+    let _ = crypt::delete_key(crypt::KEYCHAIN_SERVICE, ws_id, &key.key_id_hex());
     crypt::clear(ws_dir);
     Ok(())
 }
@@ -281,23 +286,23 @@ fn is_enc_file(path: &Path) -> bool {
         .unwrap_or(false)
 }
 
-/// 아직 바뀌지 않은 파일 수 (이 기기가 바꿀 수 있는 파일만). `to_enc`면 평문이 남은 수, 아니면 암호문이 남은 수
-pub fn count_left(ws_dir: &Path, device_id: &str, to_enc: bool) -> u64 {
-    candidates(ws_dir, Some(device_id))
+/// 아직 바뀌지 않은 파일 수 (모든 기기 파일 포함). `to_enc`면 평문이 남은 수, 아니면 암호문이 남은 수
+pub fn count_left(ws_dir: &Path, to_enc: bool) -> u64 {
+    candidates(ws_dir, None)
         .iter()
         .filter(|(_, p)| is_enc_file(p) != to_enc)
         .count() as u64
 }
 
 /// 상태 화면용: 암호화 상태와 남은 변환 수. 암호화 설정이 없으면 None
-pub fn status_of(ws_dir: &Path, device_id: &str) -> Result<Option<(State, u64)>> {
+pub fn status_of(ws_dir: &Path) -> Result<Option<(State, u64)>> {
     let Some(enc) = encryption_of(ws_dir)? else {
         return Ok(None);
     };
     let left = match enc.state {
         State::Off => 0,
-        State::On => count_left(ws_dir, device_id, true),
-        State::Disabling => count_left(ws_dir, device_id, false),
+        State::On => count_left(ws_dir, true),
+        State::Disabling => count_left(ws_dir, false),
     };
     Ok(Some((enc.state, left)))
 }
@@ -341,9 +346,30 @@ fn convert_device(key: &Key, rel: &str, path: &Path, to_enc: bool) -> Result<boo
     Ok(true)
 }
 
+/// 파일이 `idle` 이상 수정되지 않았는가
+fn idle_for(path: &Path, idle: Duration) -> bool {
+    fs::metadata(path)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.elapsed().ok())
+        .is_some_and(|age| age >= idle)
+}
+
 /// 변환 한 걸음 (`budget`개까지). 남은 수를 돌려준다. 암호화가 없거나 꺼졌으면 0.
-/// 끄기 중이고 암호문이 하나도 없으면 `sync.json`을 평문 1.0으로 되돌리고 키 등록을 지운다.
-pub fn step(ws_dir: &Path, device_id: &str, budget: usize) -> Result<u64> {
+/// 먼저 이 기기 파일을, 남은 예산으로 다른 기기의 기기 파일 중 `OTHER_DEVICE_IDLE` 이상 수정되지 않은 것을 바꾼다.
+/// 끄기 중이고 암호문이 하나도 없으면 `sync.json`을 평문 1.0으로 되돌리고 키를 지운다.
+pub fn step(ws_dir: &Path, ws_id: &str, device_id: &str, budget: usize) -> Result<u64> {
+    step_with(ws_dir, ws_id, device_id, budget, OTHER_DEVICE_IDLE)
+}
+
+/// `step`과 같되 다른 기기 파일의 유휴 기준을 정한다 (테스트는 0을 넣는다)
+pub fn step_with(
+    ws_dir: &Path,
+    ws_id: &str,
+    device_id: &str,
+    budget: usize,
+    idle: Duration,
+) -> Result<u64> {
     let Some(enc) = encryption_of(ws_dir)? else {
         return Ok(0);
     };
@@ -357,15 +383,24 @@ pub fn step(ws_dir: &Path, device_id: &str, budget: usize) -> Result<u64> {
         return Err(crypt::key_required());
     }
     let key = entry.key;
+    let own_file = format!("devices/{device_id}.json");
     let mut todo = budget;
-    for (rel, path) in candidates(ws_dir, Some(device_id)) {
+    let all = candidates(ws_dir, None);
+    // 이 기기 파일·자산·일지 등을 먼저 바꾸고, 남은 예산으로 다른 기기의 기기 파일을 바꾼다
+    let own = all
+        .iter()
+        .filter(|(rel, _)| !rel.starts_with("devices/") || *rel == own_file);
+    let others = all.iter().filter(|(rel, path)| {
+        rel.starts_with("devices/") && *rel != own_file && idle_for(path, idle)
+    });
+    for (rel, path) in own.chain(others) {
         if todo == 0 {
             break;
         }
         let res = if rel.starts_with("devices/") {
-            convert_device(&key, &rel, &path, to_enc)
+            convert_device(&key, rel, path, to_enc)
         } else {
-            convert_file(&key, &rel, &path, to_enc)
+            convert_file(&key, rel, path, to_enc)
         };
         // 읽지 못하는 파일(변조·사라짐)은 건너뛰고 다음 주기에 다시 본다
         if let Ok(true) = res {
@@ -377,10 +412,10 @@ pub fn step(ws_dir: &Path, device_id: &str, budget: usize) -> Result<u64> {
             .iter()
             .all(|(_, p)| !is_enc_file(p))
     {
-        finish_disable(ws_dir, &key, &enc)?;
+        finish_disable(ws_dir, ws_id, &key, &enc)?;
         return Ok(0);
     }
-    Ok(count_left(ws_dir, device_id, to_enc))
+    Ok(count_left(ws_dir, to_enc))
 }
 
 /// 연결 중 키 처리: 암호화된 원격이면 암호로 풀거나(`passphrase`) 키체인·등록부를 확인한다.

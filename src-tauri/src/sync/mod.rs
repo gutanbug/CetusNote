@@ -143,7 +143,7 @@ pub fn status(root: &Path) -> Result<SyncStatus> {
     let (conflicts, conflict_counts) = pages::LocalPages::load(root)
         .map(|p| (p.conflicted_ids(), p.conflict_counts()))
         .unwrap_or_default();
-    let encryption = encryption_status(&ws_dir, &st.device_id, reachable);
+    let encryption = encryption_status(&ws_dir, reachable);
     Ok(SyncStatus {
         connected: true,
         remote_path: Some(st.remote_path),
@@ -161,11 +161,11 @@ pub fn status(root: &Path) -> Result<SyncStatus> {
     })
 }
 
-fn encryption_status(ws_dir: &Path, device_id: &str, reachable: bool) -> EncryptionStatus {
+fn encryption_status(ws_dir: &Path, reachable: bool) -> EncryptionStatus {
     if !reachable {
         return EncryptionStatus::off();
     }
-    match convert::status_of(ws_dir, device_id) {
+    match convert::status_of(ws_dir) {
         Ok(Some((state, left))) => EncryptionStatus {
             state: match state {
                 crypt::State::Off => "off",
@@ -333,7 +333,7 @@ pub fn gc_now(root: &Path, force: bool) -> Result<gc::GcResult> {
     // 암호화가 켜져 있으면 키가 있어야 읽고 정리할 수 있다. 남은 평문·암호문 변환도 이때 끝낸다
     convert::ensure_key(&ws_dir, &st.workspace_id)?;
     let result = gc::run(root, &ws_dir, now)?;
-    convert::step(&ws_dir, &st.device_id, usize::MAX)?;
+    convert::step(&ws_dir, &st.workspace_id, &st.device_id, usize::MAX)?;
     st.last_gc_at = Some(gc::stamp(now));
     state::write(root, &st)?;
     Ok(result)

@@ -45,6 +45,7 @@ struct Pair {
     a: Workspace,
     b: Workspace,
     ws_dir: PathBuf,
+    ws_id: String,
     dev_a: String,
 }
 
@@ -70,6 +71,7 @@ fn pair(root: &Path) -> Pair {
         a,
         b,
         ws_dir,
+        ws_id,
         dev_a,
     }
 }
@@ -119,11 +121,22 @@ fn assert_no_encrypted(ws_dir: &Path) {
     }
 }
 
+/// 키 없는 기기 흉내: 등록을 지우고 키체인 항목도 없앤다
+fn forget_key(ws_dir: &Path, ws_id: &str) {
+    crypt::clear(ws_dir);
+    crypt::test_keychain::forget(ws_id);
+}
+
+/// 시간이 지나 다른 기기 파일도 유휴가 된 것으로 보고 한 걸음 한다
+fn tick(ws_dir: &Path, ws_id: &str, dev: &str, budget: usize) -> crate::storage::Result<u64> {
+    convert::step_with(ws_dir, ws_id, dev, budget, std::time::Duration::ZERO)
+}
+
 /// 변환을 끝까지 돌린다 (사이클 한 번에 STEP_BUDGET개씩). 남은 수를 돌려준다
-fn convert_all(ws_dir: &Path, dev: &str) -> u64 {
+fn convert_all(ws_dir: &Path, ws_id: &str, dev: &str) -> u64 {
     let mut left = u64::MAX;
     for _ in 0..100 {
-        left = convert::step(ws_dir, dev, STEP_BUDGET).unwrap();
+        left = tick(ws_dir, ws_id, dev, STEP_BUDGET).unwrap();
         if left == 0 {
             break;
         }
@@ -149,7 +162,7 @@ fn enable_converts_everything_and_keyless_device_writes_nothing() {
     let d = tempfile::tempdir().unwrap();
     let p = pair(d.path());
     encryption_enable_root(&p.a.root, PASS).unwrap();
-    assert_eq!(convert_all(&p.ws_dir, &p.dev_a), 0);
+    assert_eq!(convert_all(&p.ws_dir, &p.ws_id, &p.dev_a), 0);
     assert_all_encrypted(&p.ws_dir, &p.dev_a);
 
     let sync = convert::read_sync_json(&p.ws_dir).unwrap();
@@ -166,7 +179,7 @@ fn enable_converts_everything_and_keyless_device_writes_nothing() {
     assert_all_encrypted(&p.ws_dir, &p.dev_a);
 
     // 키 없는 기기: 사이클이 sync_key_required로 멈추고 원격은 그대로다
-    crypt::clear(&p.ws_dir);
+    forget_key(&p.ws_dir, &p.ws_id);
     let before = snapshot(&p.ws_dir);
     assert_eq!(code_of(cycle::run(&p.b, 11, SUFFIX)), "sync_key_required");
     assert_eq!(snapshot(&p.ws_dir), before);
@@ -182,8 +195,8 @@ fn wrong_passphrase_is_key_wrong_and_writes_nothing() {
     let d = tempfile::tempdir().unwrap();
     let p = pair(d.path());
     encryption_enable_root(&p.a.root, PASS).unwrap();
-    convert_all(&p.ws_dir, &p.dev_a);
-    crypt::clear(&p.ws_dir);
+    convert_all(&p.ws_dir, &p.ws_id, &p.dev_a);
+    forget_key(&p.ws_dir, &p.ws_id);
     let before = snapshot(&p.ws_dir);
     assert_eq!(
         code_of(unlock_root(&p.b.root, "틀린 암호입니다")),
@@ -198,12 +211,12 @@ fn interrupted_conversion_resumes_and_is_idempotent() {
     let d = tempfile::tempdir().unwrap();
     let p = pair(d.path());
     encryption_enable_root(&p.a.root, PASS).unwrap();
-    let first_left = convert::step(&p.ws_dir, &p.dev_a, 2).unwrap();
+    let first_left = tick(&p.ws_dir, &p.ws_id, &p.dev_a, 2).unwrap();
     assert!(first_left > 0, "예산 2개로는 끝나지 않아야 해요");
-    assert_eq!(convert_all(&p.ws_dir, &p.dev_a), 0);
+    assert_eq!(convert_all(&p.ws_dir, &p.ws_id, &p.dev_a), 0);
     assert_all_encrypted(&p.ws_dir, &p.dev_a);
     let done = snapshot(&p.ws_dir);
-    assert_eq!(convert::step(&p.ws_dir, &p.dev_a, STEP_BUDGET).unwrap(), 0);
+    assert_eq!(tick(&p.ws_dir, &p.ws_id, &p.dev_a, STEP_BUDGET).unwrap(), 0);
     assert_eq!(
         snapshot(&p.ws_dir),
         done,
@@ -216,7 +229,7 @@ fn mixed_remote_syncs_between_devices_mid_conversion() {
     let d = tempfile::tempdir().unwrap();
     let p = pair(d.path());
     encryption_enable_root(&p.a.root, PASS).unwrap();
-    convert::step(&p.ws_dir, &p.dev_a, 2).unwrap();
+    tick(&p.ws_dir, &p.ws_id, &p.dev_a, 2).unwrap();
     crypt::clear(&p.ws_dir);
     unlock_root(&p.b.root, PASS).unwrap();
     p.a.write_page(&page(7, "섞인 상태 페이지")).unwrap();
@@ -233,9 +246,9 @@ fn disable_returns_to_plain_format_one_and_restores_name() {
     let p = pair(d.path());
     let plain_name = convert::read_sync_json(&p.ws_dir).unwrap()["name"].clone();
     encryption_enable_root(&p.a.root, PASS).unwrap();
-    convert_all(&p.ws_dir, &p.dev_a);
+    convert_all(&p.ws_dir, &p.ws_id, &p.dev_a);
     encryption_disable_root(&p.a.root).unwrap();
-    assert_eq!(convert_all(&p.ws_dir, &p.dev_a), 0);
+    assert_eq!(convert_all(&p.ws_dir, &p.ws_id, &p.dev_a), 0);
     let sync = convert::read_sync_json(&p.ws_dir).unwrap();
     assert_eq!(sync["format"], "1.0");
     assert!(sync["encryption"].is_null());
@@ -249,7 +262,7 @@ fn change_passphrase_rewraps_only_sync_json() {
     let d = tempfile::tempdir().unwrap();
     let p = pair(d.path());
     encryption_enable_root(&p.a.root, PASS).unwrap();
-    convert_all(&p.ws_dir, &p.dev_a);
+    convert_all(&p.ws_dir, &p.ws_id, &p.dev_a);
     let files_before: BTreeMap<_, _> = snapshot(&p.ws_dir)
         .into_iter()
         .filter(|(k, _)| k != "sync.json")
@@ -276,10 +289,10 @@ fn gc_runs_on_encrypted_remote_with_key_and_stops_without() {
     let d = tempfile::tempdir().unwrap();
     let p = pair(d.path());
     encryption_enable_root(&p.a.root, PASS).unwrap();
-    convert_all(&p.ws_dir, &p.dev_a);
+    convert_all(&p.ws_dir, &p.ws_id, &p.dev_a);
     assert!(gc_now(&p.a.root, true).is_ok());
     assert_all_encrypted(&p.ws_dir, &p.dev_a);
-    crypt::clear(&p.ws_dir);
+    forget_key(&p.ws_dir, &p.ws_id);
     let before = snapshot(&p.ws_dir);
     assert_eq!(code_of(gc_now(&p.a.root, true)), "sync_key_required");
     assert_eq!(snapshot(&p.ws_dir), before);
@@ -301,7 +314,7 @@ fn connect_to_encrypted_remote_needs_passphrase_and_empty_remote_can_start_encry
     // 키가 없는 새 기기는 암호 없이 붙지 못하고, 아무 파일도 만들지 않는다
     let b_dir = d.path().join("b");
     let before = snapshot(&remote_path);
-    crypt::clear(&ws_dir);
+    forget_key(&ws_dir, st.workspace_id.as_deref().unwrap());
     let id = st.workspace_id.clone();
     assert_eq!(
         code_of(connect_with_key(
@@ -318,4 +331,103 @@ fn connect_to_encrypted_remote_needs_passphrase_and_empty_remote_can_start_encry
     // 암호를 주면 붙는다
     connect_with_key(&b_dir, &remote_path, "B", id.as_deref(), Some(PASS)).unwrap();
     drop(a);
+}
+
+#[test]
+fn disable_waits_for_fresh_foreign_device_file_then_finishes_and_drops_key() {
+    let d = tempfile::tempdir().unwrap();
+    let p = pair(d.path());
+    encryption_enable_root(&p.a.root, PASS).unwrap();
+    convert_all(&p.ws_dir, &p.ws_id, &p.dev_a);
+    assert_all_encrypted(&p.ws_dir, &p.dev_a);
+    let key_id = crypt::get(&p.ws_dir).unwrap().key.key_id_hex();
+    encryption_disable_root(&p.a.root).unwrap();
+    // 다른 기기 파일은 방금 쓴 것처럼 새것이라 이번 걸음에서 건드리지 않는다
+    let fresh = std::time::Duration::from_secs(3600);
+    let left = convert::step_with(&p.ws_dir, &p.ws_id, &p.dev_a, STEP_BUDGET, fresh).unwrap();
+    assert!(left > 0);
+    let sync = convert::read_sync_json(&p.ws_dir).unwrap();
+    assert_eq!(sync["encryption"]["state"], "disabling");
+    assert!(crypt::test_keychain::has(&p.ws_id, &key_id));
+    // 유휴가 되면 끝난다: 암호문이 하나도 없고 키체인·등록부가 지워진다
+    assert_eq!(tick(&p.ws_dir, &p.ws_id, &p.dev_a, STEP_BUDGET).unwrap(), 0);
+    assert_no_encrypted(&p.ws_dir);
+    let sync = convert::read_sync_json(&p.ws_dir).unwrap();
+    assert!(sync["encryption"].is_null());
+    assert_eq!(sync["format"], "1.0");
+    assert!(!crypt::test_keychain::has(&p.ws_id, &key_id));
+    assert!(crypt::get(&p.ws_dir).is_none());
+}
+
+#[test]
+fn stray_encrypted_file_after_disable_is_decrypted_with_keychain_key_or_skipped() {
+    let d = tempfile::tempdir().unwrap();
+    let p = pair(d.path());
+    encryption_enable_root(&p.a.root, PASS).unwrap();
+    convert_all(&p.ws_dir, &p.ws_id, &p.dev_a);
+    let key = crypt::get(&p.ws_dir).unwrap().key;
+    encryption_disable_root(&p.a.root).unwrap();
+    assert_eq!(tick(&p.ws_dir, &p.ws_id, &p.dev_a, STEP_BUDGET).unwrap(), 0);
+    // 다른 기기가 키를 가진 채 남긴 암호문 한 개 (sync.json은 평문)
+    let rel = "devices/stray.json";
+    let path = p.ws_dir.join(rel);
+    fs::write(
+        &path,
+        crypt::encrypt_file(&key, rel, b"{\"ok\":1}").unwrap(),
+    )
+    .unwrap();
+    crypt::store_key(crypt::KEYCHAIN_SERVICE, &p.ws_id, &key).unwrap();
+    assert_eq!(
+        remote::read_capped(&path, 1024).unwrap().unwrap(),
+        b"{\"ok\":1}"
+    );
+    // 키가 없으면 그 파일만 sync_bad_remote로 건너뛴다 (다른 파일은 그대로 읽힌다)
+    crypt::test_keychain::forget(&p.ws_id);
+    assert_eq!(code_of(remote::read_capped(&path, 1024)), "sync_bad_remote");
+    assert!(
+        remote::read_capped(&p.ws_dir.join("sync.json"), 64 * 1024)
+            .unwrap()
+            .is_some()
+    );
+}
+
+#[test]
+fn keychain_failure_keeps_key_in_memory_and_reports_not_saved() {
+    let d = tempfile::tempdir().unwrap();
+    let p = pair(d.path());
+    crypt::test_keychain::set_failing(&p.ws_id, true);
+    let st = encryption_enable_root(&p.a.root, PASS).unwrap();
+    crypt::test_keychain::set_failing(&p.ws_id, false);
+    assert_eq!(st.encryption.state, "on");
+    assert!(st.encryption.unlocked);
+    assert!(!st.encryption.keychain_saved);
+    let key_id = crypt::get(&p.ws_dir).unwrap().key.key_id_hex();
+    assert!(!crypt::test_keychain::has(&p.ws_id, &key_id));
+    // 키는 이 실행 안에서 그대로 쓸 수 있다
+    convert_all(&p.ws_dir, &p.ws_id, &p.dev_a);
+    assert_all_encrypted(&p.ws_dir, &p.dev_a);
+    p.a.write_page(&page(9, "키체인 없이 쓴 페이지")).unwrap();
+    cycle::run(&p.a, 11, SUFFIX).unwrap();
+    assert_all_encrypted(&p.ws_dir, &p.dev_a);
+}
+
+#[test]
+fn encrypted_workspace_name_is_listed_only_with_the_key() {
+    let d = tempfile::tempdir().unwrap();
+    let p = pair(d.path());
+    let remote_path = d.path().join("remote");
+    let plain = remote::list_workspaces(&remote_path)[0].name.clone();
+    assert!(plain.is_some(), "평문 이름이 있어야 비교할 수 있어요");
+    encryption_enable_root(&p.a.root, PASS).unwrap();
+    assert_eq!(remote::list_workspaces(&remote_path)[0].name, plain);
+    // 키가 없으면 이름을 주지 않는다 (화면은 「암호화된 워크스페이스」)
+    crypt::clear(&p.ws_dir);
+    crypt::test_keychain::forget(&p.ws_id);
+    assert_eq!(remote::list_workspaces(&remote_path)[0].name, None);
+    assert!(
+        convert::read_sync_json(&p.ws_dir)
+            .unwrap()
+            .get("name")
+            .is_none()
+    );
 }

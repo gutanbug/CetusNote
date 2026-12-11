@@ -168,7 +168,7 @@ fn file_under_another_dek_is_rejected() {
 }
 
 #[test]
-fn keychain_free_read_without_key_is_sync_key_required() {
+fn keychain_free_read_without_key_is_bad_remote_for_that_file_only() {
     let (_d, ws) = ws_dir();
     let key = new_key();
     let path = ws.join("devices").join(format!("{DEV}.json"));
@@ -177,10 +177,8 @@ fn keychain_free_read_without_key_is_sync_key_required() {
         encrypt_file(&key, &format!("devices/{DEV}.json"), b"{}").unwrap(),
     )
     .unwrap();
-    assert_eq!(
-        code_of(remote::read_capped(&path, 1024)),
-        "sync_key_required"
-    );
+    // 키가 없으면 그 파일만 읽을 수 없다(sync_bad_remote). 주기는 멈추지 않는다
+    assert_eq!(code_of(remote::read_capped(&path, 1024)), "sync_bad_remote");
 }
 
 #[test]

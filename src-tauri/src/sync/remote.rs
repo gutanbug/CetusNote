@@ -488,6 +488,26 @@ pub struct SyncRemoteWorkspace {
     pub devices: Vec<String>,
 }
 
+/// 표시할 워크스페이스 이름. 암호화된 원격은 키가 있을 때만 푼다. 키가 없으면 None(화면은 「암호화된 워크스페이스」).
+fn workspace_name(dir: &Path, id: &str, v: &Value) -> Option<String> {
+    let name = match crypt::parse_sync_encryption(v).ok().flatten() {
+        Some(enc) => {
+            let sealed = enc.name?;
+            let key = crypt::get(dir)
+                .map(|e| e.key)
+                .filter(|k| k.key_id_hex() == enc.params.key_id)
+                .or_else(|| {
+                    crypt::load_key(crypt::KEYCHAIN_SERVICE, id, &enc.params.key_id)
+                        .ok()
+                        .flatten()
+                })?;
+            crypt::open_name(&key, &sealed).ok()?
+        }
+        None => v.get("name").and_then(Value::as_str)?.to_owned(),
+    };
+    Some(name).filter(|n| !n.trim().is_empty())
+}
+
 /// 원격 폴더의 워크스페이스 목록. `sync.json`이 맞는 것만 본다. 링크·깨진 것은 건너뛴다
 pub fn list_workspaces(remote: &Path) -> Vec<SyncRemoteWorkspace> {
     let Ok(entries) = fs::read_dir(remote.join(REMOTE_DIR)) else {
@@ -504,11 +524,7 @@ pub fn list_workspaces(remote: &Path) -> Vec<SyncRemoteWorkspace> {
             let v = read_remote_json(&dir.join("sync.json"), SMALL_JSON_CAP).ok()??;
             check_sync_json(&v, &id).ok()?;
             Some(SyncRemoteWorkspace {
-                name: v
-                    .get("name")
-                    .and_then(Value::as_str)
-                    .map(str::to_owned)
-                    .filter(|n| !n.trim().is_empty()),
+                name: workspace_name(&dir, &id, &v),
                 created_at: v
                     .get("createdAt")
                     .and_then(Value::as_str)
