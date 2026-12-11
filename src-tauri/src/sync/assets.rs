@@ -2,6 +2,7 @@
 //! 로컬 키는 `assets/<pageId>/<이름>`, 원격 파일은 `assets/<sha256>.<확장자>`(불변, 내용 주소).
 //! 링크·이상한 이름·크기 초과는 건너뛰고, 원격에서 받은 것은 해시를 확인한 뒤에만 쓴다.
 
+use super::crypt;
 use super::remote::{self, Problem};
 use crate::storage::attachments::MEDIA_MAX_BYTES;
 use crate::storage::{self, ASSETS_DIR, Result, StorageError, parse_asset_path};
@@ -69,12 +70,23 @@ fn remote_path(ws_dir: &Path, key: &str, sha: &str) -> std::path::PathBuf {
 /// 반환: (sha256, 새로 올렸는가)
 pub fn upload(ws_dir: &Path, root: &Path, key: &str) -> Result<(String, bool)> {
     let bytes = fs::read(root.join(key))?;
-    let sha = hex_sha(&bytes);
     remote::ensure_real_dir(&ws_dir.join(ASSETS_DIR))?;
-    let path = remote_path(ws_dir, key, &sha);
+    // 암호화 쓰기: 이름 = 키 HMAC(내용) + `.enc`. 페이지에는 이 값을 sha 자리에 적는다
+    let (id, path) = match crypt::get(ws_dir).filter(|e| e.write_encrypted) {
+        Some(e) => {
+            let id = e.key.asset_id(&bytes)?;
+            let path = ws_dir.join(ASSETS_DIR).join(format!("{id}.enc"));
+            (id, path)
+        }
+        None => {
+            let sha = hex_sha(&bytes);
+            let path = remote_path(ws_dir, key, &sha);
+            (sha, path)
+        }
+    };
     let existed = fs::symlink_metadata(&path).is_ok();
     remote::write_immutable(&path, &bytes)?;
-    Ok((sha, !existed))
+    Ok((id, !existed))
 }
 
 /// 원격 자산 하나를 받는다. 해시가 맞아야 쓴다. 이미 로컬에 있으면 건드리지 않는다.
@@ -92,9 +104,20 @@ pub fn download(ws_dir: &Path, root: &Path, key: &str, sha: &str) -> Result<bool
     if fs::symlink_metadata(&dest).is_ok() {
         return Ok(false);
     }
-    let bytes = remote::read_capped(&remote_path(ws_dir, key, sha), REMOTE_ASSET_CAP)?
-        .ok_or_else(|| Problem::BadRemote.error())?;
-    if hex_sha(&bytes) != sha {
+    // 옛 이름(`<sha>.<확장자>`)이 있으면 그것을, 없으면 키 이름(`<id>.enc`)을 읽는다.
+    // 내용은 평문 sha256 또는 키 HMAC 중 하나가 id와 맞으면 된다 (id 자체가 내용 해시다)
+    let legacy = remote_path(ws_dir, key, sha);
+    let path = if fs::symlink_metadata(&legacy).is_ok() {
+        legacy
+    } else {
+        ws_dir.join(ASSETS_DIR).join(format!("{sha}.enc"))
+    };
+    let bytes =
+        remote::read_capped(&path, REMOTE_ASSET_CAP)?.ok_or_else(|| Problem::BadRemote.error())?;
+    let keyed_ok = crypt::get(ws_dir)
+        .and_then(|e| e.key.asset_id(&bytes).ok())
+        .is_some_and(|id| id == sha);
+    if hex_sha(&bytes) != sha && !keyed_ok {
         return Err(Problem::BadRemote.error());
     }
     fs::create_dir_all(&assets_dir)?;

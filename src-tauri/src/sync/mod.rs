@@ -8,6 +8,7 @@ pub mod conflict;
 mod conflict_tests;
 #[cfg(test)]
 mod converge_tests;
+pub mod crypt;
 pub mod cycle;
 pub mod first;
 pub mod gc;

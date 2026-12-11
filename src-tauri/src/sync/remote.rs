@@ -18,10 +18,11 @@ use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// 사용자가 고른 폴더 아래에 만드는 동기화 폴더 이름
+use super::crypt;
+
 pub const REMOTE_DIR: &str = "CetusNote-sync";
 /// 원격 형식 버전 (major.minor). major가 다르면 읽지 않는다
 pub const FORMAT: &str = "1.0";
-const FORMAT_MAJOR: u64 = 1;
 /// sync.json · 기기 파일 상한
 pub const SMALL_JSON_CAP: u64 = 64 * 1024;
 /// 일지 조각 상한 (§10)
@@ -186,8 +187,17 @@ pub fn with_timeout<T: Send + 'static>(
 
 /// 원격 파일 읽기. 없으면 None. 심볼릭 링크와 상한 초과는 오류로 돌려준다. 10초 넘게 걸리면 `sync_timeout`
 pub fn read_capped(path: &Path, cap: u64) -> Result<Option<Vec<u8>>> {
-    let path = path.to_path_buf();
-    with_timeout(READ_TIMEOUT, move || read_capped_now(&path, cap))
+    // 상한은 평문 기준. 암호문은 머리글·태그만큼 더 클 수 있다
+    let owned = path.to_path_buf();
+    let raw_cap = cap + crypt::OVERHEAD as u64;
+    let Some(raw) = with_timeout(READ_TIMEOUT, move || read_capped_now(&owned, raw_cap))? else {
+        return Ok(None);
+    };
+    let plain = crypt::open_for(path, raw)?;
+    if plain.len() as u64 > cap {
+        return Err(too_large());
+    }
+    Ok(Some(plain))
 }
 
 fn read_capped_now(path: &Path, cap: u64) -> Result<Option<Vec<u8>>> {
@@ -229,7 +239,8 @@ fn check_same(path: &Path, bytes: &[u8]) -> Result<()> {
     if meta.file_type().is_symlink() {
         return Err(Problem::Symlink.error());
     }
-    if meta.len() == bytes.len() as u64 && fs::read(path)? == bytes {
+    // 암호화 파일은 풀어서 평문끼리 비교한다 (봉투는 쓸 때마다 nonce가 달라 바이트가 다르다)
+    if crypt::open_for(path, fs::read(path)?)? == bytes {
         return Ok(());
     }
     Err(StorageError::new(
@@ -245,6 +256,7 @@ pub fn write_immutable(path: &Path, bytes: &[u8]) -> Result<()> {
     if fs::symlink_metadata(path).is_ok() {
         return check_same(path, bytes);
     }
+    let on_disk = crypt::seal_for(path, bytes)?;
     let dir = path
         .parent()
         .ok_or_else(|| StorageError::new("io", "상위 폴더 없음"))?;
@@ -256,7 +268,7 @@ pub fn write_immutable(path: &Path, bytes: &[u8]) -> Result<()> {
     let tmp = dir.join(format!(".{name}.{}.tmp", nanos()));
     let written = (|| -> io::Result<()> {
         let mut f = File::create_new(&tmp)?;
-        f.write_all(bytes)?;
+        f.write_all(&on_disk)?;
         f.sync_all()
     })();
     if let Err(e) = written {
@@ -272,6 +284,25 @@ pub fn write_immutable(path: &Path, bytes: &[u8]) -> Result<()> {
     };
     let _ = fs::remove_file(&tmp);
     published
+}
+
+/// 바뀌는 JSON(기기 파일)을 원자적으로 쓴다. 암호화 쓰기가 켜졌으면 봉한다.
+pub fn write_mutable_json(path: &Path, value: &Value) -> Result<()> {
+    let mut plain = serde_json::to_vec_pretty(value)?;
+    plain.push(b'\n');
+    let on_disk = crypt::seal_for(path, &plain)?;
+    storage::atomic_write(path, &on_disk)?;
+    Ok(())
+}
+
+/// `sync.json`의 형식 판: 1.0은 평문 원격, 2.0은 암호화 원격 (encryption 항목이 있을 때만)
+fn sync_format_ok(v: &Value) -> bool {
+    let encrypted = v.get("encryption").is_some_and(|e| !e.is_null());
+    match v.get("format").and_then(Value::as_str).and_then(major) {
+        Some(1) => !encrypted,
+        Some(2) => encrypted,
+        _ => false,
+    }
 }
 
 /// 실제 폴더를 확인하고 없으면 만든다. 심볼릭 링크·파일이면 거부한다
@@ -383,10 +414,7 @@ pub fn is_readable_dir(dir: &Path) -> bool {
 }
 
 fn check_sync_json(v: &Value, workspace_id: &str) -> Result<()> {
-    let format_ok = v
-        .get("format")
-        .and_then(Value::as_str)
-        .is_some_and(|f| major(f) == Some(FORMAT_MAJOR));
+    let format_ok = sync_format_ok(v);
     let id_ok = v.get("workspaceId").and_then(Value::as_str) == Some(workspace_id);
     if format_ok && id_ok {
         Ok(())
@@ -553,7 +581,7 @@ pub fn write_device(ws_dir: &Path, device_id: &str, value: &Value) -> Result<()>
     {
         obj.insert("removed".to_owned(), removed);
     }
-    storage::write_json(&path, &value)
+    write_mutable_json(&path, &value)
 }
 
 /// 모든 기기 파일의 `removed` 합집합 (제거된 기기 id 목록). 잘못된 항목은 버린다
@@ -612,7 +640,7 @@ pub fn set_removed(
         .as_object_mut()
         .ok_or_else(|| Problem::BadRemote.error())?;
     removed.insert(removed_id.to_owned(), json!(at));
-    storage::write_json(&path, &value)
+    write_mutable_json(&path, &value)
 }
 
 /// 자기 기기 파일의 이름만 바꾼다. 없으면 새로 만들고, 깨졌으면 건드리지 않고 거절한다
@@ -631,7 +659,7 @@ pub fn rename_device(ws_dir: &Path, device_id: &str, name: &str) -> Result<()> {
         }
         None => device_file(device_id, name, 0, 0, Some(&now_iso())),
     };
-    storage::write_json(&path, &value)
+    write_mutable_json(&path, &value)
 }
 
 /// 자기 기기 파일의 편집 중 힌트만 고친다 (§6.3). `None`이면 지운다.
@@ -661,17 +689,18 @@ pub fn set_editing(
             v
         }
     };
-    storage::write_json(&path, &value)
+    write_mutable_json(&path, &value)
 }
 
 /// 기기 파일 하나를 읽는다. 이름·형식·id가 맞지 않으면 오류
 fn read_device(path: &Path, id: &str) -> Result<SyncDevice> {
     let bad = || Problem::BadRemote.error();
     let v = read_remote_json(path, SMALL_JSON_CAP)?.ok_or_else(bad)?;
+    // 기기 파일은 평문·암호화 원격 모두 1 또는 2 판을 받는다 (내용은 파일마다 복호화로 가린다)
     let format_ok = v
         .get("format")
         .and_then(Value::as_str)
-        .is_some_and(|f| major(f) == Some(FORMAT_MAJOR));
+        .is_some_and(|f| matches!(major(f), Some(1 | 2)));
     if !format_ok || v.get("deviceId").and_then(Value::as_str) != Some(id) {
         return Err(bad());
     }

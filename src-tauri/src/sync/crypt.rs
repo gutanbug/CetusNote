@@ -1,0 +1,546 @@
+//! 원격 파일 암호화 (SYNC-09, docs/product/sync.md §18).
+//! 암호 → Argon2id → KEK가 무작위 DEK를 감싼다(`sync.json.encryption`). 파일마다 DEK에서 HKDF로
+//! 키를 따로 만들고 ChaCha20-Poly1305로 봉한다. 호출하는 쪽은 워크스페이스별 키를 `set_key`로 등록해 두고,
+//! `remote.rs`의 읽기·쓰기 함수가 경로로 키를 찾는다(호출 시그니처를 바꾸지 않는다).
+//! 키·암호는 로그나 오류 문구에 넣지 않는다.
+
+// 일부 항목(키체인·설정 커맨드)은 part B(SYNC-09 설정 화면)에서 쓴다
+#![allow(dead_code)]
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, LazyLock, Mutex};
+
+use ring::aead::{Aad, CHACHA20_POLY1305, LessSafeKey, NONCE_LEN, Nonce, UnboundKey};
+use ring::hkdf::{self, HKDF_SHA256};
+use ring::hmac;
+use ring::rand::{SecureRandom, SystemRandom};
+use serde_json::{Value, json};
+use zeroize::Zeroizing;
+
+use super::remote::Problem;
+use crate::storage::{Result, StorageError};
+
+/// 암호화된 파일의 머리글 (`CNE1`)
+pub const MAGIC: &[u8; 4] = b"CNE1";
+const VERSION: u8 = 1;
+const KEY_ID_LEN: usize = 8;
+/// 머리글 = 매직 4 · 판 1 · keyId 8 · nonce 12
+const HEADER_LEN: usize = 4 + 1 + KEY_ID_LEN + NONCE_LEN;
+const TAG_LEN: usize = 16;
+/// 암호문이 평문보다 긴 바이트 수 (머리글 + 태그). 읽기 상한 계산에 쓴다
+pub const OVERHEAD: usize = HEADER_LEN + TAG_LEN;
+const DEK_LEN: usize = 32;
+const SALT_LEN: usize = 16;
+/// 감싼 DEK = nonce 12 + (DEK 32 + 태그 16)
+const WRAPPED_LEN: usize = NONCE_LEN + DEK_LEN + TAG_LEN;
+/// `sync.json`은 항상 평문이다 (형식·워크스페이스 id·암호화 설정을 담는다)
+const SYNC_JSON: &str = "sync.json";
+
+/// Argon2id 매개변수. 저장 형식에 함께 적으므로 나중에 바꿔도 기존 원격을 읽을 수 있다.
+/// 테스트는 빠르게 하려고 작은 값을 쓴다(§18: 실제 값 64MiB · 3회 · 1레인).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KdfParams {
+    pub m_kib: u32,
+    pub t: u32,
+    pub p: u32,
+}
+
+#[cfg(not(test))]
+pub const DEFAULT_KDF: KdfParams = KdfParams {
+    m_kib: 64 * 1024,
+    t: 3,
+    p: 1,
+};
+#[cfg(test)]
+pub const DEFAULT_KDF: KdfParams = KdfParams {
+    m_kib: 8,
+    t: 1,
+    p: 1,
+};
+
+/// 데이터 키(DEK)와 그 keyId. 드롭될 때 DEK를 지운다.
+pub struct Key {
+    dek: Zeroizing<[u8; DEK_LEN]>,
+    key_id: [u8; KEY_ID_LEN],
+}
+
+impl Key {
+    pub fn from_dek(dek: [u8; DEK_LEN]) -> Result<Self> {
+        let dek = Zeroizing::new(dek);
+        let id = hkdf32(&dek[..], b"cne:keyid")?;
+        let mut key_id = [0u8; KEY_ID_LEN];
+        key_id.copy_from_slice(&id[..KEY_ID_LEN]);
+        Ok(Self { dek, key_id })
+    }
+
+    /// keyId의 16자리 소문자 hex
+    pub fn key_id_hex(&self) -> String {
+        hex(&self.key_id)
+    }
+
+    /// 파일 하나의 키 = HKDF-SHA256(DEK, info = 워크스페이스 기준 상대 경로)
+    fn file_key(&self, rel: &str) -> Result<Zeroizing<[u8; DEK_LEN]>> {
+        hkdf32(&self.dek[..], rel.as_bytes())
+    }
+
+    /// 자산 이름용 키 (DEK에서 HKDF로 따로 만든다)
+    fn asset_key(&self) -> Result<Zeroizing<[u8; DEK_LEN]>> {
+        hkdf32(&self.dek[..], b"cne:asset")
+    }
+
+    /// 새 자산의 이름 hex = HMAC-SHA256(자산 키, 평문). 키가 없으면 내용을 추측할 수 없다
+    pub fn asset_id(&self, plain: &[u8]) -> Result<String> {
+        let ak = self.asset_key()?;
+        let k = hmac::Key::new(hmac::HMAC_SHA256, &ak[..]);
+        Ok(hex(hmac::sign(&k, plain).as_ref()))
+    }
+}
+
+/// `sync.json.encryption`의 감싸기 정보 (DEK를 KEK로 감싼 결과 포함)
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EncryptionParams {
+    /// 16자리 hex
+    pub key_id: String,
+    pub kdf: KdfParams,
+    pub salt: Vec<u8>,
+    pub wrapped: Vec<u8>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum State {
+    Off,
+    On,
+    Disabling,
+}
+
+/// `sync.json.encryption` 전체 (설정 · 상태 · 워크스페이스 이름 암호문 · 세대)
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SyncEncryption {
+    pub state: State,
+    pub params: EncryptionParams,
+    /// DEK로 암호화한 워크스페이스 이름 (hex). 이 모듈은 내용을 풀지 않는다
+    pub name: Option<String>,
+    pub generation: u64,
+}
+
+// ---------------------------------------------------------------------------
+// 오류 (메시지에 키·암호를 넣지 않는다)
+// ---------------------------------------------------------------------------
+
+pub fn key_wrong() -> StorageError {
+    StorageError::new("sync_key_wrong", "암호가 맞지 않아요")
+}
+
+pub fn key_required() -> StorageError {
+    StorageError::new(
+        "sync_key_required",
+        "암호를 입력해야 이 동기화 폴더를 읽을 수 있어요",
+    )
+}
+
+fn crypto_failed() -> StorageError {
+    StorageError::new("sync_key_failed", "암호 처리에 실패했어요")
+}
+
+// ---------------------------------------------------------------------------
+// 원시 함수 (Argon2id · HKDF · ChaCha20-Poly1305 · 무작위)
+// ---------------------------------------------------------------------------
+
+struct Len(usize);
+
+impl hkdf::KeyType for Len {
+    fn len(&self) -> usize {
+        self.0
+    }
+}
+
+fn hkdf32(ikm: &[u8], info: &[u8]) -> Result<Zeroizing<[u8; DEK_LEN]>> {
+    let prk = hkdf::Salt::new(HKDF_SHA256, &[]).extract(ikm);
+    let info = [info];
+    let okm = prk
+        .expand(&info, Len(DEK_LEN))
+        .map_err(|_| crypto_failed())?;
+    let mut out = Zeroizing::new([0u8; DEK_LEN]);
+    okm.fill(&mut out[..]).map_err(|_| crypto_failed())?;
+    Ok(out)
+}
+
+fn random<const N: usize>() -> Result<[u8; N]> {
+    let mut b = [0u8; N];
+    SystemRandom::new()
+        .fill(&mut b)
+        .map_err(|_| crypto_failed())?;
+    Ok(b)
+}
+
+fn kek(passphrase: &str, salt: &[u8], kdf: KdfParams) -> Result<Zeroizing<[u8; DEK_LEN]>> {
+    let params =
+        argon2::Params::new(kdf.m_kib, kdf.t, kdf.p, Some(DEK_LEN)).map_err(|_| crypto_failed())?;
+    let ctx = argon2::Argon2::new(argon2::Algorithm::Argon2id, argon2::Version::V0x13, params);
+    let mut out = Zeroizing::new([0u8; DEK_LEN]);
+    ctx.hash_password_into(passphrase.as_bytes(), salt, &mut out[..])
+        .map_err(|_| crypto_failed())?;
+    Ok(out)
+}
+
+fn seal(key: &[u8; DEK_LEN], nonce: [u8; NONCE_LEN], aad: &[u8], plain: &[u8]) -> Result<Vec<u8>> {
+    let k =
+        LessSafeKey::new(UnboundKey::new(&CHACHA20_POLY1305, key).map_err(|_| crypto_failed())?);
+    let mut buf = plain.to_vec();
+    k.seal_in_place_append_tag(
+        Nonce::assume_unique_for_key(nonce),
+        Aad::from(aad),
+        &mut buf,
+    )
+    .map_err(|_| crypto_failed())?;
+    Ok(buf)
+}
+
+/// 열기 실패(태그 불일치·잘못된 키)는 `()`로만 돌려준다. 호출하는 쪽이 의미를 정한다
+fn open(
+    key: &[u8; DEK_LEN],
+    nonce: [u8; NONCE_LEN],
+    aad: &[u8],
+    cipher: &[u8],
+) -> std::result::Result<Zeroizing<Vec<u8>>, ()> {
+    let k = LessSafeKey::new(UnboundKey::new(&CHACHA20_POLY1305, key).map_err(|_| ())?);
+    let mut buf = cipher.to_vec();
+    let n = k
+        .open_in_place(
+            Nonce::assume_unique_for_key(nonce),
+            Aad::from(aad),
+            &mut buf,
+        )
+        .map_err(|_| ())?
+        .len();
+    buf.truncate(n);
+    Ok(Zeroizing::new(buf))
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// 소문자 hex만 받는다
+fn unhex(s: &str) -> Option<Vec<u8>> {
+    if s.len() % 2 != 0
+        || !s
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    {
+        return None;
+    }
+    (0..s.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&s[i..i + 2], 16).ok())
+        .collect()
+}
+
+// ---------------------------------------------------------------------------
+// DEK 만들기 · 감싸기 · 풀기
+// ---------------------------------------------------------------------------
+
+/// 새 DEK를 만들고 암호로 감싼다 (암호 정하기).
+pub fn create(passphrase: &str) -> Result<(Arc<Key>, EncryptionParams)> {
+    let key = Key::from_dek(random::<DEK_LEN>()?)?;
+    let params = wrap(&key, passphrase)?;
+    Ok((Arc::new(key), params))
+}
+
+/// 이미 있는 DEK를 새 암호로 감싼다 (암호 바꾸기 · 새 기기에서 정하기). 새 salt를 쓴다.
+pub fn wrap(key: &Key, passphrase: &str) -> Result<EncryptionParams> {
+    let salt = random::<SALT_LEN>()?;
+    let kek = kek(passphrase, &salt, DEFAULT_KDF)?;
+    let nonce = random::<NONCE_LEN>()?;
+    let aad = wrap_aad(&key.key_id_hex());
+    let ct = seal(&kek, nonce, &aad, &key.dek[..])?;
+    Ok(EncryptionParams {
+        key_id: key.key_id_hex(),
+        kdf: DEFAULT_KDF,
+        salt: salt.to_vec(),
+        wrapped: [nonce.as_slice(), ct.as_slice()].concat(),
+    })
+}
+
+/// 암호로 DEK를 푼다. 암호가 틀리면 `sync_key_wrong`, 감싼 값이 깨졌으면 `sync_bad_remote`.
+pub fn unlock(passphrase: &str, params: &EncryptionParams) -> Result<Arc<Key>> {
+    let bad = || Problem::BadRemote.error();
+    if params.salt.len() != SALT_LEN || params.wrapped.len() != WRAPPED_LEN {
+        return Err(bad());
+    }
+    let kek = kek(passphrase, &params.salt, params.kdf)?;
+    let nonce: [u8; NONCE_LEN] = params.wrapped[..NONCE_LEN].try_into().map_err(|_| bad())?;
+    let aad = wrap_aad(&params.key_id);
+    let dek = open(&kek, nonce, &aad, &params.wrapped[NONCE_LEN..]).map_err(|_| key_wrong())?;
+    let dek: [u8; DEK_LEN] = dek.as_slice().try_into().map_err(|_| bad())?;
+    let key = Key::from_dek(dek)?;
+    if key.key_id_hex() != params.key_id {
+        return Err(bad());
+    }
+    Ok(Arc::new(key))
+}
+
+fn wrap_aad(key_id: &str) -> Vec<u8> {
+    [b"cne:dek:".as_slice(), key_id.as_bytes()].concat()
+}
+
+// ---------------------------------------------------------------------------
+// 파일 봉투: CNE1 · 판 · keyId · nonce · 암호문+태그
+// ---------------------------------------------------------------------------
+
+/// 평문이 아니라 `CNE1` 머리글로 시작하는가 (읽을 때 암호화 여부를 내용으로 가린다)
+pub fn is_encrypted(bytes: &[u8]) -> bool {
+    bytes.len() >= MAGIC.len() && &bytes[..MAGIC.len()] == MAGIC
+}
+
+/// `rel`은 원격 워크스페이스 기준 `/` 구분 상대 경로. 머리글과 함께 AAD로 묶어 이름 바꿔치기를 막는다.
+pub fn encrypt_file(key: &Key, rel: &str, plain: &[u8]) -> Result<Vec<u8>> {
+    let nonce = random::<NONCE_LEN>()?;
+    let mut out = Vec::with_capacity(HEADER_LEN + plain.len() + TAG_LEN);
+    out.extend_from_slice(MAGIC);
+    out.push(VERSION);
+    out.extend_from_slice(&key.key_id);
+    out.extend_from_slice(&nonce);
+    let fk = key.file_key(rel)?;
+    let aad = [out.as_slice(), rel.as_bytes()].concat();
+    let ct = seal(&fk, nonce, &aad, plain)?;
+    out.extend_from_slice(&ct);
+    Ok(out)
+}
+
+/// 복호화. 형식·keyId·태그가 맞지 않으면 모두 `sync_bad_remote` (그 파일만 건너뛴다).
+pub fn decrypt_file(key: &Key, rel: &str, bytes: &[u8]) -> Result<Vec<u8>> {
+    let bad = || Problem::BadRemote.error();
+    if !is_encrypted(bytes) || bytes.len() < OVERHEAD || bytes[4] != VERSION {
+        return Err(bad());
+    }
+    if bytes[5..5 + KEY_ID_LEN] != key.key_id {
+        return Err(bad());
+    }
+    let nonce: [u8; NONCE_LEN] = bytes[5 + KEY_ID_LEN..HEADER_LEN]
+        .try_into()
+        .map_err(|_| bad())?;
+    let fk = key.file_key(rel)?;
+    let aad = [&bytes[..HEADER_LEN], rel.as_bytes()].concat();
+    let plain = open(&fk, nonce, &aad, &bytes[HEADER_LEN..]).map_err(|_| bad())?;
+    Ok(plain.to_vec())
+}
+
+// ---------------------------------------------------------------------------
+// sync.json.encryption 읽기 · 쓰기
+// ---------------------------------------------------------------------------
+
+/// `sync.json`의 `encryption` 항목을 읽는다. 없거나 null이면 None (평문 원격).
+/// 모양이 틀리면 `sync_bad_remote`.
+pub fn parse_sync_encryption(v: &Value) -> Result<Option<SyncEncryption>> {
+    let bad = || Problem::BadRemote.error();
+    let Some(e) = v.get("encryption").filter(|e| !e.is_null()) else {
+        return Ok(None);
+    };
+    let state = match e.get("state").and_then(Value::as_str) {
+        Some("off") => State::Off,
+        Some("on") => State::On,
+        Some("disabling") => State::Disabling,
+        _ => return Err(bad()),
+    };
+    let key_id = e
+        .get("keyId")
+        .and_then(Value::as_str)
+        .filter(|s| s.len() == KEY_ID_LEN * 2 && unhex(s).is_some())
+        .ok_or_else(bad)?
+        .to_owned();
+    let kdf = e.get("kdf").ok_or_else(bad)?;
+    if kdf.get("alg").and_then(Value::as_str) != Some("argon2id") {
+        return Err(bad());
+    }
+    let num = |k: &str| {
+        kdf.get(k)
+            .and_then(Value::as_u64)
+            .and_then(|x| u32::try_from(x).ok())
+    };
+    let kdf = KdfParams {
+        m_kib: num("m").ok_or_else(bad)?,
+        t: num("t").ok_or_else(bad)?,
+        p: num("p").ok_or_else(bad)?,
+    };
+    let salt = e
+        .get("salt")
+        .and_then(Value::as_str)
+        .and_then(unhex)
+        .ok_or_else(bad)?;
+    let wrapped = e
+        .get("wrapped")
+        .and_then(Value::as_str)
+        .and_then(unhex)
+        .ok_or_else(bad)?;
+    let name = match e.get("name") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(s)) => Some(s.clone()),
+        Some(_) => return Err(bad()),
+    };
+    let generation = e.get("gen").and_then(Value::as_u64).ok_or_else(bad)?;
+    Ok(Some(SyncEncryption {
+        state,
+        params: EncryptionParams {
+            key_id,
+            kdf,
+            salt,
+            wrapped,
+        },
+        name,
+        generation,
+    }))
+}
+
+/// `sync.json.encryption` 값 만들기 (`parse_sync_encryption`의 반대)
+pub fn encryption_json(e: &SyncEncryption) -> Value {
+    let state = match e.state {
+        State::Off => "off",
+        State::On => "on",
+        State::Disabling => "disabling",
+    };
+    json!({
+        "state": state,
+        "keyId": e.params.key_id,
+        "kdf": {"alg": "argon2id", "m": e.params.kdf.m_kib, "t": e.params.kdf.t, "p": e.params.kdf.p},
+        "salt": hex(&e.params.salt),
+        "wrapped": hex(&e.params.wrapped),
+        "name": e.name,
+        "gen": e.generation,
+    })
+}
+
+// ---------------------------------------------------------------------------
+// 키 등록부: 워크스페이스 폴더(ws_dir)별 키. 읽기·쓰기 함수가 경로로 찾는다
+// ---------------------------------------------------------------------------
+
+#[derive(Clone)]
+pub struct Entry {
+    pub key: Arc<Key>,
+    /// true면 새로 쓰는 파일을 암호화한다 (`sync.json`은 제외)
+    pub write_encrypted: bool,
+}
+
+static REGISTRY: LazyLock<Mutex<HashMap<PathBuf, Entry>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+fn registry() -> std::sync::MutexGuard<'static, HashMap<PathBuf, Entry>> {
+    REGISTRY.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// 워크스페이스 폴더의 키를 등록한다 (이미 있으면 바꾼다)
+pub fn set_key(ws_dir: &Path, key: Arc<Key>, write_encrypted: bool) {
+    registry().insert(
+        ws_dir.to_path_buf(),
+        Entry {
+            key,
+            write_encrypted,
+        },
+    );
+}
+
+/// 등록을 지운다 (연결 끊기 · 잠금)
+pub fn clear(ws_dir: &Path) {
+    registry().remove(ws_dir);
+}
+
+pub fn get(ws_dir: &Path) -> Option<Entry> {
+    registry().get(ws_dir).cloned()
+}
+
+/// 경로가 속한 워크스페이스(가장 깊은 등록 폴더)와 그 안의 `/` 구분 상대 경로
+fn resolve(path: &Path) -> Option<(Entry, String)> {
+    let reg = registry();
+    let mut best: Option<(&PathBuf, &Entry)> = None;
+    for (ws, e) in reg.iter() {
+        if path.starts_with(ws)
+            && best.is_none_or(|(b, _)| ws.components().count() > b.components().count())
+        {
+            best = Some((ws, e));
+        }
+    }
+    let (ws, e) = best?;
+    let rel = path.strip_prefix(ws).ok()?;
+    let parts: Option<Vec<&str>> = rel.components().map(|c| c.as_os_str().to_str()).collect();
+    Some((e.clone(), parts?.join("/")))
+}
+
+/// 쓰기 직전: 암호화 쓰기가 켜진 워크스페이스의 파일이면 봉한다. 나머지는 평문 그대로.
+pub(crate) fn seal_for(path: &Path, plain: &[u8]) -> Result<Vec<u8>> {
+    match resolve(path) {
+        Some((e, rel)) if e.write_encrypted && rel != SYNC_JSON => {
+            encrypt_file(&e.key, &rel, plain)
+        }
+        _ => Ok(plain.to_vec()),
+    }
+}
+
+/// 읽은 뒤: `CNE1`이면 복호화한다 (키가 없으면 `sync_key_required`). 아니면 평문으로 본다.
+pub(crate) fn open_for(path: &Path, raw: Vec<u8>) -> Result<Vec<u8>> {
+    if !is_encrypted(&raw) {
+        return Ok(raw);
+    }
+    let Some((e, rel)) = resolve(path) else {
+        return Err(key_required());
+    };
+    decrypt_file(&e.key, &rel, &raw)
+}
+
+/// 암호화된 자산 이름(hex)을 키로 만든다. 키가 없으면 `sync_key_required`
+pub(crate) fn keyed_asset_id(ws_dir: &Path, plain: &[u8]) -> Result<String> {
+    let e = get(ws_dir).ok_or_else(key_required)?;
+    e.key.asset_id(plain)
+}
+
+// ---------------------------------------------------------------------------
+// OS 키체인 (DEK만 저장한다. 계정 = sync:<workspaceId>:<keyId>)
+// ---------------------------------------------------------------------------
+
+fn keychain_err(_: keyring::Error) -> StorageError {
+    StorageError::new("keychain", "키체인에 접근하지 못했어요")
+}
+
+fn account(ws_id: &str, key_id: &str) -> String {
+    format!("sync:{ws_id}:{key_id}")
+}
+
+/// `service`는 앱 식별자(`app.config().identifier`)를 넘긴다 (connections.rs와 같다)
+pub fn store_key(service: &str, ws_id: &str, key: &Key) -> Result<()> {
+    let e =
+        keyring::Entry::new(service, &account(ws_id, &key.key_id_hex())).map_err(keychain_err)?;
+    let secret = Zeroizing::new(hex(&key.dek[..]));
+    e.set_password(&secret).map_err(keychain_err)
+}
+
+/// 키체인에서 DEK를 읽는다. 없으면 None. 읽은 DEK의 keyId가 `key_id`와 다르면 `sync_bad_remote`.
+pub fn load_key(service: &str, ws_id: &str, key_id: &str) -> Result<Option<Arc<Key>>> {
+    let e = keyring::Entry::new(service, &account(ws_id, key_id)).map_err(keychain_err)?;
+    let secret = match e.get_password() {
+        Ok(s) => Zeroizing::new(s),
+        Err(keyring::Error::NoEntry) => return Ok(None),
+        Err(err) => return Err(keychain_err(err)),
+    };
+    let raw = Zeroizing::new(unhex(&secret).ok_or_else(|| Problem::BadRemote.error())?);
+    let dek: [u8; DEK_LEN] = raw
+        .as_slice()
+        .try_into()
+        .map_err(|_| Problem::BadRemote.error())?;
+    let key = Key::from_dek(dek)?;
+    if key.key_id_hex() != key_id {
+        return Err(Problem::BadRemote.error());
+    }
+    Ok(Some(Arc::new(key)))
+}
+
+pub fn delete_key(service: &str, ws_id: &str, key_id: &str) -> Result<()> {
+    let e = keyring::Entry::new(service, &account(ws_id, key_id)).map_err(keychain_err)?;
+    match e.delete_credential() {
+        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+        Err(err) => Err(keychain_err(err)),
+    }
+}
+
+#[cfg(test)]
+#[path = "crypt_tests.rs"]
+mod tests;
