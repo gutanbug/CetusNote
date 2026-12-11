@@ -3,20 +3,40 @@
 //! 동기화를 반복해 조용해지면 모든 기기의 페이지 집합·내용·기준 rev가 같아야 한다.
 //! 난수는 xorshift64*로 만들어 시드만 같으면 같은 순서로 다시 돈다.
 
+use super::convert;
+use super::crypt;
 use super::cycle::{self, CycleResult};
 use super::first;
 use super::pages::{LocalPages, content_hash};
+use super::remote;
+use super::state;
+use super::{encryption_enable_root, unlock_root};
 use crate::storage::{PAGES_DIR, Workspace};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 const SUFFIX: &str = " (충돌 사본 · {device})";
 /// 기본 16시드 (디버그 빌드에서 30초 안쪽). `CONVERGE_SEEDS=40`처럼 늘려 길게 돌릴 수 있다
 const SEEDS: u64 = 16;
 const STEPS: usize = 30;
+/// 암호화 변형은 시간을 아끼려고 시드·단계를 적게 돈다 (`CONVERGE_SEEDS`로 시드 수를 바꿀 수 있다)
+const ENC_SEEDS: u64 = 6;
+const ENC_STEPS: usize = 20;
+const PASS: &str = "correct horse battery";
 const MAX_ROUNDS: usize = 6;
+
+/// 시험 모드. 암호화는 이 프로세스의 키 등록부(워크스페이스 폴더 단위)를 공유하므로,
+/// 「키 없는 기기」는 등록과 키체인을 지운 상태(`locked`)로 흉내 낸다
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Mode {
+    Plain,
+    /// 세 기기 모두 처음부터 암호화해서 연결한다
+    Encrypted,
+    /// 평문으로 시작해 무작위 단계에서 한 기기가 암호화를 켜고, 나머지는 다음 사이클 전에 암호로 푼다
+    Midway,
+}
 
 /// xorshift64* 난수. 외부 크레이트 없이 시드로 결정적인 순서를 만든다
 struct Rng(u64);
@@ -462,7 +482,7 @@ impl Sim {
 }
 
 /// 같은 원격에 붙은 기기 3대(A·B·C). A가 `pages`를 올리고 세 기기가 처음 맞춘다
-fn fleet(root: &Path, pages: &[Value]) -> Result<[Workspace; 3], String> {
+fn fleet(root: &Path, pages: &[Value], pass: Option<&str>) -> Result<[Workspace; 3], String> {
     let e = |e: crate::storage::StorageError| format!("{e:?}");
     let remote = root.join("remote");
     fs::create_dir_all(&remote).map_err(|e| e.to_string())?;
@@ -472,10 +492,10 @@ fn fleet(root: &Path, pages: &[Value]) -> Result<[Workspace; 3], String> {
         Workspace::open(dirs[1].clone()).map_err(e)?,
         Workspace::open(dirs[2].clone()).map_err(e)?,
     ];
-    let st = crate::sync::connect_with(&dirs[0], &remote, "A", None).map_err(e)?;
+    let st = crate::sync::connect_with_key(&dirs[0], &remote, "A", None, pass).map_err(e)?;
     let wsid = st.workspace_id.as_deref();
-    crate::sync::connect_with(&dirs[1], &remote, "B", wsid).map_err(e)?;
-    crate::sync::connect_with(&dirs[2], &remote, "C", wsid).map_err(e)?;
+    crate::sync::connect_with_key(&dirs[1], &remote, "B", wsid, pass).map_err(e)?;
+    crate::sync::connect_with_key(&dirs[2], &remote, "C", wsid, pass).map_err(e)?;
     for p in pages {
         ws[0].write_page(p).map_err(e)?;
     }
@@ -575,14 +595,91 @@ fn quiesce(ws: &[Workspace; 3], order: &[usize], sim: &mut Sim) -> Result<(), St
     Err(sim.fail(format!("{MAX_ROUNDS}라운드 안에 조용해지지 않음")))
 }
 
-fn run_seed(seed: u64) -> Result<(), String> {
+/// 원격 워크스페이스 폴더와 그 id (기기 한 대의 상태에서)
+fn remote_of(ws: &Workspace) -> Result<(PathBuf, String), String> {
+    let st = state::read(&ws.root)
+        .map_err(|e| format!("{e:?}"))?
+        .ok_or("연결 상태가 없어요")?;
+    let dir = remote::workspace_dir(Path::new(&st.remote_path), &st.workspace_id);
+    Ok((dir, st.workspace_id))
+}
+
+/// 원격 폴더의 모든 파일 (상대 경로 → 바이트)
+fn remote_files(dir: &Path) -> Result<BTreeMap<String, Vec<u8>>, String> {
+    fn walk(base: &Path, dir: &Path, out: &mut BTreeMap<String, Vec<u8>>) -> Result<(), String> {
+        for ent in fs::read_dir(dir).map_err(|e| e.to_string())?.flatten() {
+            let p = ent.path();
+            if p.is_dir() {
+                walk(base, &p, out)?;
+            } else {
+                let rel = p
+                    .strip_prefix(base)
+                    .map_err(|e| e.to_string())?
+                    .to_string_lossy()
+                    .into_owned();
+                out.insert(rel, fs::read(&p).map_err(|e| e.to_string())?);
+            }
+        }
+        Ok(())
+    }
+    let mut out = BTreeMap::new();
+    walk(dir, dir, &mut out)?;
+    Ok(out)
+}
+
+/// 키 없는 기기 흉내: 이 워크스페이스의 등록과 키체인 항목을 지운다
+fn lock_fleet(ws: &Workspace) -> Result<(), String> {
+    let (dir, id) = remote_of(ws)?;
+    crypt::clear(&dir);
+    crypt::test_keychain::forget(&id);
+    Ok(())
+}
+
+fn run_mode(seed: u64, mode: Mode, steps: usize) -> Result<(), String> {
     let tmp = tempfile::tempdir().map_err(|e| e.to_string())?;
     let seeds: Vec<Value> = (1..=3).map(|k| seed_page(&seed_id(k), k)).collect();
-    let ws = fleet(tmp.path(), &seeds)?;
+    let pass = (mode == Mode::Encrypted).then_some(PASS);
+    let ws = fleet(tmp.path(), &seeds, pass)?;
     let mut sim = Sim::new(seed, (1..=3).map(seed_id).collect());
-    for _ in 0..STEPS {
+    // 중간 전환: 켜는 단계·기기를 무작위로 고르고, 그 뒤 한 번 잠근다
+    let enable_at = (mode == Mode::Midway).then(|| sim.rng.below(steps));
+    let enabler = sim.rng.below(3);
+    let mut locked = false;
+    for step in 0..steps {
+        if enable_at == Some(step) {
+            sim.log
+                .push(format!("단계 {step}: 기기 {enabler} 암호화 켜기"));
+            let r = encryption_enable_root(&ws[enabler].root, PASS).map(|_| ());
+            sim.lift(r.map_err(|e| format!("{e:?}")))?;
+            lock_fleet(&ws[enabler]).map_err(|e| sim.fail(e))?;
+            locked = true;
+        }
         let d = sim.rng.below(3);
         if sim.rng.chance(35) {
+            if locked {
+                // 키 없이는 아무것도 쓰지 않고 멈춘다 (sync_key_required), 그다음 암호로 푼다
+                let (dir, _) = remote_of(&ws[d]).map_err(|e| sim.fail(e))?;
+                let before = remote_files(&dir).map_err(|e| sim.fail(e))?;
+                sim.log.push(format!("기기 {d}: 잠긴 상태에서 동기화"));
+                let r = cycle::run(&ws[d], 11, SUFFIX);
+                match r {
+                    Err(e) if e.code == "sync_key_required" => {}
+                    other => {
+                        return Err(sim.fail(format!("잠긴 기기가 멈추지 않음: {other:?}")));
+                    }
+                }
+                let after = remote_files(&dir).map_err(|e| sim.fail(e))?;
+                if before != after {
+                    return Err(sim.fail("키 없는 기기가 원격에 썼어요".into()));
+                }
+                sim.lift(
+                    unlock_root(&ws[d].root, PASS)
+                        .map(|_| ())
+                        .map_err(|e| format!("{e:?}")),
+                )?;
+                locked = false;
+                sim.log.push(format!("기기 {d}: 암호로 풀었어요"));
+            }
             sim.log.push(format!("기기 {d}: 동기화"));
             let r = cycle::run(&ws[d], 11, SUFFIX).map_err(|e| format!("{e:?}"));
             let r = sim.lift(r)?;
@@ -592,13 +689,37 @@ fn run_seed(seed: u64) -> Result<(), String> {
             sim.lift(r)?;
         }
     }
+    if locked {
+        // 잠긴 채 끝났으면 수렴 전에 한 기기가 푼다 (나머지는 다음 사이클에서 같은 키를 쓴다)
+        sim.lift(
+            unlock_root(&ws[0].root, PASS)
+                .map(|_| ())
+                .map_err(|e| format!("{e:?}")),
+        )?;
+    }
     quiesce(&ws, &[0, 1, 2], &mut sim)?;
     let hashes = assert_converged(&ws);
-    sim.lift(hashes).map(|_| ())
+    sim.lift(hashes)?;
+    if mode != Mode::Plain {
+        // 변환이 끝났다: 남은 수는 0이고, sync.json을 뺀 모든 원격 파일이 암호문이다
+        let (dir, _) = remote_of(&ws[0]).map_err(|e| sim.fail(e))?;
+        let (_, left) = convert::status_of(&dir)
+            .map_err(|e| sim.fail(format!("{e:?}")))?
+            .ok_or_else(|| sim.fail("암호화 표시가 없어요".into()))?;
+        if left != 0 {
+            return Err(sim.fail(format!("변환이 남았어요: {left}")));
+        }
+        for (rel, bytes) in remote_files(&dir).map_err(|e| sim.fail(e))? {
+            if rel != "sync.json" && !crypt::is_encrypted(&bytes) {
+                return Err(sim.fail(format!("평문이 남았어요: {rel}")));
+            }
+        }
+    }
+    Ok(())
 }
 
-#[test]
-fn random_edits_and_syncs_converge() {
+/// 시드 여럿을 스레드로 나눠 돈다. `CONVERGE_SEEDS`가 있으면 그 수만큼
+fn run_many(mode: Mode, default_seeds: u64, steps: usize) {
     // 시드마다 임시 폴더가 따로라 스레드로 나눠 돌린다 (디버그 빌드 시간 절약)
     let threads = std::thread::available_parallelism()
         .map_or(4, usize::from)
@@ -606,7 +727,7 @@ fn random_edits_and_syncs_converge() {
     let n = std::env::var("CONVERGE_SEEDS")
         .ok()
         .and_then(|v| v.parse().ok())
-        .unwrap_or(SEEDS);
+        .unwrap_or(default_seeds);
     let seeds: Vec<u64> = (1..=n).collect();
     let failures: Vec<(u64, String)> = std::thread::scope(|sc| {
         let hs: Vec<_> = seeds
@@ -615,7 +736,7 @@ fn random_edits_and_syncs_converge() {
                 sc.spawn(move || {
                     chunk
                         .iter()
-                        .filter_map(|&seed| run_seed(seed).err().map(|m| (seed, m)))
+                        .filter_map(|&seed| run_mode(seed, mode, steps).err().map(|m| (seed, m)))
                         .collect::<Vec<_>>()
                 })
             })
@@ -624,10 +745,25 @@ fn random_edits_and_syncs_converge() {
     });
     if let Some((seed, msg)) = failures.iter().min_by_key(|(s, _)| *s) {
         panic!(
-            "수렴 실패 (seed {seed}, steps {STEPS}, 실패 {}개):\n{msg}",
+            "수렴 실패 ({mode:?}, seed {seed}, steps {steps}, 실패 {}개):\n{msg}",
             failures.len()
         );
     }
+}
+
+#[test]
+fn random_edits_and_syncs_converge() {
+    run_many(Mode::Plain, SEEDS, STEPS);
+}
+
+#[test]
+fn random_edits_and_syncs_converge_when_encrypted() {
+    run_many(Mode::Encrypted, ENC_SEEDS, ENC_STEPS);
+}
+
+#[test]
+fn random_edits_and_syncs_converge_when_encryption_enabled_midway() {
+    run_many(Mode::Midway, ENC_SEEDS, ENC_STEPS);
 }
 
 /// 같은 편집을 기기 접는 순서만 바꿔 접는다. 충돌 사본의 id는 무작위라서
@@ -635,7 +771,7 @@ fn random_edits_and_syncs_converge() {
 fn fold_with_order(order: &[usize], seed: u64) -> Result<BTreeMap<String, String>, String> {
     let tmp = tempfile::tempdir().map_err(|e| e.to_string())?;
     let seeds: Vec<Value> = (1..=3).map(|k| seed_page(&seed_id(k), k)).collect();
-    let ws = fleet(tmp.path(), &seeds)?;
+    let ws = fleet(tmp.path(), &seeds, None)?;
     let ids: Vec<String> = (1..=3).map(seed_id).collect();
     let mut sim = Sim::new(0, ids.clone());
     // 세 기기가 같은 기준에서 따로 고친다 (기기마다 고정 시드)
