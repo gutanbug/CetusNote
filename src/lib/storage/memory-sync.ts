@@ -91,6 +91,7 @@ export function createMemorySync(options: MemorySyncOptions = {}) {
     deviceName: string;
     initialized: boolean;
     lastSyncAt?: string | null;
+    editing?: { pageId: string; at: string } | null;
   } | null = null;
   /** 경로 → 그 원격 폴더의 워크스페이스들 */
   const remotes = new Map<string, MemWorkspace[]>();
@@ -127,6 +128,8 @@ export function createMemorySync(options: MemorySyncOptions = {}) {
         name: deviceId === local!.deviceId ? local!.deviceName : d.name,
         lastSeenAt: d.lastSeenAt,
         current: deviceId === local!.deviceId,
+        editing: deviceId === local!.deviceId ? (local!.editing?.pageId ?? null) : null,
+        editingAt: deviceId === local!.deviceId ? (local!.editing?.at ?? null) : null,
       }))
       .sort((a, b) => Number(b.current) - Number(a.current));
   };
@@ -141,6 +144,7 @@ export function createMemorySync(options: MemorySyncOptions = {}) {
     devices: devicesOf(),
     initialized: local?.initialized ?? false,
     lastSyncAt: local?.lastSyncAt ?? null,
+    blocked: [],
   });
 
   const requireName = (name: string) => {
@@ -259,6 +263,10 @@ export function createMemorySync(options: MemorySyncOptions = {}) {
       local = { ...current, deviceName: name };
       localWorkspace()?.devices.set(current.deviceId, { name, lastSeenAt: null });
       return status();
+    },
+    async syncSetEditing(pageId: string | null): Promise<void> {
+      if (!local?.initialized) return;
+      local.editing = pageId ? { pageId, at: new Date().toISOString() } : null;
     },
     async syncDisconnect(): Promise<SyncStatus> {
       local = null;

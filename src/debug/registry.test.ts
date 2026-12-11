@@ -33,7 +33,7 @@ function readInventory() {
       header = cells;
       continue;
     }
-    if (!/^(UI|OV|SH|ED|PG|CL)-/.test(cells[0])) continue;
+    if (!/^(UI|OV|SH|ED|PG|CL|SY)-/.test(cells[0])) continue;
     const progress = cells[header.indexOf("진행")];
     rows.set(cells[0], STATUS[progress ?? ""] ?? "planned");
   }

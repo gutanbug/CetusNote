@@ -7,6 +7,7 @@ import { Backlinks, type BacklinkItem } from "@/components/page/backlinks";
 import { EmptyStart } from "@/components/page/empty-start";
 import { PageHeader } from "@/components/page/page-header";
 import { TemplateBar } from "@/components/page/template-bar";
+import { SyncNotice } from "./sync-notice";
 import { TEMPLATE_CATEGORIES } from "@/features/templates";
 import { Properties } from "@/components/page/properties";
 import { Breadcrumb } from "@/components/shell/breadcrumb";
@@ -285,6 +286,7 @@ export function PageView({ page }: { page: Page }) {
           }}
         />
       ) : null}
+      <SyncNotice pageId={page.id} />
       <MoveDialog pageId={moving ? page.id : null} onOpenChange={setMoving} />
       <div className="relative min-h-0">
         {find && findEditor ? (

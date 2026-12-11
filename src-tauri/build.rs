@@ -98,6 +98,7 @@ const COMMANDS: &[&str] = &[
     "sync_first_plan",
     "sync_first_run",
     "sync_now",
+    "sync_set_editing",
 ];
 
 fn main() {

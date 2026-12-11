@@ -495,6 +495,11 @@ export interface Storage {
   syncRenameDevice(name: string): Promise<SyncStatus>;
   /** 연결을 끊는다. 로컬 상태 파일만 지운다 — 원격과 페이지는 그대로 */
   syncDisconnect(): Promise<SyncStatus>;
+  /**
+   * 편집 중 힌트 (SYNC-05, §6.3): 이 기기 파일에 `{ pageId, at }`을 적거나(페이지 id) 지운다(null).
+   * 연결하지 않았거나 처음 맞추기 전이면 아무것도 하지 않는다. 원격에 닿지 않으면 sync_unreachable
+   */
+  syncSetEditing(pageId: string | null): Promise<void>;
 }
 
 // ---- 폴더 동기화 (SYNC-01, docs/product/sync.md §9 · §10, ADR-035)
@@ -507,6 +512,10 @@ export interface SyncDevice {
   lastSeenAt: string | null;
   /** 이 기기 */
   current: boolean;
+  /** 이 기기가 편집 중인 페이지 id (§6.3). 없으면 null. 이 기기 것이라도 그대로 준다 */
+  editing: string | null;
+  /** 편집 중 힌트를 적은 시각(ISO). 없으면 null */
+  editingAt: string | null;
 }
 
 export interface SyncStatus {
@@ -525,6 +534,8 @@ export interface SyncStatus {
   initialized: boolean;
   /** 마지막으로 동기화를 끝낸 시각(ISO). 아직 없으면 null (SYNC-03) */
   lastSyncAt: string | null;
+  /** 보류(§6.5)된 페이지 id. 이 앱보다 새 스키마 rev가 있어 받지도 올리지도 않은 페이지. 연결하지 않았으면 [] (SYNC-05) */
+  blocked: string[];
 }
 
 /** 원격 폴더 안에 있는 워크스페이스 하나 (SYNC-02 검사 결과) */

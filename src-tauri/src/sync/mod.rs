@@ -11,9 +11,10 @@ pub mod state;
 use crate::commands::{self, AppState};
 use crate::i18n::{self, Text};
 use crate::mcp::tools::now_iso;
-use crate::storage::{Result, StorageError};
+use crate::storage::{Result, StorageError, is_valid_id};
 use remote::{Problem, SyncDevice, SyncRemoteWorkspace};
 use serde::Serialize;
+use serde_json::json;
 use state::LocalState;
 use std::path::Path;
 use tauri::{AppHandle, Manager, State};
@@ -35,6 +36,8 @@ pub struct SyncStatus {
     /// 마지막으로 동기화를 끝낸 시각 (SYNC-03)
     pub last_sync_at: Option<String>,
     pub devices: Vec<SyncDevice>,
+    /// 보류 중인 페이지 id (§6.5): 이 앱보다 새 스키마 rev가 있어 받지도 올리지도 않은 페이지. 연결하지 않았으면 []
+    pub blocked: Vec<String>,
 }
 
 /// 고른 폴더 검사 결과 (SyncProbe)
@@ -67,6 +70,7 @@ fn disconnected_status() -> SyncStatus {
         initialized: false,
         last_sync_at: None,
         devices: Vec::new(),
+        blocked: Vec::new(),
     }
 }
 
@@ -83,6 +87,10 @@ pub fn status(root: &Path) -> Result<SyncStatus> {
     } else {
         Vec::new()
     };
+    // 기준 파일을 읽지 못해도 상태 화면은 열려야 한다 — 보류 목록만 비운다
+    let blocked = pages::LocalPages::load(root)
+        .map(|p| p.blocked_ids())
+        .unwrap_or_default();
     Ok(SyncStatus {
         connected: true,
         remote_path: Some(st.remote_path),
@@ -93,6 +101,7 @@ pub fn status(root: &Path) -> Result<SyncStatus> {
         initialized: st.initialized,
         last_sync_at: st.last_sync_at,
         devices,
+        blocked,
     })
 }
 
@@ -150,6 +159,34 @@ pub fn connect_with(
     status(root)
 }
 
+/// 편집 중 힌트를 적거나(`Some(페이지 id)`) 지운다(`None`) (§6.3). 연결하지 않았거나 처음 맞추기 전이면 아무것도 하지 않는다.
+pub fn set_editing(root: &Path, page_id: Option<&str>) -> Result<()> {
+    let Some(st) = state::read(root)? else {
+        return Ok(());
+    };
+    if !st.initialized {
+        return Ok(());
+    }
+    let editing = match page_id {
+        Some(id) if !is_valid_id(id) => {
+            return Err(StorageError::new(
+                "invalid_id",
+                "페이지 id가 올바르지 않아요",
+            ));
+        }
+        Some(id) => Some(json!({ "pageId": id, "at": now_iso() })),
+        None => None,
+    };
+    let ws_dir = remote::workspace_dir(Path::new(&st.remote_path), &st.workspace_id);
+    if !remote::is_readable_dir(&ws_dir) {
+        return Err(StorageError::new(
+            "sync_unreachable",
+            "원격 폴더에 연결할 수 없어요",
+        ));
+    }
+    remote::set_editing(&ws_dir, &st.device_id, &st.device_name, editing)
+}
+
 /// 이 기기 이름을 바꾼다. 원격 기기 파일을 먼저 고치고, 성공하면 로컬 상태를 고친다
 pub fn rename_device(root: &Path, name: &str) -> Result<SyncStatus> {
     let name = remote::validate_device_name(name)?;
@@ -187,6 +224,13 @@ fn probe_at(path: &Path, workspace: &Path) -> SyncProbe {
 #[tauri::command]
 pub fn sync_status(state: State<AppState>) -> Result<SyncStatus> {
     commands::with_workspace(&state, |ws| status(&ws.root))
+}
+
+/// 편집 중 힌트를 적거나 지운다 (SYNC-05, §6.3). 원격 파일을 쓰므로 블로킹 스레드에서 돈다
+#[tauri::command]
+pub async fn sync_set_editing(state: State<'_, AppState>, page_id: Option<String>) -> Result<()> {
+    let ws = commands::with_workspace(&state, |ws| Ok(ws.clone()))?;
+    blocking(move || set_editing(&ws.root, page_id.as_deref())).await
 }
 
 /// 원격 폴더 고르기 (네이티브 대화상자). 취소하면 None
@@ -367,6 +411,117 @@ mod tests {
             rename_device(&root, "a\tb").unwrap_err().code,
             "sync_bad_name"
         );
+    }
+
+    const PAGE: &str = "01JD0000000000000000000000";
+    const OTHER: &str = "01JE0000000000000000000001";
+
+    fn set_initialized(root: &Path) {
+        let mut st = state::read(root).unwrap().unwrap();
+        st.initialized = true;
+        state::write(root, &st).unwrap();
+    }
+
+    fn own_device_file(root: &Path, remote: &Path) -> Value {
+        let st = state::read(root).unwrap().unwrap();
+        let dir = remote.join("CetusNote-sync").join(&st.workspace_id);
+        let bytes = fs::read(dir.join("devices").join(format!("{}.json", st.device_id))).unwrap();
+        serde_json::from_slice(&bytes).unwrap()
+    }
+
+    #[test]
+    fn set_editing_writes_and_clears_own_hint() {
+        let (_tmp, root, remote) = setup();
+        connect(&root, &remote, "맥북").unwrap();
+        set_initialized(&root);
+
+        set_editing(&root, Some(PAGE)).unwrap();
+        let raw = own_device_file(&root, &remote);
+        assert_eq!(raw["editing"]["pageId"], PAGE);
+        assert!(raw["editing"]["at"].as_str().is_some());
+        // 기기 파일의 다른 값은 그대로 둔다
+        assert_eq!(raw["lastSeq"], 0);
+        assert_eq!(raw["name"], "맥북");
+
+        set_editing(&root, None).unwrap();
+        assert!(own_device_file(&root, &remote)["editing"].is_null());
+    }
+
+    #[test]
+    fn set_editing_is_quiet_before_connect_or_initialize() {
+        let (_tmp, root, remote) = setup();
+        set_editing(&root, Some(PAGE)).unwrap();
+        assert!(!root.join(".sync/state.json").exists());
+
+        connect(&root, &remote, "맥북").unwrap();
+        set_editing(&root, Some(PAGE)).unwrap();
+        assert!(own_device_file(&root, &remote)["editing"].is_null());
+    }
+
+    #[test]
+    fn set_editing_rejects_bad_id_and_unreachable_remote() {
+        let (_tmp, root, remote) = setup();
+        connect(&root, &remote, "맥북").unwrap();
+        set_initialized(&root);
+        assert_eq!(
+            set_editing(&root, Some("../escape")).unwrap_err().code,
+            "invalid_id"
+        );
+        fs::remove_dir_all(remote.join("CetusNote-sync")).unwrap();
+        assert_eq!(
+            set_editing(&root, Some(PAGE)).unwrap_err().code,
+            "sync_unreachable"
+        );
+    }
+
+    #[test]
+    fn status_reads_other_devices_hint_and_held_pages() {
+        let (_tmp, root, remote) = setup();
+        let st = connect(&root, &remote, "맥북").unwrap();
+        set_initialized(&root);
+        let ws_dir = remote.join("CetusNote-sync").join(st.workspace_id.unwrap());
+        let write_dev = |id: &str, name: &str, editing: Value| {
+            let v = serde_json::json!({
+                "format": "1.0", "deviceId": id, "name": name,
+                "lastSeq": 0, "clock": 0, "editing": editing, "lastSeenAt": null
+            });
+            fs::write(
+                ws_dir.join("devices").join(format!("{id}.json")),
+                serde_json::to_vec(&v).unwrap(),
+            )
+            .unwrap();
+        };
+        write_dev(
+            OTHER,
+            "맥미니",
+            serde_json::json!({ "pageId": PAGE, "at": "2026-12-11T01:00:00.000Z" }),
+        );
+        // 모양이 틀린 힌트는 없는 것으로 보고, 기기 목록은 그대로 둔다
+        let bad = "01JF0000000000000000000002";
+        write_dev(
+            bad,
+            "아이패드",
+            serde_json::json!({ "pageId": "../x", "at": 3 }),
+        );
+
+        let s = status(&root).unwrap();
+        let other = s.devices.iter().find(|d| d.device_id == OTHER).unwrap();
+        assert_eq!(other.editing.as_deref(), Some(PAGE));
+        assert_eq!(
+            other.editing_at.as_deref(),
+            Some("2026-12-11T01:00:00.000Z")
+        );
+        let broken = s.devices.iter().find(|d| d.device_id == bad).unwrap();
+        assert_eq!(broken.editing, None);
+        assert!(s.blocked.is_empty());
+
+        let mut pages = pages::LocalPages::load(&root).unwrap();
+        pages
+            .set_blocked(PAGE, &["01JZ0000000000000000000000-abc123".to_owned()])
+            .unwrap();
+        pages.save().unwrap();
+        assert_eq!(status(&root).unwrap().blocked, vec![PAGE.to_owned()]);
+        assert!(disconnected_status().blocked.is_empty());
     }
 
     #[test]

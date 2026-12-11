@@ -203,6 +203,16 @@ export const page: Messages["page"] = {
     tagline: "A note app that connects scattered thoughts like constellations",
     opening: "Opening Cetus Note. Press any key to skip.",
   },
+  syncBanner: {
+    label: "Sync notice",
+    otherDevice: "another device",
+    recentEdit: (device) => `Edited recently on ${device}`,
+    held: "Edited with a newer app on another device · Update to sync",
+    heldAction: "Check for updates",
+    conflict: "This page's content has diverged from another device",
+    conflictAction: "Resolve",
+    dismiss: "Dismiss notice",
+  },
   templateBar: {
     edit: "Edit template",
     editing: "Editing template",

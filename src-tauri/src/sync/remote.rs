@@ -74,6 +74,9 @@ pub struct SyncDevice {
     pub name: String,
     pub last_seen_at: Option<String>,
     pub current: bool,
+    /// 편집 중 힌트 (§6.3): 이 기기가 지금 편집 중인 페이지 id와 그 시각. 없으면 null
+    pub editing: Option<String>,
+    pub editing_at: Option<String>,
 }
 
 fn too_large() -> StorageError {
@@ -562,6 +565,36 @@ pub fn rename_device(ws_dir: &Path, device_id: &str, name: &str) -> Result<()> {
     storage::write_json(&path, &value)
 }
 
+/// 자기 기기 파일의 편집 중 힌트만 고친다 (§6.3). `None`이면 지운다.
+/// 파일이 없으면 지우는 것은 할 일이 없고, 적는 것은 기본 기기 파일을 만든다. 깨졌으면 건드리지 않고 거절한다
+pub fn set_editing(
+    ws_dir: &Path,
+    device_id: &str,
+    name: &str,
+    editing: Option<Value>,
+) -> Result<()> {
+    let path = device_path(ws_dir, device_id)?;
+    let value = match read_remote_json(&path, SMALL_JSON_CAP)? {
+        Some(mut v) => {
+            let obj = v
+                .as_object_mut()
+                .ok_or_else(|| Problem::BadRemote.error())?;
+            if obj.get("deviceId").and_then(Value::as_str) != Some(device_id) {
+                return Err(Problem::BadRemote.error());
+            }
+            obj.insert("editing".to_owned(), editing.unwrap_or(Value::Null));
+            v
+        }
+        None if editing.is_none() => return Ok(()),
+        None => {
+            let mut v = device_file(device_id, name, 0, 0, Some(&now_iso()));
+            v["editing"] = editing.unwrap_or(Value::Null);
+            v
+        }
+    };
+    storage::write_json(&path, &value)
+}
+
 /// 기기 파일 하나를 읽는다. 이름·형식·id가 맞지 않으면 오류
 fn read_device(path: &Path, id: &str) -> Result<SyncDevice> {
     let bad = || Problem::BadRemote.error();
@@ -574,6 +607,15 @@ fn read_device(path: &Path, id: &str) -> Result<SyncDevice> {
         return Err(bad());
     }
     let name = validate_device_name(v.get("name").and_then(Value::as_str).ok_or_else(bad)?)?;
+    // editing은 선택 항목이다. 없거나 모양이 틀리면 힌트만 없는 것으로 본다 (기기 목록은 그대로)
+    let hint = v.get("editing").and_then(|e| {
+        let page = e
+            .get("pageId")
+            .and_then(Value::as_str)
+            .filter(|p| is_valid_id(p))?;
+        let at = e.get("at").and_then(Value::as_str)?;
+        Some((page.to_owned(), at.to_owned()))
+    });
     Ok(SyncDevice {
         device_id: id.to_owned(),
         name,
@@ -582,6 +624,8 @@ fn read_device(path: &Path, id: &str) -> Result<SyncDevice> {
             .and_then(Value::as_str)
             .map(str::to_owned),
         current: false,
+        editing: hint.as_ref().map(|(p, _)| p.clone()),
+        editing_at: hint.map(|(_, at)| at),
     })
 }
 

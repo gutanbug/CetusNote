@@ -4,6 +4,8 @@ import { msg } from "@/lib/i18n";
 import { pagesStore } from "@/features/pages";
 import { getStorage } from "@/lib/storage/default";
 import { APPLY_FAILED, createSyncStore } from "./sync-store";
+import { createEditingHint } from "./editing-hint";
+import { findPageHint } from "./page-hint";
 import type { SyncState, SyncWrites } from "./sync-store";
 
 export {
@@ -14,6 +16,8 @@ export {
   type SyncWrites,
 } from "./sync-store";
 export { createAutoSync, type AutoSync, type AutoReason } from "./auto";
+export { createEditingHint, type EditingHint } from "./editing-hint";
+export { syncIndicator, type SyncIndicator, type SyncIndicatorState } from "./indicator";
 
 /** 앱 단위 동기화 스토어. 설정 › 동기화 탭이 읽는다. 처음 맞추기·지금 동기화는 저장 → 실행 → 바깥 변경 반영 순서로 한다 */
 export const syncStore = createSyncStore(getStorage(), {
@@ -32,6 +36,29 @@ async function applySyncWrites(result: SyncWrites): Promise<void> {
     ? await getStorage().readPages(result.written)
     : { pages: [], errors: [] };
   pagesStore.getState().applyExternal({ pages: read.pages, removed: result.removed, base });
+}
+
+/**
+ * 편집 중 힌트 쓰기 (SYNC-05 §6.3). 연결·처음 맞추기 뒤에만 불러야 한다. 아니면 Rust가 조용히 무시한다
+ */
+export const editingHint = createEditingHint({
+  send: (pageId) => getStorage().syncSetEditing(pageId),
+  now: () => Date.now(),
+  setTimer: (fn, ms) => setTimeout(fn, ms),
+  clearTimer: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
+});
+
+/**
+ * 이 페이지를 다른 기기가 최근 3분 안에 편집했는지 (SYNC-05 §6.3). 페이지를 열 때 부른다.
+ * 저장소에 이미 읽어 둔 기기 목록만 보므로 파일을 읽지 않는다. 오류는 삼키고 null을 준다.
+ * 목록은 동기화 상태를 다시 읽을 때 갱신된다.
+ */
+export function pageHint(pageId: string): { deviceName: string } | null {
+  try {
+    return findPageHint(syncStore.getState().status, pageId, Date.now());
+  } catch {
+    return null;
+  }
 }
 
 export function useSync<T>(selector: (s: SyncState) => T): T {

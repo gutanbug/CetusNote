@@ -23,6 +23,14 @@ export const shell = {
     error: "저장하지 못했어요",
     retry: "다시 시도",
   },
+  syncStatus: {
+    synced: "동기화됨",
+    syncing: "맞추는 중…",
+    offline: "동기화 폴더에 연결할 수 없어요",
+    conflict: (n: number) => `충돌 ${n}`,
+    held: (n: number) => `보류 ${n}`,
+    error: "동기화 오류",
+  },
   sidebar: { label: "사이드바", trash: "휴지통" },
   tag: {
     pageCount: (n: number) => `페이지 ${n}개`,

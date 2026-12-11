@@ -25,6 +25,14 @@ export const shell: Messages["shell"] = {
     error: "Couldn't save",
     retry: "Retry",
   },
+  syncStatus: {
+    synced: "Synced",
+    syncing: "Syncing…",
+    offline: "Can't reach the sync folder",
+    conflict: (n) => `${n} ${n === 1 ? "conflict" : "conflicts"}`,
+    held: (n) => `${n} held`,
+    error: "Sync error",
+  },
   sidebar: { label: "Sidebar", trash: "Trash" },
   tag: {
     pageCount: (n) => `${n} ${n === 1 ? "page" : "pages"}`,

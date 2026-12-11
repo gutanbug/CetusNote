@@ -1,4 +1,6 @@
 import { PageIcon } from "@/components/ui/page-icon";
+import { SyncStatus } from "@/components/shell/sync-status";
+import { syncIndicator, useSync } from "@/features/sync";
 import { RemindersSidebarItem } from "./reminders-view";
 import { TrashPopover, type TrashItem } from "@/components/page/trash-popover";
 import { PageTree, type PageNode } from "@/components/shell/page-tree";
@@ -106,9 +108,25 @@ const treeOpen = (id: string, o?: { newTab: boolean }) =>
 /**
  * 저장 상태만 따로 구독한다 — 저장 상태가 바뀌어도(본문 입력마다) 사이드바 전체를 다시 그리지 않는다 (SYS-10)
  */
-function SaveAwareFooter(props: Omit<SidebarFooterProps, "saveState">) {
+function SaveAwareFooter(props: Omit<SidebarFooterProps, "saveState" | "status">) {
   const saveState = usePages((s) => s.saveState);
-  return <SidebarFooter {...props} saveState={saveState} />;
+  return <SidebarFooter {...props} saveState={saveState} status={<SyncAwareStatus />} />;
+}
+
+/** 동기화 상태 (SYNC-05). 연결·처음 맞추기 전에는 그리지 않는다. 누르면 설정 › 동기화 */
+function SyncAwareStatus() {
+  const status = useSync((s) => s.status);
+  const syncing = useSync((s) => s.syncing);
+  const errorCode = useSync((s) => s.errorCode);
+  const indicator = syncIndicator({ status, syncing, errorCode });
+  if (!indicator) return null;
+  return (
+    <SyncStatus
+      state={indicator.state}
+      count={indicator.count}
+      onClick={() => useMainUi.getState().openSettings("sync")}
+    />
+  );
 }
 
 /**

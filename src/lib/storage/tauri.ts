@@ -237,6 +237,7 @@ export function createTauriStorage(): Storage {
     syncNow: (args) => call<SyncNowResult>("sync_now", { ...args }),
     syncRenameDevice: (name) => call<SyncStatus>("sync_rename_device", { name }),
     syncDisconnect: () => call<SyncStatus>("sync_disconnect"),
+    syncSetEditing: (pageId) => call<void>("sync_set_editing", { pageId }),
   };
 }
 

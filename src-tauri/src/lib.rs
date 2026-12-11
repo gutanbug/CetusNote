@@ -132,6 +132,7 @@ pub fn run() {
             sync::sync_first_plan,
             sync::sync_first_run,
             sync::sync_now,
+            sync::sync_set_editing,
             links::link_fetch,
             links::link_search,
             links::link_read,

@@ -1,0 +1,22 @@
+import type { Meta, StoryObj } from "@storybook/react-vite";
+import { fn } from "storybook/test";
+import { SyncBanner } from "./sync-banner";
+
+/** 페이지 상단 동기화 안내 — 최근 편집 · 보류 · 충돌 (SY-ConflictBanner) */
+const meta = {
+  title: "L5 페이지/SY-ConflictBanner",
+  component: SyncBanner,
+  args: { kind: "recent-edit", deviceName: "MacBook Air", onDismiss: fn() },
+  decorators: [(Story) => <div className="w-160 bg-app">{Story()}</div>],
+} satisfies Meta<typeof SyncBanner>;
+export default meta;
+type Story = StoryObj<typeof meta>;
+
+export const RecentEdit: Story = {};
+export const RecentEditWithoutDismiss: Story = { args: { onDismiss: undefined } };
+export const Held: Story = {
+  args: { kind: "held", deviceName: undefined, onDismiss: undefined, onAction: fn() },
+};
+export const Conflict: Story = {
+  args: { kind: "conflict", deviceName: undefined, onDismiss: undefined, onAction: fn() },
+};

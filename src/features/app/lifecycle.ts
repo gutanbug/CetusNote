@@ -6,7 +6,7 @@ import { onKeptExternal, onLocalEdit, pagesStore } from "@/features/pages";
 import { sessionStore } from "@/features/session";
 import { workspaceStore } from "@/features/workspace";
 import { runAutoBackup, runQuitBackup } from "@/features/backup";
-import { createAutoSync, runAutoSync, syncReady, syncStore } from "@/features/sync";
+import { createAutoSync, editingHint, runAutoSync, syncReady, syncStore } from "@/features/sync";
 import { AUTO_POLL_MS } from "@/features/sync/auto";
 import { getStorage, isTauri } from "@/lib/storage/default";
 import {
@@ -175,11 +175,16 @@ export function useAutoSync() {
     const offPages = onLocalEdit(() => {
       const sync = syncStore.getState();
       if (!sync.syncing && !sync.loading) autoSync.noteEdit();
+      // 편집 중 힌트 (SYNC-05 §6.3): 활성 페이지를 적는다. 연결 전이면 건너뛴다
+      const page = sessionStore.getState().activeId;
+      if (page && syncReady()) editingHint.noteEdit(page);
     });
     let active = sessionStore.getState().activeId;
     const offSession = sessionStore.subscribe((s) => {
       if (s.activeId === active) return;
       active = s.activeId;
+      // 떠난 페이지의 편집 중 힌트는 지운다 (SYNC-05)
+      void editingHint.clear();
       // 떠난 페이지의 남은 편집을 올리고(받기도 함께), 이미 했으면 연 페이지를 위해 받는다
       void autoSync.noteLeave().then(() => autoSync.noteOpen());
     });
@@ -322,7 +327,7 @@ export function useSaveOnClose() {
     };
     /** 종료 전 백업(DATA-05)과 남은 동기화 올리기(SYNC-04)를 함께 — 둘 다 같은 5초 상한 안에서, 넘으면 다음 실행 때 */
     const beforeQuit = () =>
-      Promise.all([backupOnQuit().catch(() => null), autoSync.flushForQuit()]);
+      Promise.all([backupOnQuit().catch(() => null), autoSync.flushForQuit(), editingHint.clear()]);
     let disposed = false;
     const unlistens: Array<() => void> = [];
     const keep = (p: Promise<() => void>) =>

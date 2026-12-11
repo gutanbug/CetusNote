@@ -12,16 +12,19 @@ type SidebarFooterProps = {
   onRetrySave?: () => void;
   /** 휴지통 위에 더할 항목 (빠른 메모 등, P1) */
   children?: React.ReactNode;
+  /** 저장 상태 아래에 붙는 상태 (동기화 SY-SyncStatus, SYNC-05). 없으면 그리지 않는다 */
+  status?: React.ReactNode;
   className?: string;
 };
 
-/** SH-SidebarFooter — 아래 고정: 휴지통 + 저장 상태 (프로토타입 `.sidebar-foot`). */
+/** SH-SidebarFooter — 아래 고정: 휴지통 + 저장 상태 (+ 동기화 상태) (프로토타입 `.sidebar-foot`). */
 function SidebarFooter({
   trashCount,
   onOpenTrash,
   saveState,
   onRetrySave,
   children,
+  status,
   className,
 }: SidebarFooterProps) {
   const m = useMessages();
@@ -39,6 +42,7 @@ function SidebarFooter({
         onClick={onOpenTrash}
       />
       <SaveStatus state={saveState} onRetry={onRetrySave} />
+      {status}
     </div>
   );
 }
