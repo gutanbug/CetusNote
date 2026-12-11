@@ -237,6 +237,7 @@ export const page = {
     later: "나중에",
     viewMerged: "합친 결과",
     viewCompare: "나란히 비교",
+    viewLabel: "보기 방식",
     side: (label: string, device: string, at: string) => `${label} · ${device} · ${at}`,
     sideUnknown: "시간 모름",
     fieldsTitle: "속성",

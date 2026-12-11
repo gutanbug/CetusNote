@@ -17,6 +17,7 @@ import {
 } from "@/components/editor/sync-conflict-card";
 import { NoteEditor } from "@/components/editor/note-editor";
 import { Button } from "@/components/ui/button";
+import { Kbd } from "@/components/ui/kbd";
 import { toast } from "@/components/ui/toast";
 import { conflictStore, alignBlocks, syncErrorText } from "@/features/sync";
 import {
@@ -477,6 +478,7 @@ export function ConflictResolve({ pageId }: { pageId: string }) {
               onClick={() => void onSave()}
             >
               {t.save}
+              <Kbd keys={["⌘", "↵"]} className="ml-1" />
             </Button>
           </div>
         </div>
@@ -486,7 +488,7 @@ export function ConflictResolve({ pageId }: { pageId: string }) {
           {sideText(m.page.conflictCard.theirs, session.theirsSide)}
         </p>
         {!pageConflict ? (
-          <div className="flex items-center gap-1" role="group">
+          <div className="flex items-center gap-1" role="group" aria-label={t.viewLabel}>
             <Button
               variant={view === "merged" ? "secondary" : "ghost"}
               size="sm"

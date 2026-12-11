@@ -241,6 +241,7 @@ export const page: Messages["page"] = {
     later: "Later",
     viewMerged: "Merged",
     viewCompare: "Side by side",
+    viewLabel: "View",
     side: (label: string, device: string, at: string) => `${label} · ${device} · ${at}`,
     sideUnknown: "time unknown",
     fieldsTitle: "Properties",

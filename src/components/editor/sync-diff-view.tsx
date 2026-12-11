@@ -116,15 +116,16 @@ function DiffView({ rows, oursLabel, theirsLabel, className }: DiffViewProps) {
                   className="align-top"
                 >
                   <td className="border-r border-b border-line px-3 py-2">
+                    {/* 충돌 표시는 이 기기 칸이 비어 있어도(원격에만 있는 블록) 보인다 */}
+                    {row.conflict ? (
+                      <span
+                        aria-hidden
+                        className="mr-2 inline-block size-1.5 rounded-pill bg-yellow-fg align-middle"
+                      />
+                    ) : null}
+                    {row.conflict ? <span className="sr-only">{copy.conflict}. </span> : null}
                     {row.ours ? (
                       <>
-                        {row.conflict ? (
-                          <span
-                            aria-hidden
-                            className="mr-2 inline-block size-1.5 rounded-pill bg-yellow-fg align-middle"
-                          />
-                        ) : null}
-                        {row.conflict ? <span className="sr-only">{copy.conflict}. </span> : null}
                         {statusText ? <span className="sr-only">{statusText}. </span> : null}
                         {renderCell(row.ours)}
                       </>
