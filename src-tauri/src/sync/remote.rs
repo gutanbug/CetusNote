@@ -9,6 +9,7 @@ use flate2::{Compression, read::GzDecoder, write::GzEncoder};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
+use std::collections::BTreeSet;
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
@@ -541,9 +542,77 @@ fn device_path(ws_dir: &Path, device_id: &str) -> Result<PathBuf> {
     Ok(ws_dir.join("devices").join(format!("{device_id}.json")))
 }
 
-/// 자기 기기 파일을 새로 쓴다 (원자적 쓰기). 이 기기만 쓴다
+/// 자기 기기 파일을 새로 쓴다 (원자적 쓰기). 이 기기만 쓴다.
+/// 새 값에 `removed`가 없으면 파일에 있던 제거 기록(SYNC-08)을 이어 쓴다
 pub fn write_device(ws_dir: &Path, device_id: &str, value: &Value) -> Result<()> {
-    storage::write_json(&device_path(ws_dir, device_id)?, value)
+    let path = device_path(ws_dir, device_id)?;
+    let mut value = value.clone();
+    if value.get("removed").is_none()
+        && let Some(prev) = read_remote_json(&path, SMALL_JSON_CAP).ok().flatten()
+        && let (Some(removed), Some(obj)) = (prev.get("removed").cloned(), value.as_object_mut())
+    {
+        obj.insert("removed".to_owned(), removed);
+    }
+    storage::write_json(&path, &value)
+}
+
+/// 모든 기기 파일의 `removed` 합집합 (제거된 기기 id 목록). 잘못된 항목은 버린다
+pub fn removed_ids(ws_dir: &Path) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    let Ok(entries) = fs::read_dir(ws_dir.join("devices")) else {
+        return out;
+    };
+    for e in entries.flatten() {
+        let Some(id) = e
+            .file_name()
+            .to_string_lossy()
+            .strip_suffix(".json")
+            .map(str::to_owned)
+        else {
+            continue;
+        };
+        if !is_valid_id(&id) {
+            continue;
+        }
+        let Ok(Some(v)) = read_remote_json(&e.path(), SMALL_JSON_CAP) else {
+            continue;
+        };
+        if let Some(obj) = v.get("removed").and_then(Value::as_object) {
+            out.extend(obj.keys().filter(|k| is_valid_id(k)).cloned());
+        }
+    }
+    out
+}
+
+/// 자기 기기 파일의 `removed`에 `removed_id`를 적는다 (SYNC-08 기기 제거). 파일이 없으면 만든다.
+/// 깨졌으면 건드리지 않고 거절한다
+pub fn set_removed(
+    ws_dir: &Path,
+    own_id: &str,
+    name: &str,
+    removed_id: &str,
+    at: &str,
+) -> Result<()> {
+    let path = device_path(ws_dir, own_id)?;
+    let mut value = match read_remote_json(&path, SMALL_JSON_CAP)? {
+        Some(v) => {
+            if v.get("deviceId").and_then(Value::as_str) != Some(own_id) {
+                return Err(Problem::BadRemote.error());
+            }
+            v
+        }
+        None => device_file(own_id, name, 0, 0, Some(at)),
+    };
+    let obj = value
+        .as_object_mut()
+        .ok_or_else(|| Problem::BadRemote.error())?;
+    let removed = obj
+        .entry("removed")
+        .or_insert_with(|| json!({}))
+        .as_object_mut()
+        .ok_or_else(|| Problem::BadRemote.error())?;
+    removed.insert(removed_id.to_owned(), json!(at));
+    storage::write_json(&path, &value)
 }
 
 /// 자기 기기 파일의 이름만 바꾼다. 없으면 새로 만들고, 깨졌으면 건드리지 않고 거절한다
@@ -635,12 +704,14 @@ pub fn list_devices(ws_dir: &Path, current: &str) -> Vec<SyncDevice> {
     let Ok(entries) = fs::read_dir(ws_dir.join("devices")) else {
         return Vec::new();
     };
+    // 제거된 기기는 목록에서 뺀다 (SYNC-08)
+    let removed = removed_ids(ws_dir);
     let mut out: Vec<SyncDevice> = entries
         .filter_map(|e| e.ok())
         .filter_map(|e| {
             let file = e.file_name().to_string_lossy().into_owned();
             let id = file.strip_suffix(".json")?;
-            if !is_valid_id(id) {
+            if !is_valid_id(id) || removed.contains(id) {
                 return None;
             }
             match read_device(&e.path(), id) {

@@ -559,7 +559,11 @@ fn quiesce(ws: &[Workspace; 3], order: &[usize], sim: &mut Sim) -> Result<(), St
         for &d in order {
             let r = cycle::run(&ws[d], 11, SUFFIX).map_err(|e| format!("{e:?}"));
             let r = sim.lift(r)?;
-            if r != CycleResult::default() {
+            if (CycleResult {
+                gc: None,
+                ..r.clone()
+            }) != CycleResult::default()
+            {
                 idle = false;
             }
             sim.log.push(format!("라운드 {round} 기기 {d}: {r:?}"));

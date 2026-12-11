@@ -2,6 +2,7 @@
 //! 처음 맞추기는 `first.rs`(SYNC-02), 페이지 받기·올리기는 `cycle.rs`(SYNC-03)가 한다.
 
 pub mod assets;
+pub mod checkpoint;
 pub mod conflict;
 #[cfg(test)]
 mod conflict_tests;
@@ -9,6 +10,9 @@ mod conflict_tests;
 mod converge_tests;
 pub mod cycle;
 pub mod first;
+pub mod gc;
+#[cfg(test)]
+mod gc_tests;
 pub mod merge;
 pub mod meta;
 pub mod pages;
@@ -219,6 +223,47 @@ pub fn rename_device(root: &Path, name: &str) -> Result<SyncStatus> {
     status(root)
 }
 
+/// 기기를 목록에서 뺀다 (SYNC-08). 이 기기 파일의 `removed`에 적는다. 이 기기는 뺄 수 없다
+pub fn remove_device(root: &Path, device_id: &str) -> Result<SyncStatus> {
+    let Some(st) = state::read(root)? else {
+        return Err(not_connected());
+    };
+    if !is_valid_id(device_id) {
+        return Err(StorageError::new("invalid_id", "잘못된 기기 id"));
+    }
+    if device_id == st.device_id {
+        return Err(StorageError::new(
+            "invalid_argument",
+            "이 기기는 목록에서 뺄 수 없어요",
+        ));
+    }
+    let ws_dir = remote::workspace_dir(Path::new(&st.remote_path), &st.workspace_id);
+    remote::set_removed(
+        &ws_dir,
+        &st.device_id,
+        &st.device_name,
+        device_id,
+        &now_iso(),
+    )?;
+    status(root)
+}
+
+/// 원격 정리 (SYNC-08). `force`가 아니면 마지막 실행 뒤 하루가 지났을 때만 돈다. 아니면 빈 결과
+pub fn gc_now(root: &Path, force: bool) -> Result<gc::GcResult> {
+    let Some(mut st) = state::read(root)? else {
+        return Err(not_connected());
+    };
+    let now = std::time::SystemTime::now();
+    if !force && !gc::due(st.last_gc_at.as_deref(), now) {
+        return Ok(gc::GcResult::default());
+    }
+    let ws_dir = remote::workspace_dir(Path::new(&st.remote_path), &st.workspace_id);
+    let result = gc::run(root, &ws_dir, now)?;
+    st.last_gc_at = Some(gc::stamp(now));
+    state::write(root, &st)?;
+    Ok(result)
+}
+
 /// 이 기기만 연결을 끊는다. 로컬 상태 파일만 지운다
 pub fn disconnect(root: &Path) -> Result<SyncStatus> {
     state::remove(root)?;
@@ -299,6 +344,19 @@ pub fn sync_rename_device(state: State<AppState>, name: String) -> Result<SyncSt
 #[tauri::command]
 pub fn sync_disconnect(state: State<AppState>) -> Result<SyncStatus> {
     commands::with_workspace(&state, |ws| disconnect(&ws.root))
+}
+
+/// 기기 목록에서 뺀다 (SYNC-08). 이 기기는 거절한다. 결과는 기기 목록을 다시 읽은 상태
+#[tauri::command]
+pub fn sync_remove_device(state: State<AppState>, device_id: String) -> Result<SyncStatus> {
+    commands::with_workspace(&state, |ws| remove_device(&ws.root, &device_id))
+}
+
+/// 원격 정리 (SYNC-08). `force`는 하루 1회 제한만 건너뛴다
+#[tauri::command]
+pub async fn sync_gc(state: State<'_, AppState>, force: bool) -> Result<gc::GcResult> {
+    let ws = commands::with_workspace(&state, |ws| Ok(ws.clone()))?;
+    blocking(move || gc_now(&ws.root, force)).await
 }
 
 /// 처음 맞추기 계획 (SYNC-02). 무거운 일은 백그라운드 스레드에서 한다

@@ -26,6 +26,9 @@ pub struct LocalState {
     /// 처음 맞추기(SYNC-02)가 끝났는가. 없으면 false
     #[serde(default)]
     pub initialized: bool,
+    /// 마지막으로 GC를 돌린 시각 (SYNC-08). 없으면 아직 안 돌렸다
+    #[serde(default)]
+    pub last_gc_at: Option<String>,
 }
 
 impl LocalState {
@@ -46,6 +49,7 @@ impl LocalState {
             cursors: BTreeMap::new(),
             last_sync_at: None,
             initialized: false,
+            last_gc_at: None,
         }
     }
 }

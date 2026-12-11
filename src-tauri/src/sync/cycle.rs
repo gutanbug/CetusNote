@@ -13,11 +13,13 @@
 //! 아직 읽을 수 없는 rev(늦게 도착·해시 불일치·시간 초과)가 있으면 그 페이지를 건너뛰고,
 //! 그 항목을 쓴 기기의 커서를 그 앞에 둬서 다음 번에 다시 읽는다. 같은 항목을 다시 읽어도 결과가 같다.
 
+use super::checkpoint;
 use super::conflict::{self, Snapshot};
 use super::first::{
     self, AssetTally, CONFLICT_SUFFIX_MAX, DEVICE_PLACEHOLDER, ENTRIES_PER_FRAGMENT, LogEntry,
     ReadErr, RemotePage,
 };
+use super::gc;
 use super::merge::{Conflict, ConflictKind, Side, empty_like, merge_page};
 use super::meta;
 use super::pages::{LocalPages, content_hash};
@@ -30,6 +32,7 @@ use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs;
 use std::path::Path;
+use std::time::SystemTime;
 
 /// 조상 찾기에서 따라가는 rev 수 상한. 넘으면 「모른다」(갈라진 것으로 본다 — 글을 잃지 않는 쪽)
 const MAX_WALK: usize = 256;
@@ -70,6 +73,24 @@ pub struct CycleResult {
     pub meta_changed: bool,
     /// 원격 메타로 reminders.json을 바꿔 썼는가
     pub reminders_changed: bool,
+    /// 이번 번에 GC를 돌렸을 때만 그 결과 (SYNC-08). 하루에 한 번 돈다
+    pub gc: Option<gc::GcResult>,
+}
+
+/// 실행 설정. 테스트가 체크포인트 간격과 「지금」 시각을 바꾼다
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Tuning {
+    pub checkpoint_every: u64,
+    pub now: SystemTime,
+}
+
+impl Default for Tuning {
+    fn default() -> Self {
+        Self {
+            checkpoint_every: checkpoint::CHECKPOINT_EVERY,
+            now: SystemTime::now(),
+        }
+    }
 }
 
 /// 올릴 rev 한 개
@@ -282,6 +303,32 @@ impl Lineage<'_> {
 }
 
 /// 이 기기의 페이지 파일 읽기. 없으면 None. 링크·깨진 파일·id가 다르면 오류(건드리지 않는다)
+/// 후보 가운데 파일이 없고(GC로 지워짐) 다른 후보나 일지 항목의 조상인 rev를 고른다.
+/// 조상이 아닌 없는 파일은 아직 도착하지 않은 것일 수 있어 그대로 둔다 (다음 번에 다시 본다)
+fn drop_gone_ancestors(
+    lineage: &mut Lineage,
+    ws_dir: &Path,
+    page_id: &str,
+    cands: &[String],
+    entries: &[LogEntry],
+) -> Vec<String> {
+    let others: Vec<String> = cands
+        .iter()
+        .cloned()
+        .chain(entries.iter().map(|e| e.rev.clone()))
+        .collect();
+    let mut dropped = Vec::new();
+    for c in cands {
+        if !matches!(remote::read_rev(ws_dir, page_id, c), Ok(None)) {
+            continue;
+        }
+        if others.iter().any(|o| o != c && lineage.is_ancestor(c, o)) {
+            dropped.push(c.clone());
+        }
+    }
+    dropped
+}
+
 fn read_local(root: &Path, id: &str) -> Result<Option<Value>> {
     let path = root.join(PAGES_DIR).join(format!("{id}.json"));
     if fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_symlink()) {
@@ -738,6 +785,10 @@ impl Cycle<'_> {
                 _ => heads.push((rev, false)),
             }
         }
+        // GC로 파일이 지워진 옛 후보는 다른 후보·항목의 조상이면 건너뛴다 (무한 보류 방지, SYNC-08)
+        let names: Vec<String> = heads.iter().map(|(r, _)| r.clone()).collect();
+        let dropped = drop_gone_ancestors(&mut lineage, self.ws_dir, id, &names, entries);
+        heads.retain(|(r, _)| !dropped.contains(r));
         if heads.is_empty() {
             if !retry.is_empty() {
                 self.sync.set_blocked(id, &[])?;
@@ -936,6 +987,15 @@ impl Cycle<'_> {
 
 /// 「지금 동기화」: 받기 → 중복 기본 템플릿 정리 → 올리기. 처음 맞추기(SYNC-02)를 끝낸 뒤에만 한다
 pub fn run(ws: &Workspace, max_schema: u64, conflict_suffix: &str) -> Result<CycleResult> {
+    run_tuned(ws, max_schema, conflict_suffix, &Tuning::default())
+}
+
+pub(super) fn run_tuned(
+    ws: &Workspace,
+    max_schema: u64,
+    conflict_suffix: &str,
+    tuning: &Tuning,
+) -> Result<CycleResult> {
     if conflict_suffix.chars().count() > CONFLICT_SUFFIX_MAX {
         return Err(StorageError::new(
             "invalid_argument",
@@ -945,6 +1005,18 @@ pub fn run(ws: &Workspace, max_schema: u64, conflict_suffix: &str) -> Result<Cyc
     let root = ws.root.as_path();
     let (mut st, ws_dir) = first::connected(root)?;
     if !st.initialized {
+        return Err(StorageError::new(
+            "sync_not_initialized",
+            "처음 맞추기를 먼저 해야 해요",
+        ));
+    }
+    // 제거됐던 기기가 돌아왔다: 새 기기 id로 처음 맞추기부터 다시 한다 (SYNC-08 결정 3).
+    // 화면은 sync_not_initialized를 받으면 처음 연결의 「합치기」 확인 흐름을 보인다
+    if remote::removed_ids(&ws_dir).contains(&st.device_id) {
+        st.device_id = super::new_id()?;
+        st.initialized = false;
+        st.cursors.clear();
+        state::write(root, &st)?;
         return Err(StorageError::new(
             "sync_not_initialized",
             "처음 맞추기를 먼저 해야 해요",
@@ -1160,6 +1232,16 @@ pub fn run(ws: &Workspace, max_schema: u64, conflict_suffix: &str) -> Result<Cyc
         .unwrap_or(0)
         .max(st.cursors.get(&st.device_id).copied().unwrap_or(0));
     let pushed = publish_with_meta(&ws_dir, root, &st, own_start, uploads, meta_items)?;
+    // 체크포인트는 기기 파일을 쓴 뒤에 (lastSeq가 체크포인트 seq 이상이 되도록). 실패해도 동기화는 끝낸다
+    if let Err(e) = checkpoint::write_if_due(
+        &ws_dir,
+        &st.device_id,
+        own_start,
+        pushed.own_last,
+        tuning.checkpoint_every,
+    ) {
+        eprintln!("체크포인트를 쓰지 못했어요: {}", e.code);
+    }
     cy.result.assets_uploaded += pushed.assets_uploaded;
     for (up, rev) in &pushed.revs {
         if up.tombstone {
@@ -1199,10 +1281,19 @@ pub fn run(ws: &Workspace, max_schema: u64, conflict_suffix: &str) -> Result<Cyc
     cursors.insert(st.device_id.clone(), pushed.own_last);
     st.cursors = cursors;
     st.last_sync_at = Some(now);
+    // 6. GC: 받기가 끝난 뒤, 하루에 한 번 (SYNC-08). 실패하면 다음 번에 다시 한다
+    let mut gc_result = None;
+    if gc::due(st.last_gc_at.as_deref(), tuning.now)
+        && let Ok(r) = gc::run(root, &ws_dir, tuning.now)
+    {
+        st.last_gc_at = Some(gc::stamp(tuning.now));
+        gc_result = Some(r);
+    }
     meta::write_base(root, &meta_base)?;
     state::write(root, &st)?;
 
     let mut result = cy.result;
+    result.gc = gc_result;
     result.assets_downloaded += cy.tally.downloaded;
     result.invalid += cy.tally.invalid;
     result.written.sort();
@@ -1262,8 +1353,11 @@ pub(in crate::sync) mod tests {
             .map(|p| p["title"].as_str().unwrap().to_owned())
     }
 
+    /// 이 번 실행의 결과. GC 결과(`gc`)는 따로 보므로 비운다
     pub(in crate::sync) fn now(ws: &Workspace) -> CycleResult {
-        run(ws, 11, SUFFIX).unwrap()
+        let mut r = run(ws, 11, SUFFIX).unwrap();
+        r.gc = None;
+        r
     }
 
     /// 같은 원격에 붙은 두 기기 A·B. A가 `pages`를 올리고 B가 받은 상태로 시작한다
@@ -1911,5 +2005,52 @@ pub(in crate::sync) mod tests {
                 .conflicts
                 .is_empty()
         );
+    }
+}
+
+#[cfg(test)]
+mod skip_tests {
+    use super::*;
+
+    /// 파일이 GC로 지워진 조상 rev는 건너뛰고(후보가 다른 항목의 조상), 아직 도착하지 않은 rev는 남긴다
+    #[test]
+    fn missing_ancestor_is_skipped_but_unknown_rev_is_deferred() {
+        let tmp = tempfile::tempdir().unwrap();
+        let ws_dir = tmp.path();
+        let page = "01JG0000000000000000000002";
+        let dev = "01JF0000000000000000000001";
+        let rev = |n: u32| format!("{dev}-{n:06}");
+        // r2만 파일이 있고 r1은 없다. r2는 r1을 부모로 가진다
+        let mut e = Map::new();
+        e.insert("parents".to_owned(), json!([rev(1)]));
+        e.insert("deviceId".to_owned(), json!(dev));
+        e.insert("at".to_owned(), json!("2027-01-01T00:00:00.000Z"));
+        e.insert("schemaVersion".to_owned(), json!(11));
+        e.insert("minApp".to_owned(), json!("0.1.0"));
+        e.insert("assets".to_owned(), json!({}));
+        e.insert("tombstone".to_owned(), json!(false));
+        remote::write_rev(ws_dir, page, &rev(2), e, &json!({"id": page, "title": "t"})).unwrap();
+
+        let entries = vec![LogEntry {
+            device: dev.to_owned(),
+            seq: 3,
+            page_id: page.to_owned(),
+            rev: rev(3),
+            parents: vec![rev(2)],
+        }];
+        let mut lineage = Lineage {
+            ws_dir,
+            page_id: page,
+            known: entries
+                .iter()
+                .map(|x| (x.rev.clone(), x.parents.clone()))
+                .collect(),
+        };
+        let dropped = drop_gone_ancestors(&mut lineage, ws_dir, page, &[rev(1)], &entries);
+        assert_eq!(dropped, vec![rev(1)]);
+
+        // 어디에도 조상으로 보이지 않는 없는 rev는 보류 (다음 번에 다시 본다)
+        let dropped = drop_gone_ancestors(&mut lineage, ws_dir, page, &[rev(9)], &entries);
+        assert!(dropped.is_empty());
     }
 }

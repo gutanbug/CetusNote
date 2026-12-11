@@ -3,6 +3,7 @@
 //! 쓰는 순서: 자산 → rev → 일지 조각 → 기기 파일 (§4). 다시 실행해도 같은 결과가 나온다.
 
 use super::assets;
+use super::checkpoint;
 use super::cycle::{Upload, publish_with_meta};
 use super::meta::{self, MetaEntry, MetaItem};
 use super::pages::{LocalPages, content_hash};
@@ -252,7 +253,7 @@ fn parse_entry(item: &Value) -> std::result::Result<Option<(String, Head)>, ()> 
 }
 
 /// 메타 항목 한 개 (§7.3). 키·값 모양·clock이 맞아야 한다. 기기는 일지의 주인이다
-fn parse_meta(item: &Value, device: &str) -> std::result::Result<MetaItem, ()> {
+pub(super) fn parse_meta(item: &Value, device: &str) -> std::result::Result<MetaItem, ()> {
     let key = item.get("key").and_then(Value::as_str).ok_or(())?;
     let value = item.get("value").ok_or(())?;
     let clock = item.get("clock").and_then(Value::as_u64).ok_or(())?;
@@ -304,7 +305,15 @@ pub(super) fn read_log(ws_dir: &Path, from: &BTreeMap<String, u64>, skip: Option
             continue;
         }
         let mut consumed = start;
-        for seq in start + 1..=last {
+        let mut seq = start + 1;
+        // 처음 읽는 기기는 최신 체크포인트부터 잇는다 (SYNC-08 §12)
+        if start == 0
+            && let Some(cp) = apply_checkpoint(ws_dir, &dev, last, 0, &mut out)
+        {
+            consumed = cp;
+            seq = cp + 1;
+        }
+        while seq <= last {
             match remote::read_log_fragment(ws_dir, &dev, seq) {
                 Ok(Some(Value::Array(items))) => {
                     for item in &items {
@@ -328,18 +337,58 @@ pub(super) fn read_log(ws_dir: &Path, from: &BTreeMap<String, u64>, skip: Option
                         }
                     }
                     consumed = seq;
+                    seq += 1;
                 }
-                // 빈 곳(없음)·깨진 조각·시간 초과: 여기서 멈춘다. 다음 번에 다시 읽는다
+                // 조각이 없으면: GC로 지워졌을 수 있으니 커서보다 새 체크포인트가 있으면 그 뒤부터 잇는다. 없으면 빈 곳이다
+                Ok(None) => match apply_checkpoint(ws_dir, &dev, last, consumed, &mut out) {
+                    Some(cp) => {
+                        consumed = cp;
+                        seq = cp + 1;
+                    }
+                    None => break,
+                },
+                // 깨진 조각·시간 초과: 여기서 멈춘다. 다음 번에 다시 읽는다
                 Ok(Some(_)) | Err(_) => {
                     out.invalid += 1;
                     break;
                 }
-                Ok(None) => break,
             }
         }
         out.cursors.insert(dev, consumed);
     }
     out
+}
+
+/// 기기의 최신 체크포인트를 읽은 결과에 더한다. `consumed`보다 새롭고 `last` 이하일 때만. 적용한 seq를 돌려준다
+fn apply_checkpoint(
+    ws_dir: &Path,
+    dev: &str,
+    last: u64,
+    consumed: u64,
+    out: &mut LogRead,
+) -> Option<u64> {
+    let (seq, v) = match checkpoint::latest(ws_dir, dev) {
+        Ok(Some(x)) => x,
+        Ok(None) => return None,
+        Err(_) => {
+            out.invalid += 1;
+            return None;
+        }
+    };
+    if seq <= consumed || seq > last {
+        return None;
+    }
+    match checkpoint::entries(dev, seq, &v) {
+        Ok((entries, meta)) => {
+            out.entries.extend(entries);
+            out.meta.extend(meta);
+            Some(seq)
+        }
+        Err(()) => {
+            out.invalid += 1;
+            None
+        }
+    }
 }
 
 /// 원격 일지 전체를 읽고 페이지별 head를 구한다. head = 다른 rev의 부모가 아닌 rev.
