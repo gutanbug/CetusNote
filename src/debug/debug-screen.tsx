@@ -166,7 +166,8 @@ function IsolatedStory({ story }: { story: DebugStory }) {
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
+      // story 안의 대화상자가 열려 있으면 Esc는 그 대화상자가 먼저 받는다 (포커스 복귀 확인용)
+      if (e.key === "Escape" && !document.querySelector("[role=dialog]")) setOpen(false);
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);

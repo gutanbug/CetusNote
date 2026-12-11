@@ -199,6 +199,13 @@ export const page = {
     tagline: "흩어진 생각을 별자리처럼 잇는 노트",
     opening: "Cetus Note를 여는 중이에요. 아무 키나 누르면 건너뛰어요.",
   },
+  deviceRow: {
+    inactive: "오래 쓰지 않음",
+    remove: "목록에서 제거",
+    removeTitle: (name: string) => `‘${name}’을 목록에서 제거할까요?`,
+    removeDesc: "이 기기가 올린 내용은 그대로 남아요. 다시 연결하면 내용을 합쳐서 맞춰요.",
+    removeSubmit: "제거",
+  },
   syncBanner: {
     label: "동기화 알림",
     otherDevice: "다른 기기",

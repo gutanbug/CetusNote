@@ -354,6 +354,7 @@ export const settings: Messages["settings"] = {
     disconnectSubmit: "Disconnect",
     connectedToast: "Connected to sync",
     disconnectedToast: "Disconnected from sync",
+    deviceRemovedToast: "Removed the device from the list",
     renamedToast: "Device name changed",
     loadFailed: "Couldn't read the sync status. Reopen the app",
     workspace: "Workspace",

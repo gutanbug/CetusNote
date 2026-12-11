@@ -16,6 +16,8 @@ import { APPLY_FAILED, syncNowAndNotify, syncStore, useSync } from "@/features/s
 import { getLocale, useMessages } from "@/lib/i18n";
 import { currentPlatform, revealLabel } from "@/lib/platform-labels";
 import { canReveal, revealInFinder } from "@/lib/storage/open-link";
+import { DeviceRow } from "@/components/page/device-row";
+import { isInactive } from "@/features/sync/inactive";
 import { isValidDeviceName } from "@/lib/storage/sync-name";
 import type { SyncStatus } from "@/lib/storage/types";
 
@@ -60,6 +62,10 @@ function SyncBody({ status }: { status: SyncStatus }) {
   const [draft, setDraft] = React.useState(status.deviceName);
   const [nameError, setNameError] = React.useState(false);
   const [confirming, setConfirming] = React.useState(false);
+  /** 목록에서 빼는 중인 기기 (SYNC-08) */
+  const [removingId, setRemovingId] = React.useState<string | null>(null);
+  /** 「오래 쓰지 않음」을 판단할 시각 (화면을 열 때 한 번) */
+  const [now] = React.useState(() => Date.now());
   /** 원격 워크스페이스 선택 (고르지 않으면 첫 번째 워크스페이스에 합류한다) */
   const [picked, setPicked] = React.useState<string | null>(null);
   /** 처음 맞추기 확인 창. 연결했는데 아직 맞추지 않았으면 열어 두고, 닫으면 버튼 줄을 보인다 */
@@ -110,6 +116,13 @@ function SyncBody({ status }: { status: SyncStatus }) {
     if (trimmed === status.deviceName) return;
     if (await act(() => syncStore.getState().rename(trimmed))) toast(t.renamedToast);
     else if (syncStore.getState().errorCode === "sync_bad_name") setNameError(true);
+  };
+
+  /** 기기 목록에서 한 대를 뺀다 (SYNC-08). 확인 창은 DeviceRow가 연다 */
+  const removeDevice = async (deviceId: string) => {
+    setRemovingId(deviceId);
+    if (await act(() => syncStore.getState().removeDevice(deviceId))) toast(t.deviceRemovedToast);
+    setRemovingId(null);
   };
 
   const disconnect = async () => {
@@ -242,20 +255,17 @@ function SyncBody({ status }: { status: SyncStatus }) {
           </h3>
           <ul className="grid">
             {status.devices.map((d) => (
-              <li
+              <DeviceRow
                 key={d.deviceId}
-                className="flex items-baseline justify-between gap-4 border-b border-line py-2 last:border-b-0"
-              >
-                <span className="min-w-0 truncate text-ui text-primary">
-                  {d.name}
-                  {d.current ? (
-                    <span className="ml-2 text-caption text-tertiary">{t.thisDevice}</span>
-                  ) : null}
-                </span>
-                <span className="shrink-0 text-caption text-secondary tabular-nums">
-                  {d.lastSeenAt ? t.lastSeen(formatWhen(d.lastSeenAt)) : t.lastSeenNever}
-                </span>
-              </li>
+                name={d.name}
+                current={d.current}
+                lastSeenLabel={
+                  d.lastSeenAt ? t.lastSeen(formatWhen(d.lastSeenAt)) : t.lastSeenNever
+                }
+                inactive={isInactive(d.lastSeenAt, now)}
+                removing={removingId === d.deviceId}
+                onRemove={() => void removeDevice(d.deviceId)}
+              />
             ))}
           </ul>
           <div className="flex justify-end pt-2">

@@ -203,6 +203,14 @@ export const page: Messages["page"] = {
     tagline: "A note app that connects scattered thoughts like constellations",
     opening: "Opening Cetus Note. Press any key to skip.",
   },
+  deviceRow: {
+    inactive: "Not used for a while",
+    remove: "Remove from list",
+    removeTitle: (name) => `Remove ‘${name}’ from the list?`,
+    removeDesc:
+      "Changes this device already uploaded stay as they are. When it reconnects, its content is merged in.",
+    removeSubmit: "Remove",
+  },
   syncBanner: {
     label: "Sync notice",
     otherDevice: "another device",

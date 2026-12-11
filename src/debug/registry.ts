@@ -370,6 +370,13 @@ export const registry = {
     sheet: "sync-sheet.html",
     priority: "P1",
   },
+  "SY-DeviceRow": {
+    layer: "L5",
+    name: "기기 목록 행",
+    status: "ready",
+    sheet: "sync-device-sheet.html",
+    priority: "P1",
+  },
   "PG-TemplateBar": { layer: "L5", name: "템플릿 편집 띠", status: "audited", priority: "P2" },
   "PG-VersionHistory": { layer: "L5", name: "버전 기록", status: "audited", priority: "P2" },
   "PG-PdfPreview": { layer: "L5", name: "PDF 미리보기", status: "implemented", priority: "P2" },

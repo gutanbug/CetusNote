@@ -344,6 +344,7 @@ export const settings = {
     disconnectSubmit: "연결 끊기",
     connectedToast: "동기화에 연결했어요",
     disconnectedToast: "동기화 연결을 끊었어요",
+    deviceRemovedToast: "기기를 목록에서 뺐어요",
     renamedToast: "기기 이름을 바꿨어요",
     loadFailed: "동기화 상태를 읽지 못했어요. 앱을 다시 열어 주세요",
     workspace: "워크스페이스",
