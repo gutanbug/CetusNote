@@ -412,6 +412,138 @@ pub fn encryption_json(e: &SyncEncryption) -> Value {
 }
 
 // ---------------------------------------------------------------------------
+// 암호화 기록의 인증 (encryption.mac · encryptionOff.mac, 설계 §18)
+// 원격 폴더에 쓸 수 있는 누구나 state를 고칠 수 있으므로, DEK에서 만든 키로 기록을 묶는다.
+// ---------------------------------------------------------------------------
+
+/// 기록이 바뀌었거나 인증이 맞지 않는다. 키가 있는 기기는 아무것도 쓰지 않고 멈춘다
+pub fn tampered() -> StorageError {
+    StorageError::new(
+        "sync_encryption_tampered",
+        "원격 폴더의 암호화 설정이 바뀌었어요 · 동기화를 멈췄어요",
+    )
+}
+
+/// 기록 인증 키 = HKDF-SHA256(DEK, "cetusnote sync state v1")로 만든 HMAC-SHA256 키
+fn record_key(key: &Key) -> Result<hmac::Key> {
+    let k = hkdf32(&key.dek[..], b"cetusnote sync state v1")?;
+    Ok(hmac::Key::new(hmac::HMAC_SHA256, &k[..]))
+}
+
+/// 이름과 값을 길이와 함께 이어 쓴다 (경계가 모호하지 않게)
+fn canon(fields: &[(&str, &str)]) -> Vec<u8> {
+    let mut out = Vec::new();
+    for (name, value) in fields {
+        out.extend_from_slice(&(name.len() as u32).to_be_bytes());
+        out.extend_from_slice(name.as_bytes());
+        out.extend_from_slice(&(value.len() as u32).to_be_bytes());
+        out.extend_from_slice(value.as_bytes());
+    }
+    out
+}
+
+fn text<'a>(v: &'a Value, k: &str) -> Option<&'a str> {
+    v.get(k)?.as_str()
+}
+
+fn number(v: &Value, k: &str) -> Option<String> {
+    v.get(k)?.as_u64().map(|n| n.to_string())
+}
+
+/// `encryption` 기록의 표기 (mac 자체는 뺀다). 필드가 없거나 모양이 틀리면 None
+fn canon_encryption(root: &Value) -> Option<Vec<u8>> {
+    let e = root.get("encryption")?;
+    let kdf = e.get("kdf")?;
+    let name = match e.get("name") {
+        None | Some(Value::Null) => String::new(),
+        Some(Value::String(s)) => s.clone(),
+        Some(_) => return None,
+    };
+    let rev = number(e, "gen")?;
+    let (m, t, p) = (number(kdf, "m")?, number(kdf, "t")?, number(kdf, "p")?);
+    Some(canon(&[
+        ("record", "encryption"),
+        ("format", text(root, "format")?),
+        ("workspaceId", text(root, "workspaceId")?),
+        ("state", text(e, "state")?),
+        ("gen", rev.as_str()),
+        ("keyId", text(e, "keyId")?),
+        ("kdf.alg", text(kdf, "alg")?),
+        ("kdf.m", m.as_str()),
+        ("kdf.t", t.as_str()),
+        ("kdf.p", p.as_str()),
+        ("salt", text(e, "salt")?),
+        ("wrapped", text(e, "wrapped")?),
+        ("name", name.as_str()),
+    ]))
+}
+
+/// `encryptionOff` 기록의 표기 (mac 제외)
+fn canon_off(root: &Value) -> Option<Vec<u8>> {
+    let o = root.get("encryptionOff")?;
+    let rev = number(o, "gen")?;
+    Some(canon(&[
+        ("record", "off"),
+        ("format", text(root, "format")?),
+        ("workspaceId", text(root, "workspaceId")?),
+        ("keyId", text(o, "keyId")?),
+        ("gen", rev.as_str()),
+    ]))
+}
+
+/// `encryption` 기록에 mac을 채운다. 쓰기 직전(gen을 넣은 뒤)에 호출한다
+pub fn sign_encryption(key: &Key, root: &mut Value) -> Result<()> {
+    let msg = canon_encryption(root).ok_or_else(|| Problem::BadRemote.error())?;
+    let tag = hmac::sign(&record_key(key)?, &msg);
+    if let Some(e) = root.get_mut("encryption").and_then(Value::as_object_mut) {
+        e.insert("mac".to_owned(), json!(hex(tag.as_ref())));
+    }
+    Ok(())
+}
+
+/// `encryptionOff` 기록에 mac을 채운다 (이 기기가 끄기를 마칠 때)
+pub fn sign_off(key: &Key, root: &mut Value) -> Result<()> {
+    let msg = canon_off(root).ok_or_else(|| Problem::BadRemote.error())?;
+    let tag = hmac::sign(&record_key(key)?, &msg);
+    if let Some(o) = root.get_mut("encryptionOff").and_then(Value::as_object_mut) {
+        o.insert("mac".to_owned(), json!(hex(tag.as_ref())));
+    }
+    Ok(())
+}
+
+fn verify_tag(key: &Key, msg: Option<Vec<u8>>, mac: Option<&Value>) -> bool {
+    let (Some(msg), Some(mac), Ok(k)) = (
+        msg,
+        mac.and_then(Value::as_str).and_then(unhex),
+        record_key(key),
+    ) else {
+        return false;
+    };
+    hmac::verify(&k, &msg, &mac).is_ok()
+}
+
+/// `encryption` 기록이 이 키로 인증되는가
+pub fn verify_encryption(key: &Key, root: &Value) -> bool {
+    verify_tag(
+        key,
+        canon_encryption(root),
+        root.get("encryption").and_then(|e| e.get("mac")),
+    )
+}
+
+/// `encryptionOff` 기록이 `key_id`에 대해 이 키로 인증되는가
+pub fn verify_off(key: &Key, root: &Value, key_id: &str) -> bool {
+    if root.pointer("/encryptionOff/keyId").and_then(Value::as_str) != Some(key_id) {
+        return false;
+    }
+    verify_tag(
+        key,
+        canon_off(root),
+        root.pointer("/encryptionOff/mac"),
+    )
+}
+
+// ---------------------------------------------------------------------------
 // 키 등록부: 워크스페이스 폴더(ws_dir)별 키. 읽기·쓰기 함수가 경로로 찾는다
 // ---------------------------------------------------------------------------
 

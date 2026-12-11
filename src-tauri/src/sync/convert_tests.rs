@@ -355,8 +355,13 @@ fn disable_waits_for_fresh_foreign_device_file_then_finishes_and_drops_key() {
     let sync = convert::read_sync_json(&p.ws_dir).unwrap();
     assert!(sync["encryption"].is_null());
     assert_eq!(sync["format"], "1.0");
-    assert!(!crypt::test_keychain::has(&p.ws_id, &key_id));
     assert!(crypt::get(&p.ws_dir).is_none());
+    // 키체인은 이 기기가 끄기 기록을 확인할 때(사이클의 ensure_key) 지운다
+    assert!(crypt::test_keychain::has(&p.ws_id, &key_id));
+    let mut st = state::read(&p.a.root).unwrap().unwrap();
+    assert!(convert::ensure_key(&p.ws_dir, &mut st).unwrap());
+    assert!(st.encryption.is_none());
+    assert!(!crypt::test_keychain::has(&p.ws_id, &key_id));
 }
 
 #[test]
@@ -430,4 +435,94 @@ fn encrypted_workspace_name_is_listed_only_with_the_key() {
             .get("name")
             .is_none()
     );
+}
+
+/// 이 기기가 암호화를 안다고 표시한다 (사이클이 하는 일과 같다)
+fn mark_known(root: &Path, ws_dir: &Path) {
+    let mut st = state::read(root).unwrap().unwrap();
+    convert::ensure_key(ws_dir, &mut st).unwrap();
+    state::write(root, &st).unwrap();
+}
+
+/// 원격 `sync.json`을 인증 없이 고친다 (공격자 흉내)
+fn forge_sync_json(ws_dir: &Path, edit: impl FnOnce(&mut Value)) {
+    let mut v = convert::read_sync_json(ws_dir).unwrap();
+    edit(&mut v);
+    fs::write(
+        ws_dir.join("sync.json"),
+        serde_json::to_vec_pretty(&v).unwrap(),
+    )
+    .unwrap();
+}
+
+#[test]
+fn forged_disabling_state_is_refused_and_remote_is_untouched() {
+    let d = tempfile::tempdir().unwrap();
+    let p = pair(d.path());
+    encryption_enable_root(&p.a.root, PASS).unwrap();
+    convert_all(&p.ws_dir, &p.ws_id, &p.dev_a);
+    mark_known(&p.a.root, &p.ws_dir);
+    // state만 disabling으로 바꾸고 mac은 그대로 둔다
+    forge_sync_json(&p.ws_dir, |v| v["encryption"]["state"] = json!("disabling"));
+    let before = snapshot(&p.ws_dir);
+    assert_eq!(
+        code_of(cycle::run(&p.a, 11, SUFFIX)),
+        "sync_encryption_tampered"
+    );
+    assert_eq!(
+        code_of(encryption_disable_root(&p.a.root)),
+        "sync_encryption_tampered"
+    );
+    assert_eq!(snapshot(&p.ws_dir), before);
+}
+
+#[test]
+fn forged_plain_record_is_refused_by_device_that_knew_encryption() {
+    let d = tempfile::tempdir().unwrap();
+    let p = pair(d.path());
+    encryption_enable_root(&p.a.root, PASS).unwrap();
+    convert_all(&p.ws_dir, &p.ws_id, &p.dev_a);
+    mark_known(&p.a.root, &p.ws_dir);
+    forge_sync_json(&p.ws_dir, |v| {
+        v["encryption"] = Value::Null;
+        v["format"] = json!("1.0");
+    });
+    let before = snapshot(&p.ws_dir);
+    assert_eq!(
+        code_of(cycle::run(&p.a, 11, SUFFIX)),
+        "sync_encryption_tampered"
+    );
+    assert_eq!(snapshot(&p.ws_dir), before);
+}
+
+#[test]
+fn legit_disable_is_accepted_by_device_that_was_offline_during_it() {
+    let d = tempfile::tempdir().unwrap();
+    let p = pair(d.path());
+    encryption_enable_root(&p.a.root, PASS).unwrap();
+    convert_all(&p.ws_dir, &p.ws_id, &p.dev_a);
+    unlock_root(&p.b.root, PASS).unwrap();
+    // B는 끄기가 끝날 때까지 열지 않는다
+    encryption_disable_root(&p.a.root).unwrap();
+    convert_all(&p.ws_dir, &p.ws_id, &p.dev_a);
+    let sync = convert::read_sync_json(&p.ws_dir).unwrap();
+    assert!(sync["encryption"].is_null());
+    assert_eq!(sync["format"], "1.0");
+    assert!(sync["encryptionOff"]["mac"].is_string());
+    assert_no_encrypted(&p.ws_dir);
+    assert!(cycle::run(&p.b, 11, SUFFIX).is_ok());
+    assert!(state::read(&p.b.root).unwrap().unwrap().encryption.is_none());
+}
+
+#[test]
+fn change_passphrase_keeps_record_authentic_for_other_devices() {
+    let d = tempfile::tempdir().unwrap();
+    let p = pair(d.path());
+    encryption_enable_root(&p.a.root, PASS).unwrap();
+    convert_all(&p.ws_dir, &p.ws_id, &p.dev_a);
+    change_passphrase_root(&p.a.root, NEW_PASS).unwrap();
+    let sync = convert::read_sync_json(&p.ws_dir).unwrap();
+    assert!(sync["encryption"]["mac"].is_string());
+    assert!(unlock_root(&p.b.root, NEW_PASS).is_ok());
+    assert!(cycle::run(&p.b, 11, SUFFIX).is_ok());
 }

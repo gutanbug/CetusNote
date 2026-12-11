@@ -218,7 +218,6 @@ pub fn connect_with_key(
     }
     let device_id = new_id()?;
     let now = now_iso();
-    let created = workspace_id.is_none();
     let (workspace_id, ws_dir) = match workspace_id {
         Some(id) => (id.to_owned(), remote::join_workspace(remote_path, id)?),
         None => {
@@ -231,10 +230,14 @@ pub fn connect_with_key(
             (id, dir)
         }
     };
-    // 기존 원격이면 키를 확인한다. 키가 없으면 기기 파일을 쓰기 전에 멈춘다 (sync_key_required)
-    if !created {
-        convert::join_key(&ws_dir, &workspace_id, passphrase)?;
-    }
+    // 키를 확인한다(암호가 있으면 푼다). 키가 없으면 기기 파일을 쓰기 전에 멈춘다 (sync_key_required)
+    let mut local = LocalState::new(
+        remote_path.to_string_lossy().into_owned(),
+        workspace_id.clone(),
+        device_id.clone(),
+        name.clone(),
+    );
+    convert::join_key(&ws_dir, &mut local, passphrase)?;
     remote::create_log_dir(&ws_dir, &device_id)?;
     remote::write_device(
         &ws_dir,
@@ -242,15 +245,7 @@ pub fn connect_with_key(
         &remote::device_file(&device_id, &name, 0, 0, Some(&now)),
     )?;
     // 로컬 상태는 원격 준비가 끝난 뒤 마지막에 쓴다. 중간에 실패하면 연결된 것으로 남지 않는다
-    state::write(
-        root,
-        &LocalState::new(
-            remote_path.to_string_lossy().into_owned(),
-            workspace_id,
-            device_id,
-            name,
-        ),
-    )?;
+    state::write(root, &local)?;
     status(root)
 }
 
@@ -331,7 +326,7 @@ pub fn gc_now(root: &Path, force: bool) -> Result<gc::GcResult> {
     }
     let ws_dir = remote::workspace_dir(Path::new(&st.remote_path), &st.workspace_id);
     // 암호화가 켜져 있으면 키가 있어야 읽고 정리할 수 있다. 남은 평문·암호문 변환도 이때 끝낸다
-    convert::ensure_key(&ws_dir, &st.workspace_id)?;
+    convert::ensure_key(&ws_dir, &mut st)?;
     let result = gc::run(root, &ws_dir, now)?;
     convert::step(&ws_dir, &st.workspace_id, &st.device_id, usize::MAX)?;
     st.last_gc_at = Some(gc::stamp(now));
@@ -367,8 +362,11 @@ fn connected_dir(root: &Path) -> Result<(state::LocalState, PathBuf)> {
 
 /// 암호 입력 (SYNC-09): 키를 풀어 등록하고 키체인에 저장한다. 틀리면 `sync_key_wrong`
 pub fn unlock_root(root: &Path, passphrase: &str) -> Result<SyncStatus> {
-    let (st, ws_dir) = connected_dir(root)?;
+    let (mut st, ws_dir) = connected_dir(root)?;
     convert::unlock(&ws_dir, &st.workspace_id, passphrase)?;
+    if convert::ensure_key(&ws_dir, &mut st)? {
+        state::write(root, &st)?;
+    }
     status(root)
 }
 
@@ -381,16 +379,20 @@ pub fn encryption_enable_root(root: &Path, passphrase: &str) -> Result<SyncStatu
 
 /// 암호화 끄기 (SYNC-09): 쓰기는 평문으로 바꾸고 변환은 사이클마다 끝낸다
 pub fn encryption_disable_root(root: &Path) -> Result<SyncStatus> {
-    let (st, ws_dir) = connected_dir(root)?;
-    convert::ensure_key(&ws_dir, &st.workspace_id)?;
+    let (mut st, ws_dir) = connected_dir(root)?;
+    if convert::ensure_key(&ws_dir, &mut st)? {
+        state::write(root, &st)?;
+    }
     convert::begin_disable(&ws_dir)?;
     status(root)
 }
 
 /// 암호 바꾸기 (SYNC-09): 키가 있는 기기에서만 (키체인 또는 이 실행의 등록)
 pub fn change_passphrase_root(root: &Path, passphrase: &str) -> Result<SyncStatus> {
-    let (st, ws_dir) = connected_dir(root)?;
-    convert::ensure_key(&ws_dir, &st.workspace_id)?;
+    let (mut st, ws_dir) = connected_dir(root)?;
+    if convert::ensure_key(&ws_dir, &mut st)? {
+        state::write(root, &st)?;
+    }
     convert::change_passphrase(&ws_dir, passphrase)?;
     status(root)
 }

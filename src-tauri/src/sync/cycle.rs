@@ -1016,7 +1016,9 @@ pub(super) fn run_tuned(
     let root = ws.root.as_path();
     let (mut st, ws_dir) = first::connected(root)?;
     // 암호화가 켜졌거나 끄는 중이면 키를 먼저 얻는다. 없으면 아무것도 쓰기 전에 멈춘다 (sync_key_required)
-    convert::ensure_key(&ws_dir, &st.workspace_id)?;
+    if convert::ensure_key(&ws_dir, &mut st)? {
+        state::write(root, &st)?;
+    }
     if !st.initialized {
         return Err(StorageError::new(
             "sync_not_initialized",

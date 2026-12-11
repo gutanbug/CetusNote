@@ -5,12 +5,14 @@
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 use serde_json::{Value, json};
 
 use super::crypt::{self, Key, State, SyncEncryption};
 use super::remote::{self, Problem, SMALL_JSON_CAP};
+use super::state::{LocalEncryption, LocalState};
 use crate::storage::{self, Result, StorageError};
 
 /// 한 번의 주기에서 바꾸는 파일 수 상한
@@ -60,29 +62,45 @@ pub fn read_sync_json(ws_dir: &Path) -> Result<Value> {
 }
 
 /// `sync.json`의 암호화 설정 (encryption이 없거나 null이면 None)
+/// 등록된 키로 인증되지 않은 기록이면 `sync_encryption_tampered` (키가 없으면 인증할 수 없으니 그대로 돌려준다)
 pub fn encryption_of(ws_dir: &Path) -> Result<Option<SyncEncryption>> {
-    crypt::parse_sync_encryption(&read_sync_json(ws_dir)?)
+    let root = read_sync_json(ws_dir)?;
+    let enc = crypt::parse_sync_encryption(&root)?;
+    if let Some(e) = &enc
+        && let Some(entry) = crypt::get(ws_dir)
+        && entry.key.key_id_hex() == e.params.key_id
+        && !crypt::verify_encryption(&entry.key, &root)
+    {
+        return Err(crypt::tampered());
+    }
+    Ok(enc)
 }
 
+/// 세대: `encryption.gen`, 끄기 뒤에는 `encryptionOff.gen` (끄기 뒤에도 세대가 줄지 않게)
 fn gen_of(v: &Value) -> u64 {
     v.get("encryption")
         .and_then(|e| e.get("gen"))
+        .or_else(|| v.get("encryptionOff").and_then(|o| o.get("gen")))
         .and_then(Value::as_u64)
         .unwrap_or(0)
 }
 
-/// `sync.json`을 원자적으로 다시 쓴다 (암호화 변경 전용). `encryption.generation`을 올리고 다시 읽어 확인한다.
-/// 쓰는 사이 다른 기기가 바꾸었으면 `sync_json_changed`.
+/// `sync.json`을 원자적으로 다시 쓴다 (암호화 변경 전용). 세대를 올리고, `encryption`을 키로 다시 인증한 뒤,
+/// 다시 읽어 확인한다. 쓰는 사이 다른 기기가 바꾸었으면 `sync_json_changed`.
+/// `change`는 바꿀 값과 새 세대를 받는다 (`encryptionOff`는 `change`가 직접 인증한다).
 pub fn rewrite_sync_json(
     ws_dir: &Path,
-    change: impl FnOnce(&mut Value) -> Result<()>,
+    key: &Key,
+    change: impl FnOnce(&mut Value, u64) -> Result<()>,
 ) -> Result<()> {
     let before = read_sync_json(ws_dir)?;
     let generation = gen_of(&before);
+    let next_gen = generation + 1;
     let mut next = before;
-    change(&mut next)?;
-    if let Some(enc) = next.get_mut("encryption").and_then(Value::as_object_mut) {
-        enc.insert("gen".to_owned(), json!(generation + 1));
+    change(&mut next, next_gen)?;
+    if next.get("encryption").is_some_and(Value::is_object) {
+        next["encryption"]["gen"] = json!(next_gen);
+        crypt::sign_encryption(key, &mut next)?;
     }
     if gen_of(&read_sync_json(ws_dir)?) != generation {
         return Err(changed());
@@ -121,7 +139,7 @@ pub fn enable(ws_dir: &Path, ws_id: &str, passphrase: &str) -> Result<bool> {
         name: Some(crypt::seal_name(&key, &name)?),
         generation: 0,
     };
-    rewrite_sync_json(ws_dir, |v| {
+    rewrite_sync_json(ws_dir, &key, |v, _| {
         let o = obj(v)?;
         o.remove("name");
         o.insert("format".to_owned(), json!(ENC_FORMAT));
@@ -138,40 +156,87 @@ pub fn enable(ws_dir: &Path, ws_id: &str, passphrase: &str) -> Result<bool> {
 pub fn unlock(ws_dir: &Path, ws_id: &str, passphrase: &str) -> Result<bool> {
     let enc = encryption_of(ws_dir)?.ok_or_else(not_encrypted)?;
     let key = crypt::unlock(passphrase, &enc.params)?;
+    // 풀린 키로 기록이 인증되어야 한다. 아니면 아무것도 등록하지 않는다
+    if !crypt::verify_encryption(&key, &read_sync_json(ws_dir)?) {
+        return Err(crypt::tampered());
+    }
     let saved = remember(ws_id, &key);
     crypt::set_key(ws_dir, key, enc.state == State::On);
     crypt::set_keychain_saved(ws_dir, saved);
     Ok(saved)
 }
 
-/// 사이클·연결 전에 호출한다. 암호화가 켜졌거나 끄는 중이면 키를 등록한다(없으면 키체인에서 읽는다).
-/// 키를 얻지 못하면 아무것도 쓰기 전에 `sync_key_required`. 암호화가 꺼졌으면 등록을 지운다.
-pub fn ensure_key(ws_dir: &Path, ws_id: &str) -> Result<()> {
-    let enc = match encryption_of(ws_dir)? {
-        Some(e) if e.state != State::Off => e,
-        _ => {
-            crypt::clear(ws_dir);
-            return Ok(());
-        }
-    };
-    let write = enc.state == State::On;
-    if let Some(e) = crypt::get(ws_dir)
-        && e.key.key_id_hex() == enc.params.key_id
-    {
-        if e.write_encrypted != write {
-            crypt::set_key(ws_dir, e.key, write);
-        }
-        return Ok(());
+/// 등록부에 같은 keyId가 있으면 그것, 없으면 키체인. 둘 다 없으면 `sync_key_required`. 반환: (키, 키체인에서 읽었나)
+fn key_for(ws_dir: &Path, ws_id: &str, key_id: &str) -> Result<(Arc<Key>, bool)> {
+    if let Some(e) = crypt::get(ws_dir).filter(|e| e.key.key_id_hex() == key_id) {
+        return Ok((e.key, false));
     }
-    crypt::clear(ws_dir);
-    match crypt::load_key(crypt::KEYCHAIN_SERVICE, ws_id, &enc.params.key_id) {
-        Ok(Some(key)) => {
-            crypt::set_key(ws_dir, key, write);
-            crypt::set_keychain_saved(ws_dir, true);
-            Ok(())
-        }
+    match crypt::load_key(crypt::KEYCHAIN_SERVICE, ws_id, key_id) {
+        Ok(Some(key)) => Ok((key, true)),
         _ => Err(crypt::key_required()),
     }
+}
+
+/// 끄기가 인증된 뒤 이 기기의 키를 지운다 (키체인 정리 실패는 무시한다)
+fn forget_key(ws_dir: &Path, ws_id: &str, key_id: &str) {
+    let _ = crypt::delete_key(crypt::KEYCHAIN_SERVICE, ws_id, key_id);
+    crypt::clear(ws_dir);
+}
+
+/// 사이클·연결 전에 호출한다 (설계 §18). 원격 기록을 키로 인증한 뒤에만 그 상태를 따른다.
+/// - 암호화가 켜졌거나 끄는 중이면 키를 등록한다(없으면 키체인). 이 기기 표시(`st.encryption`)를 맞춘다.
+/// - 이 기기가 암호화를 안다고 적어 둔 상태에서 원격이 다른 키이거나 평문이면, 그 키로 인증된 끄기 기록이 있을 때만 받아들인다.
+/// - 키가 없으면 아무것도 쓰기 전에 `sync_key_required`. 인증이 맞지 않으면 `sync_encryption_tampered`.
+/// 반환: `st`의 암호화 표시가 바뀌었는가 (호출한 쪽이 로컬 상태를 저장한다)
+pub fn ensure_key(ws_dir: &Path, st: &mut LocalState) -> Result<bool> {
+    let root = read_sync_json(ws_dir)?;
+    let remote = crypt::parse_sync_encryption(&root)?.filter(|e| e.state != State::Off);
+    let mut changed = false;
+    if let Some(known) = st.encryption.clone()
+        && remote
+            .as_ref()
+            .is_none_or(|e| e.params.key_id != known.key_id)
+    {
+        let (key, _) = key_for(ws_dir, &st.workspace_id, &known.key_id)?;
+        if !crypt::verify_off(&key, &root, &known.key_id) {
+            return Err(crypt::tampered());
+        }
+        forget_key(ws_dir, &st.workspace_id, &known.key_id);
+        st.encryption = None;
+        changed = true;
+    }
+    let Some(enc) = remote else {
+        crypt::clear(ws_dir);
+        return Ok(changed);
+    };
+    let (key, from_keychain) = key_for(ws_dir, &st.workspace_id, &enc.params.key_id)?;
+    if !crypt::verify_encryption(&key, &root) {
+        return Err(crypt::tampered());
+    }
+    let write = enc.state == State::On;
+    let registered = crypt::get(ws_dir).filter(|e| e.key.key_id_hex() == enc.params.key_id);
+    if registered.as_ref().is_none_or(|e| e.write_encrypted != write) {
+        let saved = from_keychain || registered.as_ref().is_some_and(|e| e.keychain_saved);
+        crypt::set_key(ws_dir, key, write);
+        crypt::set_keychain_saved(ws_dir, saved);
+    }
+    if st.encryption.as_ref().is_none_or(|k| k.key_id != enc.params.key_id) {
+        st.encryption = Some(LocalEncryption {
+            key_id: enc.params.key_id.clone(),
+        });
+        changed = true;
+    }
+    Ok(changed)
+}
+
+/// 연결 중 키 처리: 암호화된 원격이고 암호가 있으면 풀어 등록한 뒤, `ensure_key`로 기록을 확인한다.
+pub fn join_key(ws_dir: &Path, st: &mut LocalState, passphrase: Option<&str>) -> Result<bool> {
+    if let Some(p) = passphrase
+        && encryption_of(ws_dir)?.is_some()
+    {
+        unlock(ws_dir, &st.workspace_id, p)?;
+    }
+    ensure_key(ws_dir, st)
 }
 
 /// 암호화 끄기 시작: state를 disabling으로 바꾸고 새 쓰기는 평문으로 한다. 키는 변환이 끝날 때까지 둔다.
@@ -183,7 +248,7 @@ pub fn begin_disable(ws_dir: &Path) -> Result<()> {
         State::Off => return Err(not_encrypted()),
     }
     let key = crypt::get(ws_dir).ok_or_else(crypt::key_required)?.key;
-    rewrite_sync_json(ws_dir, |v| {
+    rewrite_sync_json(ws_dir, &key, |v, _| {
         let e = v
             .get_mut("encryption")
             .and_then(Value::as_object_mut)
@@ -204,27 +269,31 @@ pub fn change_passphrase(ws_dir: &Path, passphrase: &str) -> Result<()> {
         return Err(crypt::key_required());
     }
     enc.params = crypt::wrap(&key, passphrase)?;
-    rewrite_sync_json(ws_dir, |v| {
+    rewrite_sync_json(ws_dir, &key, |v, _| {
         obj(v)?.insert("encryption".to_owned(), crypt::encryption_json(&enc));
         Ok(())
     })
 }
 
-/// 끄기 완료: 이름을 평문으로 되돌리고 `format 1.0`, `encryption: null`로 쓴 뒤 키체인 항목과 등록을 지운다
-fn finish_disable(ws_dir: &Path, ws_id: &str, key: &Key, enc: &SyncEncryption) -> Result<()> {
+/// 끄기 완료: 이름을 평문으로 되돌리고 `format 1.0`, `encryption: null`과 인증된 `encryptionOff`를 쓴다.
+/// 키체인 항목은 이 기기의 표시가 지워질 때(`ensure_key`) 지운다. 그때까지 끄기 기록을 확인하는 데 쓴다.
+fn finish_disable(ws_dir: &Path, key: &Key, enc: &SyncEncryption) -> Result<()> {
     let name = match &enc.name {
         Some(sealed) => crypt::open_name(key, sealed)?,
         None => String::new(),
     };
-    rewrite_sync_json(ws_dir, |v| {
+    rewrite_sync_json(ws_dir, key, |v, g| {
         let o = obj(v)?;
         o.insert("format".to_owned(), json!(PLAIN_FORMAT));
         o.insert("name".to_owned(), json!(name));
         o.insert("encryption".to_owned(), Value::Null);
-        Ok(())
+        o.insert(
+            "encryptionOff".to_owned(),
+            json!({"keyId": key.key_id_hex(), "gen": g}),
+        );
+        crypt::sign_off(key, v)
     })?;
-    // 원격은 이제 평문이다. 키체인 정리는 실패해도 끄기는 끝난 것이다
-    let _ = crypt::delete_key(crypt::KEYCHAIN_SERVICE, ws_id, &key.key_id_hex());
+    // 원격은 이제 평문이다. 등록부는 지우고, 키체인은 이 기기 표시가 지워질 때 지운다
     crypt::clear(ws_dir);
     Ok(())
 }
@@ -365,7 +434,7 @@ pub fn step(ws_dir: &Path, ws_id: &str, device_id: &str, budget: usize) -> Resul
 /// `step`과 같되 다른 기기 파일의 유휴 기준을 정한다 (테스트는 0을 넣는다)
 pub fn step_with(
     ws_dir: &Path,
-    ws_id: &str,
+    _ws_id: &str,
     device_id: &str,
     budget: usize,
     idle: Duration,
@@ -412,20 +481,8 @@ pub fn step_with(
             .iter()
             .all(|(_, p)| !is_enc_file(p))
     {
-        finish_disable(ws_dir, ws_id, &key, &enc)?;
+        finish_disable(ws_dir, &key, &enc)?;
         return Ok(0);
     }
     Ok(count_left(ws_dir, to_enc))
-}
-
-/// 연결 중 키 처리: 암호화된 원격이면 암호로 풀거나(`passphrase`) 키체인·등록부를 확인한다.
-/// 평문 원격이면 아무것도 하지 않는다.
-pub fn join_key(ws_dir: &Path, ws_id: &str, passphrase: Option<&str>) -> Result<()> {
-    if encryption_of(ws_dir)?.is_none() {
-        return Ok(());
-    }
-    match passphrase {
-        Some(p) => unlock(ws_dir, ws_id, p).map(|_| ()),
-        None => ensure_key(ws_dir, ws_id),
-    }
 }

@@ -256,6 +256,7 @@ export type StorageErrorCode =
   | "sync_key_required"
   | "sync_key_wrong"
   | "sync_json_changed"
+  | "sync_encryption_tampered"
   | "sync_already_encrypted"
   | "sync_not_encrypted"
   | "sync_passphrase_short"

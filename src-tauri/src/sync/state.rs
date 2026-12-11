@@ -29,6 +29,16 @@ pub struct LocalState {
     /// 마지막으로 GC를 돌린 시각 (SYNC-08). 없으면 아직 안 돌렸다
     #[serde(default)]
     pub last_gc_at: Option<String>,
+    /// 이 기기가 암호화된 원격이라고 알고 있는 키 (SYNC-09 §18). 끄기 기록 없이 평문으로 바뀌면 멈춘다
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub encryption: Option<LocalEncryption>,
+}
+
+/// 로컬 암호화 표시 (`encryption: { keyId }`)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalEncryption {
+    pub key_id: String,
 }
 
 impl LocalState {
@@ -50,6 +60,7 @@ impl LocalState {
             last_sync_at: None,
             initialized: false,
             last_gc_at: None,
+            encryption: None,
         }
     }
 }

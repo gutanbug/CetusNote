@@ -441,6 +441,7 @@ export const settings = {
       sync_key_required: "암호를 입력해야 동기화할 수 있어요",
       sync_key_wrong: "암호가 맞지 않아요",
       sync_json_changed: "다른 기기에서 암호 설정이 바뀌었어요. 다시 해 주세요",
+      sync_encryption_tampered: "원격 폴더의 암호화 설정이 바뀌었어요 · 동기화를 멈췄어요",
       sync_already_encrypted: "이미 암호화되어 있어요",
       sync_not_encrypted: "암호화되어 있지 않아요",
       sync_passphrase_short: "암호는 10자 이상이어야 해요",

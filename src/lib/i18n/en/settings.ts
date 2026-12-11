@@ -453,6 +453,8 @@ export const settings: Messages["settings"] = {
       sync_key_required: "Enter the passphrase to sync",
       sync_key_wrong: "Wrong passphrase",
       sync_json_changed: "The encryption settings changed on another device. Try again",
+      sync_encryption_tampered:
+        "The encryption settings in the remote folder changed · Sync stopped",
       sync_already_encrypted: "Already encrypted",
       sync_not_encrypted: "Not encrypted",
       sync_passphrase_short: "The passphrase must be at least 10 characters",
