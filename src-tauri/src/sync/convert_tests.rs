@@ -532,3 +532,75 @@ fn change_passphrase_keeps_record_authentic_for_other_devices() {
     assert!(unlock_root(&p.b.root, NEW_PASS).is_ok());
     assert!(cycle::run(&p.b, 11, SUFFIX).is_ok());
 }
+
+/// 옛 sync.json(세대 1, 같은 DEK로 인증됨)을 되돌려 놓으면 본 세대(2)보다 낮아 거절하고, 아무것도 쓰지 않는다
+#[test]
+fn replayed_older_sync_json_after_passphrase_change_is_refused() {
+    let d = tempfile::tempdir().unwrap();
+    let p = pair(d.path());
+    encryption_enable_root(&p.a.root, PASS).unwrap();
+    convert_all(&p.ws_dir, &p.ws_id, &p.dev_a);
+    let old = fs::read(p.ws_dir.join("sync.json")).unwrap();
+    change_passphrase_root(&p.a.root, NEW_PASS).unwrap();
+    let seen = state::read(&p.a.root).unwrap().unwrap().encryption.unwrap();
+    assert_eq!(seen.generation, 2);
+    fs::write(p.ws_dir.join("sync.json"), &old).unwrap();
+    assert_eq!(
+        code_of(cycle::run(&p.a, 11, SUFFIX)),
+        "sync_encryption_tampered"
+    );
+    assert_eq!(fs::read(p.ws_dir.join("sync.json")).unwrap(), old);
+    assert_eq!(
+        state::read(&p.a.root).unwrap().unwrap().encryption,
+        Some(seen)
+    );
+}
+
+/// 정상 진행: 기기 B가 세대 1을 본 뒤 기기 A가 암호를 바꾸면, B는 다음 사이클에서 세대 2를 받아들이고 표시를 올린다
+#[test]
+fn second_device_follows_generation_forward_after_passphrase_change() {
+    let d = tempfile::tempdir().unwrap();
+    let p = pair(d.path());
+    encryption_enable_root(&p.a.root, PASS).unwrap();
+    convert_all(&p.ws_dir, &p.ws_id, &p.dev_a);
+    cycle::run(&p.b, 11, SUFFIX).unwrap();
+    assert_eq!(
+        state::read(&p.b.root)
+            .unwrap()
+            .unwrap()
+            .encryption
+            .unwrap()
+            .generation,
+        1
+    );
+    change_passphrase_root(&p.a.root, NEW_PASS).unwrap();
+    cycle::run(&p.b, 11, SUFFIX).unwrap();
+    assert_eq!(
+        state::read(&p.b.root)
+            .unwrap()
+            .unwrap()
+            .encryption
+            .unwrap()
+            .generation,
+        2
+    );
+}
+
+/// 인증이 맞지 않는 기록은 상태 조회에서 `sync_encryption_tampered`로 드러난다 (off로 숨기지 않는다)
+#[test]
+fn tampered_record_surfaces_in_status_instead_of_off() {
+    let d = tempfile::tempdir().unwrap();
+    let p = pair(d.path());
+    encryption_enable_root(&p.a.root, PASS).unwrap();
+    let mut v = convert::read_sync_json(&p.ws_dir).unwrap();
+    v["encryption"]["name"] = json!("0000");
+    fs::write(
+        p.ws_dir.join("sync.json"),
+        serde_json::to_vec_pretty(&v).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        code_of(super::status(&p.a.root)),
+        "sync_encryption_tampered"
+    );
+}

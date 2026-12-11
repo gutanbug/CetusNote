@@ -143,7 +143,7 @@ pub fn status(root: &Path) -> Result<SyncStatus> {
     let (conflicts, conflict_counts) = pages::LocalPages::load(root)
         .map(|p| (p.conflicted_ids(), p.conflict_counts()))
         .unwrap_or_default();
-    let encryption = encryption_status(&ws_dir, reachable);
+    let encryption = encryption_status(&ws_dir, reachable)?;
     Ok(SyncStatus {
         connected: true,
         remote_path: Some(st.remote_path),
@@ -161,12 +161,13 @@ pub fn status(root: &Path) -> Result<SyncStatus> {
     })
 }
 
-fn encryption_status(ws_dir: &Path, reachable: bool) -> EncryptionStatus {
+/// 원격 암호화 상태. 읽기 오류(`sync_encryption_tampered` 등)는 그대로 돌려줘서 화면이 상태를 멈추고 오류 코드를 보이게 한다
+fn encryption_status(ws_dir: &Path, reachable: bool) -> Result<EncryptionStatus> {
     if !reachable {
-        return EncryptionStatus::off();
+        return Ok(EncryptionStatus::off());
     }
-    match convert::status_of(ws_dir) {
-        Ok(Some((state, left))) => EncryptionStatus {
+    Ok(match convert::status_of(ws_dir)? {
+        Some((state, left)) => EncryptionStatus {
             state: match state {
                 crypt::State::Off => "off",
                 crypt::State::On => "on",
@@ -176,8 +177,8 @@ fn encryption_status(ws_dir: &Path, reachable: bool) -> EncryptionStatus {
             convert_left: left,
             keychain_saved: crypt::keychain_saved(ws_dir),
         },
-        _ => EncryptionStatus::off(),
-    }
+        None => EncryptionStatus::off(),
+    })
 }
 
 /// 원격 폴더를 연결한다. 새 워크스페이스 id와 기기 id를 만들고 원격 구조를 준비한다.
@@ -372,8 +373,12 @@ pub fn unlock_root(root: &Path, passphrase: &str) -> Result<SyncStatus> {
 
 /// 암호화 켜기 (SYNC-09). 파일 변환은 사이클마다 조금씩 끝난다
 pub fn encryption_enable_root(root: &Path, passphrase: &str) -> Result<SyncStatus> {
-    let (st, ws_dir) = connected_dir(root)?;
+    let (mut st, ws_dir) = connected_dir(root)?;
     convert::enable(&ws_dir, &st.workspace_id, passphrase)?;
+    // 쓴 세대를 바로 로컬 표시에 남긴다 (되돌리기 방지)
+    if convert::ensure_key(&ws_dir, &mut st)? {
+        state::write(root, &st)?;
+    }
     status(root)
 }
 
@@ -384,6 +389,9 @@ pub fn encryption_disable_root(root: &Path) -> Result<SyncStatus> {
         state::write(root, &st)?;
     }
     convert::begin_disable(&ws_dir)?;
+    if convert::ensure_key(&ws_dir, &mut st)? {
+        state::write(root, &st)?;
+    }
     status(root)
 }
 
@@ -394,6 +402,9 @@ pub fn change_passphrase_root(root: &Path, passphrase: &str) -> Result<SyncStatu
         state::write(root, &st)?;
     }
     convert::change_passphrase(&ws_dir, passphrase)?;
+    if convert::ensure_key(&ws_dir, &mut st)? {
+        state::write(root, &st)?;
+    }
     status(root)
 }
 

@@ -85,6 +85,13 @@ fn gen_of(v: &Value) -> u64 {
         .unwrap_or(0)
 }
 
+/// 끄기 기록의 세대 (`encryptionOff.gen`). 없으면 0
+fn off_gen(v: &Value) -> u64 {
+    v.pointer("/encryptionOff/gen")
+        .and_then(Value::as_u64)
+        .unwrap_or(0)
+}
+
 /// `sync.json`을 원자적으로 다시 쓴다 (암호화 변경 전용). 세대를 올리고, `encryption`을 키로 다시 인증한 뒤,
 /// 다시 읽어 확인한다. 쓰는 사이 다른 기기가 바꾸었으면 `sync_json_changed`.
 /// `change`는 바꿀 값과 새 세대를 받는다 (`encryptionOff`는 `change`가 직접 인증한다).
@@ -201,6 +208,9 @@ pub fn ensure_key(ws_dir: &Path, st: &mut LocalState) -> Result<bool> {
         if !crypt::verify_off(&key, &root, &known.key_id) {
             return Err(crypt::tampered());
         }
+        if off_gen(&root) < known.generation {
+            return Err(crypt::tampered());
+        }
         forget_key(ws_dir, &st.workspace_id, &known.key_id);
         st.encryption = None;
         changed = true;
@@ -211,6 +221,11 @@ pub fn ensure_key(ws_dir: &Path, st: &mut LocalState) -> Result<bool> {
     };
     let (key, from_keychain) = key_for(ws_dir, &st.workspace_id, &enc.params.key_id)?;
     if !crypt::verify_encryption(&key, &root) {
+        return Err(crypt::tampered());
+    }
+    // 되돌리기 방지: 이 기기가 본 세대보다 낮은 기록은 받지 않는다 (쓰기 전에 멈춘다)
+    let seen = st.encryption.as_ref().map_or(0, |k| k.generation);
+    if enc.generation < seen {
         return Err(crypt::tampered());
     }
     let write = enc.state == State::On;
@@ -226,10 +241,11 @@ pub fn ensure_key(ws_dir: &Path, st: &mut LocalState) -> Result<bool> {
     if st
         .encryption
         .as_ref()
-        .is_none_or(|k| k.key_id != enc.params.key_id)
+        .is_none_or(|k| k.key_id != enc.params.key_id || k.generation != enc.generation)
     {
         st.encryption = Some(LocalEncryption {
             key_id: enc.params.key_id.clone(),
+            generation: enc.generation,
         });
         changed = true;
     }

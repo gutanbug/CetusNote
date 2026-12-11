@@ -34,11 +34,14 @@ pub struct LocalState {
     pub encryption: Option<LocalEncryption>,
 }
 
-/// 로컬 암호화 표시 (`encryption: { keyId }`)
+/// 로컬 암호화 표시 (`encryption: { keyId, gen }`). `gen`은 이 기기가 마지막으로 인증해 본 세대 (되돌리기 방지, §18)
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LocalEncryption {
     pub key_id: String,
+    /// 옛 상태 파일에는 없다 → 0 (아직 본 세대가 없다)
+    #[serde(rename = "gen", default)]
+    pub generation: u64,
 }
 
 impl LocalState {
