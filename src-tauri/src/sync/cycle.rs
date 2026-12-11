@@ -15,6 +15,7 @@
 
 use super::checkpoint;
 use super::conflict::{self, Snapshot};
+use super::convert;
 use super::first::{
     self, AssetTally, CONFLICT_SUFFIX_MAX, DEVICE_PLACEHOLDER, ENTRIES_PER_FRAGMENT, LogEntry,
     ReadErr, RemotePage,
@@ -987,7 +988,12 @@ impl Cycle<'_> {
 
 /// 「지금 동기화」: 받기 → 중복 기본 템플릿 정리 → 올리기. 처음 맞추기(SYNC-02)를 끝낸 뒤에만 한다
 pub fn run(ws: &Workspace, max_schema: u64, conflict_suffix: &str) -> Result<CycleResult> {
-    run_tuned(ws, max_schema, conflict_suffix, &Tuning::default())
+    let result = run_tuned(ws, max_schema, conflict_suffix, &Tuning::default())?;
+    // 성공한 주기 뒤 암호화 변환을 한 걸음 한다. 실패해도 주기 결과는 그대로이고 다음 주기에 다시 한다
+    if let Ok((st, ws_dir)) = first::connected(&ws.root) {
+        let _ = convert::step(&ws_dir, &st.device_id, convert::STEP_BUDGET);
+    }
+    Ok(result)
 }
 
 pub(super) fn run_tuned(
@@ -1004,6 +1010,8 @@ pub(super) fn run_tuned(
     }
     let root = ws.root.as_path();
     let (mut st, ws_dir) = first::connected(root)?;
+    // 암호화가 켜졌거나 끄는 중이면 키를 먼저 얻는다. 없으면 아무것도 쓰기 전에 멈춘다 (sync_key_required)
+    convert::ensure_key(&ws_dir, &st.workspace_id)?;
     if !st.initialized {
         return Err(StorageError::new(
             "sync_not_initialized",

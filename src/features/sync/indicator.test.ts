@@ -15,6 +15,7 @@ const base: SyncStatus = {
   blocked: [],
   conflicts: [],
   conflictCounts: {},
+  encryption: { state: "off", unlocked: false, convertLeft: 0, keychainSaved: false },
 };
 
 const on = (

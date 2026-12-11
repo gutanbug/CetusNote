@@ -420,6 +420,8 @@ pub struct Entry {
     pub key: Arc<Key>,
     /// true면 새로 쓰는 파일을 암호화한다 (`sync.json`은 제외)
     pub write_encrypted: bool,
+    /// 키체인에 DEK를 저장했는가 (실패하면 메모리에만 있다)
+    pub keychain_saved: bool,
 }
 
 static REGISTRY: LazyLock<Mutex<HashMap<PathBuf, Entry>>> =
@@ -431,13 +433,29 @@ fn registry() -> std::sync::MutexGuard<'static, HashMap<PathBuf, Entry>> {
 
 /// 워크스페이스 폴더의 키를 등록한다 (이미 있으면 바꾼다)
 pub fn set_key(ws_dir: &Path, key: Arc<Key>, write_encrypted: bool) {
-    registry().insert(
+    let mut reg = registry();
+    // 같은 키를 다시 등록하면 키체인 저장 여부를 유지한다
+    let keychain_saved = reg
+        .get(ws_dir)
+        .is_some_and(|e| e.keychain_saved && e.key.key_id_hex() == key.key_id_hex());
+    reg.insert(
         ws_dir.to_path_buf(),
         Entry {
             key,
             write_encrypted,
+            keychain_saved,
         },
     );
+}
+
+pub fn set_keychain_saved(ws_dir: &Path, saved: bool) {
+    if let Some(e) = registry().get_mut(ws_dir) {
+        e.keychain_saved = saved;
+    }
+}
+
+pub fn keychain_saved(ws_dir: &Path) -> bool {
+    get(ws_dir).is_some_and(|e| e.keychain_saved)
 }
 
 /// 등록을 지운다 (연결 끊기 · 잠금)
@@ -506,6 +524,7 @@ fn account(ws_id: &str, key_id: &str) -> String {
 }
 
 /// `service`는 앱 식별자(`app.config().identifier`)를 넘긴다 (connections.rs와 같다)
+#[cfg(not(test))]
 pub fn store_key(service: &str, ws_id: &str, key: &Key) -> Result<()> {
     let e =
         keyring::Entry::new(service, &account(ws_id, &key.key_id_hex())).map_err(keychain_err)?;
@@ -514,6 +533,7 @@ pub fn store_key(service: &str, ws_id: &str, key: &Key) -> Result<()> {
 }
 
 /// 키체인에서 DEK를 읽는다. 없으면 None. 읽은 DEK의 keyId가 `key_id`와 다르면 `sync_bad_remote`.
+#[cfg(not(test))]
 pub fn load_key(service: &str, ws_id: &str, key_id: &str) -> Result<Option<Arc<Key>>> {
     let e = keyring::Entry::new(service, &account(ws_id, key_id)).map_err(keychain_err)?;
     let secret = match e.get_password() {
@@ -533,12 +553,46 @@ pub fn load_key(service: &str, ws_id: &str, key_id: &str) -> Result<Option<Arc<K
     Ok(Some(Arc::new(key)))
 }
 
+#[cfg(not(test))]
 pub fn delete_key(service: &str, ws_id: &str, key_id: &str) -> Result<()> {
     let e = keyring::Entry::new(service, &account(ws_id, key_id)).map_err(keychain_err)?;
     match e.delete_credential() {
         Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
         Err(err) => Err(keychain_err(err)),
     }
+}
+
+/// 키체인 서비스 이름 (`tauri.conf.json`의 identifier)
+pub const KEYCHAIN_SERVICE: &str = "dev.cetusnote.app";
+
+const NAME_REL: &str = "sync.json#name";
+
+/// 워크스페이스 이름을 DEK로 봉한다 (hex). `sync.json.encryption.name`에 쓴다
+pub fn seal_name(key: &Key, name: &str) -> Result<String> {
+    Ok(hex(&encrypt_file(key, NAME_REL, name.as_bytes())?))
+}
+
+/// `seal_name`의 역연산
+pub fn open_name(key: &Key, sealed: &str) -> Result<String> {
+    let raw = unhex(sealed).ok_or_else(|| Problem::BadRemote.error())?;
+    let plain = decrypt_file(key, NAME_REL, &raw)?;
+    String::from_utf8(plain).map_err(|_| Problem::BadRemote.error())
+}
+
+// 테스트는 실제 키체인을 건드리지 않는다
+#[cfg(test)]
+pub fn store_key(_service: &str, _ws_id: &str, _key: &Key) -> Result<()> {
+    Ok(())
+}
+
+#[cfg(test)]
+pub fn load_key(_service: &str, _ws_id: &str, _key_id: &str) -> Result<Option<Arc<Key>>> {
+    Ok(None)
+}
+
+#[cfg(test)]
+pub fn delete_key(_service: &str, _ws_id: &str, _key_id: &str) -> Result<()> {
+    Ok(())
 }
 
 #[cfg(test)]

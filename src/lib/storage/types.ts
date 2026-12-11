@@ -559,6 +559,16 @@ export interface SyncStatus {
   conflicts: string[];
   /** 페이지별 남은 충돌 수 (배너의 「N곳」). 연결하지 않았으면 {} */
   conflictCounts: Record<string, number>;
+  /** 원격 암호화 상태 (SYNC-09, docs/product/sync.md §18). 연결하지 않았으면 off */
+  encryption: {
+    state: "off" | "on" | "disabling";
+    /** 이 실행에서 키를 등록했는가 */
+    unlocked: boolean;
+    /** 아직 바뀌지 않은 파일 수 */
+    convertLeft: number;
+    /** 키를 OS 키체인에 저장했는가 */
+    keychainSaved: boolean;
+  };
 }
 
 // ---- 충돌 해결 (SYNC-07, docs/product/sync.md §11)

@@ -27,6 +27,7 @@ const status = (devices: SyncDevice[], connected = true): SyncStatus => ({
   blocked: [],
   conflicts: [],
   conflictCounts: {},
+  encryption: { state: "off", unlocked: false, convertLeft: 0, keychainSaved: false },
 });
 
 const recent = new Date(NOW - 60_000).toISOString();

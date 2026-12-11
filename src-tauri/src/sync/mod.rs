@@ -8,6 +8,9 @@ pub mod conflict;
 mod conflict_tests;
 #[cfg(test)]
 mod converge_tests;
+pub mod convert;
+#[cfg(test)]
+mod convert_tests;
 pub mod crypt;
 pub mod cycle;
 pub mod first;
@@ -29,7 +32,7 @@ use serde::Serialize;
 use serde_json::json;
 use state::LocalState;
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 
@@ -55,6 +58,32 @@ pub struct SyncStatus {
     pub conflicts: Vec<String>,
     /// 페이지별 남은 충돌 수 (배너의 「N곳」). 연결하지 않았으면 {}
     pub conflict_counts: HashMap<String, usize>,
+    /// 원격 암호화 상태 (SYNC-09). 연결하지 않았거나 원격을 읽지 못하면 off
+    pub encryption: EncryptionStatus,
+}
+
+/// 원격 암호화 상태 (SYNC-09). state는 "off" · "on" · "disabling"
+#[derive(Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct EncryptionStatus {
+    pub state: &'static str,
+    /// 이 실행에서 키를 등록했는가 (암호를 물어보지 않아도 된다)
+    pub unlocked: bool,
+    /// 아직 바뀌지 않은 파일 수 (이 기기가 바꿀 수 있는 것)
+    pub convert_left: u64,
+    /// 키를 OS 키체인에 저장했는가. false면 실행마다 암호를 다시 묻는다
+    pub keychain_saved: bool,
+}
+
+impl EncryptionStatus {
+    fn off() -> Self {
+        EncryptionStatus {
+            state: "off",
+            unlocked: false,
+            convert_left: 0,
+            keychain_saved: false,
+        }
+    }
 }
 
 /// 고른 폴더 검사 결과 (SyncProbe)
@@ -90,6 +119,7 @@ fn disconnected_status() -> SyncStatus {
         blocked: Vec::new(),
         conflicts: Vec::new(),
         conflict_counts: HashMap::new(),
+        encryption: EncryptionStatus::off(),
     }
 }
 
@@ -113,6 +143,7 @@ pub fn status(root: &Path) -> Result<SyncStatus> {
     let (conflicts, conflict_counts) = pages::LocalPages::load(root)
         .map(|p| (p.conflicted_ids(), p.conflict_counts()))
         .unwrap_or_default();
+    let encryption = encryption_status(&ws_dir, &st.device_id, reachable);
     Ok(SyncStatus {
         connected: true,
         remote_path: Some(st.remote_path),
@@ -126,7 +157,27 @@ pub fn status(root: &Path) -> Result<SyncStatus> {
         blocked,
         conflicts,
         conflict_counts,
+        encryption,
     })
+}
+
+fn encryption_status(ws_dir: &Path, device_id: &str, reachable: bool) -> EncryptionStatus {
+    if !reachable {
+        return EncryptionStatus::off();
+    }
+    match convert::status_of(ws_dir, device_id) {
+        Ok(Some((state, left))) => EncryptionStatus {
+            state: match state {
+                crypt::State::Off => "off",
+                crypt::State::On => "on",
+                crypt::State::Disabling => "disabling",
+            },
+            unlocked: crypt::get(ws_dir).is_some(),
+            convert_left: left,
+            keychain_saved: crypt::keychain_saved(ws_dir),
+        },
+        _ => EncryptionStatus::off(),
+    }
 }
 
 /// 원격 폴더를 연결한다. 새 워크스페이스 id와 기기 id를 만들고 원격 구조를 준비한다.
@@ -143,6 +194,18 @@ pub fn connect_with(
     device_name: &str,
     workspace_id: Option<&str>,
 ) -> Result<SyncStatus> {
+    connect_with_key(root, remote_path, device_name, workspace_id, None)
+}
+
+/// 연결 (SYNC-09 포함). 암호화된 원격이면 `passphrase`로 풀거나 키체인 키를 쓴다. 없으면 `sync_key_required`.
+/// 새 워크스페이스에 `passphrase`를 주면 처음부터 암호화해서 올린다.
+pub fn connect_with_key(
+    root: &Path,
+    remote_path: &Path,
+    device_name: &str,
+    workspace_id: Option<&str>,
+    passphrase: Option<&str>,
+) -> Result<SyncStatus> {
     let name = remote::validate_device_name(device_name)?;
     if state::read(root)?.is_some() {
         return Err(StorageError::new(
@@ -155,15 +218,23 @@ pub fn connect_with(
     }
     let device_id = new_id()?;
     let now = now_iso();
+    let created = workspace_id.is_none();
     let (workspace_id, ws_dir) = match workspace_id {
         Some(id) => (id.to_owned(), remote::join_workspace(remote_path, id)?),
         None => {
             let id = new_id()?;
             let title = commands::workspace_display_name(root);
             let dir = remote::create_workspace(remote_path, &id, &now, &title)?;
+            if let Some(p) = passphrase {
+                convert::enable(&dir, &id, p)?;
+            }
             (id, dir)
         }
     };
+    // 기존 원격이면 키를 확인한다. 키가 없으면 기기 파일을 쓰기 전에 멈춘다 (sync_key_required)
+    if !created {
+        convert::join_key(&ws_dir, &workspace_id, passphrase)?;
+    }
     remote::create_log_dir(&ws_dir, &device_id)?;
     remote::write_device(
         &ws_dir,
@@ -259,7 +330,10 @@ pub fn gc_now(root: &Path, force: bool) -> Result<gc::GcResult> {
         return Ok(gc::GcResult::default());
     }
     let ws_dir = remote::workspace_dir(Path::new(&st.remote_path), &st.workspace_id);
+    // 암호화가 켜져 있으면 키가 있어야 읽고 정리할 수 있다. 남은 평문·암호문 변환도 이때 끝낸다
+    convert::ensure_key(&ws_dir, &st.workspace_id)?;
     let result = gc::run(root, &ws_dir, now)?;
+    convert::step(&ws_dir, &st.device_id, usize::MAX)?;
     st.last_gc_at = Some(gc::stamp(now));
     state::write(root, &st)?;
     Ok(result)
@@ -267,7 +341,57 @@ pub fn gc_now(root: &Path, force: bool) -> Result<gc::GcResult> {
 
 /// 이 기기만 연결을 끊는다. 로컬 상태 파일만 지운다
 pub fn disconnect(root: &Path) -> Result<SyncStatus> {
+    if let Some(st) = state::read(root)? {
+        let ws_dir = remote::workspace_dir(Path::new(&st.remote_path), &st.workspace_id);
+        // 키는 등록부와 키체인에서 지운다. 다시 연결하면 암호를 물어본다
+        let key_id = crypt::get(&ws_dir).map(|e| e.key.key_id_hex()).or_else(|| {
+            convert::encryption_of(&ws_dir)
+                .ok()
+                .flatten()
+                .map(|e| e.params.key_id)
+        });
+        if let Some(key_id) = key_id {
+            let _ = crypt::delete_key(crypt::KEYCHAIN_SERVICE, &st.workspace_id, &key_id);
+        }
+        crypt::clear(&ws_dir);
+    }
     state::remove(root)?;
+    status(root)
+}
+
+fn connected_dir(root: &Path) -> Result<(state::LocalState, PathBuf)> {
+    let st = state::read(root)?.ok_or_else(not_connected)?;
+    let ws_dir = remote::workspace_dir(Path::new(&st.remote_path), &st.workspace_id);
+    Ok((st, ws_dir))
+}
+
+/// 암호 입력 (SYNC-09): 키를 풀어 등록하고 키체인에 저장한다. 틀리면 `sync_key_wrong`
+pub fn unlock_root(root: &Path, passphrase: &str) -> Result<SyncStatus> {
+    let (st, ws_dir) = connected_dir(root)?;
+    convert::unlock(&ws_dir, &st.workspace_id, passphrase)?;
+    status(root)
+}
+
+/// 암호화 켜기 (SYNC-09). 파일 변환은 사이클마다 조금씩 끝난다
+pub fn encryption_enable_root(root: &Path, passphrase: &str) -> Result<SyncStatus> {
+    let (st, ws_dir) = connected_dir(root)?;
+    convert::enable(&ws_dir, &st.workspace_id, passphrase)?;
+    status(root)
+}
+
+/// 암호화 끄기 (SYNC-09): 쓰기는 평문으로 바꾸고 변환은 사이클마다 끝낸다
+pub fn encryption_disable_root(root: &Path) -> Result<SyncStatus> {
+    let (st, ws_dir) = connected_dir(root)?;
+    convert::ensure_key(&ws_dir, &st.workspace_id)?;
+    convert::begin_disable(&ws_dir)?;
+    status(root)
+}
+
+/// 암호 바꾸기 (SYNC-09): 키가 있는 기기에서만 (키체인 또는 이 실행의 등록)
+pub fn change_passphrase_root(root: &Path, passphrase: &str) -> Result<SyncStatus> {
+    let (st, ws_dir) = connected_dir(root)?;
+    convert::ensure_key(&ws_dir, &st.workspace_id)?;
+    convert::change_passphrase(&ws_dir, passphrase)?;
     status(root)
 }
 
@@ -320,21 +444,45 @@ pub async fn sync_pick_remote(
     commands::with_workspace(&state, |ws| Ok(Some(probe_at(&path, &ws.root))))
 }
 
+/// `passphrase`는 암호화된 원격을 여는 암호(또는 새 워크스페이스를 암호화해서 올릴 때의 암호)다.
+/// 키가 없는데 암호화된 원격이면 `sync_key_required`를 돌려준다
 #[tauri::command]
 pub fn sync_connect(
     state: State<AppState>,
     remote_path: String,
     device_name: String,
     workspace_id: Option<String>,
+    passphrase: Option<String>,
 ) -> Result<SyncStatus> {
     commands::with_workspace(&state, |ws| {
-        connect_with(
+        connect_with_key(
             &ws.root,
             Path::new(&remote_path),
             &device_name,
             workspace_id.as_deref(),
+            passphrase.as_deref(),
         )
     })
+}
+
+#[tauri::command]
+pub fn sync_unlock(state: State<AppState>, passphrase: String) -> Result<SyncStatus> {
+    commands::with_workspace(&state, |ws| unlock_root(&ws.root, &passphrase))
+}
+
+#[tauri::command]
+pub fn sync_encryption_enable(state: State<AppState>, passphrase: String) -> Result<SyncStatus> {
+    commands::with_workspace(&state, |ws| encryption_enable_root(&ws.root, &passphrase))
+}
+
+#[tauri::command]
+pub fn sync_encryption_disable(state: State<AppState>) -> Result<SyncStatus> {
+    commands::with_workspace(&state, |ws| encryption_disable_root(&ws.root))
+}
+
+#[tauri::command]
+pub fn sync_change_passphrase(state: State<AppState>, passphrase: String) -> Result<SyncStatus> {
+    commands::with_workspace(&state, |ws| change_passphrase_root(&ws.root, &passphrase))
 }
 
 #[tauri::command]
