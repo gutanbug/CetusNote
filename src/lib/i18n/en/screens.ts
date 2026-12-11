@@ -56,10 +56,19 @@ export const screens: Messages["screens"] = {
       start: "Extend or shorten start",
       due: "Extend or shorten due",
     },
+    conflict: {
+      nav: "Previous or next conflict",
+      pickOurs: "Use this device's value",
+      pickTheirs: "Use the remote value",
+      pickBoth: "Keep both",
+      edit: "Edit directly",
+      save: "Save resolution",
+    },
     groups: {
       app: "App",
       edit: "Editing",
       calendar: "Calendar",
+      conflict: "Conflict resolution screen",
       markdown: "Markdown input (at the start of a line)",
     },
     app: {

@@ -50,6 +50,20 @@ describe("syncIndicator (SYNC-05)", () => {
     expect(on({}, { errorCode: "sync_timeout" })).toEqual({ state: "offline", count: 0 });
   });
 
+  it("충돌 페이지가 있으면 conflict와 개수, 끊김보다는 뒤 보류보다는 앞", () => {
+    expect(on({ conflicts: ["a", "b"] })).toEqual({ state: "conflict", count: 2 });
+    expect(on({ conflicts: ["a"], blocked: ["b", "c"] })).toEqual({
+      state: "conflict",
+      count: 1,
+    });
+    expect(on({ conflicts: ["a"] }, { errorCode: "sync_apply_failed" })).toEqual({
+      state: "conflict",
+      count: 1,
+    });
+    expect(on({ reachable: false, conflicts: ["a"] })).toEqual({ state: "offline", count: 0 });
+    expect(on({ conflicts: ["a"] }, { syncing: true })).toEqual({ state: "syncing", count: 0 });
+  });
+
   it("보류 페이지가 있으면 held와 개수, 끊김보다는 뒤", () => {
     expect(on({ blocked: ["a", "b"] })).toEqual({ state: "held", count: 2 });
     expect(on({ blocked: ["a"] }, { errorCode: "sync_bad_remote" })).toEqual({

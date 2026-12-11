@@ -59,6 +59,16 @@ const calendarShortcuts = (s: ShortcutMessages): Shortcut[] => [
   { name: s.calendar.due, keys: ["⌥", "⇧", "←/→"] },
 ];
 
+/** 충돌 해결 화면에서만 — 해결 화면이 열려 있을 때 쓴다 (SYNC-07) */
+const conflictShortcuts = (s: ShortcutMessages): Shortcut[] => [
+  { name: s.conflict.nav, keys: ["↑", "↓"] },
+  { name: s.conflict.pickOurs, keys: ["1"] },
+  { name: s.conflict.pickTheirs, keys: ["2"] },
+  { name: s.conflict.pickBoth, keys: ["3"] },
+  { name: s.conflict.edit, keys: ["E"] },
+  { name: s.conflict.save, keys: ["⌘", "↵"] },
+];
+
 /** 마크다운 단축 입력은 슬래시 메뉴 항목의 힌트에서 가져온다(한 곳에서만 고치게) */
 const markdownShortcuts = (): Shortcut[] =>
   SLASH_ITEMS.filter((i) => i.hint).map((i) => ({
@@ -72,6 +82,7 @@ export function shortcutGroups(s: ShortcutMessages = msg().screens.shortcuts): S
     { title: s.groups.app, items: appShortcuts(s) },
     { title: s.groups.edit, items: editShortcuts(s) },
     { title: s.groups.calendar, items: calendarShortcuts(s) },
+    { title: s.groups.conflict, items: conflictShortcuts(s) },
     { title: s.groups.markdown, items: markdownShortcuts() },
   ];
 }

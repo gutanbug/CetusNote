@@ -56,10 +56,19 @@ export const screens = {
       start: "시작 늘리기·줄이기",
       due: "마감 늘리기·줄이기",
     },
+    conflict: {
+      nav: "이전·다음 충돌",
+      pickOurs: "이 기기 값 고르기",
+      pickTheirs: "원격 값 고르기",
+      pickBoth: "둘 다 남기기",
+      edit: "직접 고치기",
+      save: "해결 저장",
+    },
     groups: {
       app: "앱",
       edit: "편집",
       calendar: "캘린더",
+      conflict: "충돌 해결 화면",
       markdown: "마크다운 입력 (줄 맨 앞에서)",
     },
     app: {

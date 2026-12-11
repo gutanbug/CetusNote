@@ -6,6 +6,7 @@ import { getStorage } from "@/lib/storage/default";
 import { APPLY_FAILED, createSyncStore } from "./sync-store";
 import { createEditingHint } from "./editing-hint";
 import { findPageHint } from "./page-hint";
+import { createConflictStore } from "./conflict-store";
 import type { SyncState, SyncWrites } from "./sync-store";
 
 export {
@@ -18,6 +19,23 @@ export {
 export { createAutoSync, type AutoSync, type AutoReason } from "./auto";
 export { createEditingHint, type EditingHint } from "./editing-hint";
 export { syncIndicator, type SyncIndicator, type SyncIndicatorState } from "./indicator";
+export {
+  createConflictStore,
+  picksOf,
+  type ConflictDeps,
+  type ConflictHooks,
+  type ConflictState,
+  type ConflictView,
+} from "./conflict-store";
+export {
+  allPicked,
+  applyPicks,
+  defaultPicks,
+  nextConflict,
+  pickAll,
+  prevConflict,
+} from "./conflict-picks";
+export { alignBlocks, type DiffCell, type DiffRow, type DiffSegment } from "./diff-align";
 
 /** 앱 단위 동기화 스토어. 설정 › 동기화 탭이 읽는다. 처음 맞추기·지금 동기화는 저장 → 실행 → 바깥 변경 반영 순서로 한다 */
 export const syncStore = createSyncStore(getStorage(), {
@@ -36,6 +54,24 @@ async function applySyncWrites(result: SyncWrites): Promise<void> {
     ? await getStorage().readPages(result.written)
     : { pages: [], errors: [] };
   pagesStore.getState().applyExternal({ pages: read.pages, removed: result.removed, base });
+}
+
+/**
+ * 충돌 해결 스토어 (SYNC-07). 해결로 바뀐 페이지를 바깥 변경과 같은 경로로 반영한다.
+ * 사본을 휴지통으로 옮겼을 수 있어 바뀐 파일 목록도 함께 확인한다
+ */
+export const conflictStore = createConflictStore(getStorage(), {
+  refreshSync: () => syncStore.getState().load(),
+  applyOutside: (pageId) => applyResolvedPage(pageId),
+});
+
+async function applyResolvedPage(pageId: string): Promise<void> {
+  const storage = getStorage();
+  const base = pagesStore.getState().pages;
+  const changes = await storage.scanChanges();
+  const ids = [...new Set([pageId, ...changes.changed])];
+  const read = await storage.readPages(ids);
+  pagesStore.getState().applyExternal({ pages: read.pages, removed: changes.removed, base });
 }
 
 /**
