@@ -12,7 +12,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { toast } from "@/components/ui/toast";
-import { APPLY_FAILED, syncStore, useSync } from "@/features/sync";
+import { APPLY_FAILED, syncNowAndNotify, syncStore, useSync } from "@/features/sync";
 import { getLocale, useMessages } from "@/lib/i18n";
 import { currentPlatform, revealLabel } from "@/lib/platform-labels";
 import { canReveal, revealInFinder } from "@/lib/storage/open-link";
@@ -304,20 +304,13 @@ const formatWhen = (iso: string) =>
     new Date(iso),
   );
 
-/** 지금 동기화 (SYNC-03): 받기 → 올리기. 결과는 토스트로 알린다. 자동 시점·⌘K 명령은 SYNC-04 */
+/** 지금 동기화 (SYNC-03): 받기 → 올리기. 결과는 토스트로 알린다. 같은 동작을 ⌘K 명령과 자동 시점(SYNC-04)도 쓴다 */
 function SyncNowRow({ status }: { status: SyncStatus }) {
   const t = useMessages().settings.sync;
   const syncing = useSync((s) => s.syncing);
   const loading = useSync((s) => s.loading);
-  const errorText = useErrorText();
 
-  const start = async () => {
-    const result = await syncStore.getState().syncNow(t.conflictSuffix);
-    const code = syncStore.getState().errorCode;
-    if (result) toast(t.nowDone(result));
-    // 동기화가 끝났어도 화면 반영에 실패했으면 함께 알린다
-    if (code && (!result || code === APPLY_FAILED)) toast.error(errorText(code));
-  };
+  const start = () => syncNowAndNotify();
 
   return (
     <SettingsRow

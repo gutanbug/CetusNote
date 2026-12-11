@@ -6,6 +6,7 @@ import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { Toaster } from "@/components/ui/toast";
 import {
   useAutoBackupOnOpen,
+  useAutoSync,
   useExternalChanges,
   useKeptExternalNotice,
   useLoadWorkspaceOnOpen,
@@ -105,6 +106,7 @@ export default function App() {
   useAutoBackupOnOpen();
   useAutoUpdateChecks();
   useExternalChanges();
+  useAutoSync();
   useKeptExternalNotice(openVersionHistory);
   useReminderAlerts();
   useTrayTimerStatus();

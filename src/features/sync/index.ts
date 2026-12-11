@@ -1,7 +1,9 @@
 import { useStore } from "zustand";
+import { toast } from "@/components/ui/toast";
+import { msg } from "@/lib/i18n";
 import { pagesStore } from "@/features/pages";
 import { getStorage } from "@/lib/storage/default";
-import { createSyncStore } from "./sync-store";
+import { APPLY_FAILED, createSyncStore } from "./sync-store";
 import type { SyncState, SyncWrites } from "./sync-store";
 
 export {
@@ -11,6 +13,7 @@ export {
   type SyncState,
   type SyncWrites,
 } from "./sync-store";
+export { createAutoSync, type AutoSync, type AutoReason } from "./auto";
 
 /** 앱 단위 동기화 스토어. 설정 › 동기화 탭이 읽는다. 처음 맞추기·지금 동기화는 저장 → 실행 → 바깥 변경 반영 순서로 한다 */
 export const syncStore = createSyncStore(getStorage(), {
@@ -33,4 +36,42 @@ async function applySyncWrites(result: SyncWrites): Promise<void> {
 
 export function useSync<T>(selector: (s: SyncState) => T): T {
   return useStore(syncStore, selector);
+}
+
+/** 오류 코드를 문구로. 모르는 코드는 일반 문구 */
+export function syncErrorText(code: string | null): string {
+  const t = msg().settings.sync;
+  return code && code in t.errors ? t.errors[code as keyof typeof t.errors] : t.errors.io;
+}
+
+/**
+ * 지금 동기화 (SYNC-03 버튼 · SYNC-04 ⌘K 명령): 결과와 오류를 토스트로 알린다.
+ * 이미 도는 중이면 아무것도 알리지 않는다
+ */
+export async function syncNowAndNotify(): Promise<void> {
+  const t = msg().settings.sync;
+  if (syncStore.getState().syncing) return;
+  const result = await syncStore.getState().syncNow(t.conflictSuffix);
+  const code = syncStore.getState().errorCode;
+  if (result) toast(t.nowDone(result));
+  // 동기화가 끝났어도 화면 반영에 실패했으면 함께 알린다
+  if (code && (!result || code === APPLY_FAILED)) toast.error(syncErrorText(code));
+}
+
+/** 동기화를 시작해도 되는 연결 상태인가 (연결 · 처음 맞추기 끝남) */
+export function syncReady(): boolean {
+  const s = syncStore.getState().status;
+  return !!s?.connected && s.initialized;
+}
+
+/**
+ * 자동 동기화 한 번 (SYNC-04). 조용히 돈다 — 연결이 끊긴 것 등은 설정 › 동기화가 보여 주고,
+ * 사용자가 알아야 하는 결과(충돌 사본 · 새 버전 보류 · 화면 반영 실패)만 알린다
+ */
+export async function runAutoSync(): Promise<void> {
+  const t = msg().settings.sync;
+  const result = await syncStore.getState().syncNow(t.conflictSuffix);
+  if (!result) return;
+  if (result.conflictCopies || result.blocked) toast(t.nowDone(result));
+  if (syncStore.getState().errorCode === APPLY_FAILED) toast.error(syncErrorText(APPLY_FAILED));
 }

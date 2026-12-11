@@ -20,6 +20,7 @@ export const screens = {
     close: "닫기",
     cmd: {
       connections: "외부 서비스 연결",
+      syncNow: "지금 동기화",
       lightTheme: "라이트 테마로 바꾸기",
       darkTheme: "다크 테마로 바꾸기",
       systemTheme: "시스템 테마 따르기",

@@ -41,10 +41,12 @@ import {
   Trash2,
   type LucideIcon,
   X,
+  FolderSync,
   RefreshCw,
   ScrollText,
 } from "lucide-react";
 import { checkForUpdates } from "@/features/updater";
+import { syncNowAndNotify, useSync } from "@/features/sync";
 import { openWhatsNewForCurrent } from "@/features/release-notes";
 import * as React from "react";
 import {
@@ -136,6 +138,7 @@ function useCommands(): Command[] {
   const collapsed = useSession((s) => s.sidebarCollapsed);
   const focusMode = useMainUi((s) => s.focusMode);
   const favorites = useMeta((s) => s.meta?.favorites);
+  const canSync = useSync((s) => !!s.status?.connected && s.status.initialized);
   return React.useMemo(() => {
     const page =
       activeId && visibleIds(pages).has(activeId) && pages[activeId]?.kind === "page"
@@ -281,6 +284,23 @@ function useCommands(): Command[] {
         icon: Link2,
         run: () => ui.openSettings("connections"),
       },
+      // 지금 동기화 (SYNC-04): 동기화 폴더에 연결하고 처음 맞추기를 끝냈을 때만
+      ...(canSync
+        ? [
+            {
+              id: "sync-now",
+              title: m.screens.palette.cmd.syncNow,
+              keywords: [
+                "sync",
+                "synchronize",
+                "동기화", // i18n-ignore
+                "맞추기", // i18n-ignore
+              ],
+              icon: FolderSync,
+              run: () => void syncNowAndNotify(),
+            },
+          ]
+        : []),
       {
         id: "check-update",
         title: m.screens.palette.cmd.checkUpdate,
@@ -384,7 +404,7 @@ function useCommands(): Command[] {
       );
     }
     return list;
-  }, [pages, activeId, theme, collapsed, focusMode, favorites, m]);
+  }, [pages, activeId, theme, collapsed, focusMode, favorites, canSync, m]);
 }
 
 /** 열고 난 뒤 본문으로 (렌더가 끝난 다음 프레임) */

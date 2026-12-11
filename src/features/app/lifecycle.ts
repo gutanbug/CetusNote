@@ -2,10 +2,12 @@ import { msg } from "@/lib/i18n";
 import { toast } from "@/components/ui/toast";
 import { metaStore } from "@/features/meta";
 import { remindersStore } from "@/features/reminders";
-import { onKeptExternal, pagesStore } from "@/features/pages";
+import { onKeptExternal, onLocalEdit, pagesStore } from "@/features/pages";
 import { sessionStore } from "@/features/session";
 import { workspaceStore } from "@/features/workspace";
 import { runAutoBackup, runQuitBackup } from "@/features/backup";
+import { createAutoSync, runAutoSync, syncReady, syncStore } from "@/features/sync";
+import { AUTO_POLL_MS } from "@/features/sync/auto";
 import { getStorage, isTauri } from "@/lib/storage/default";
 import {
   confirmQuit,
@@ -137,6 +139,74 @@ export function useExternalChanges() {
   }, []);
 }
 
+/**
+ * 자동 동기화 시점 (SYNC-04, sync.md §6.2). 연결돼 있고 처음 맞추기를 끝냈으며 워크스페이스를 읽은 뒤에만 돈다.
+ * 설정의 연결·처음 맞추기가 도는 중(loading)에는 건너뛴다
+ */
+export const autoSync = createAutoSync({
+  canSync: () => {
+    const path = workspaceStore.getState().workspace?.path;
+    return !!path && launchGate.isReady(path) && syncReady() && !syncStore.getState().loading;
+  },
+  run: () => runAutoSync(),
+});
+
+/**
+ * 자동 동기화를 앱 이벤트에 잇는다 (SYNC-04): 워크스페이스 준비 → 받기·올리기, 페이지 편집 → 10초 멈춤·60초 상한 올리기,
+ * 페이지 바꾸기 · 창이 포커스를 잃음 → 남은 올리기, 포커스 복귀 · 보이는 동안 60초마다 · 페이지 열기 → 받기
+ */
+export function useAutoSync() {
+  useEffect(() => {
+    let startedFor: string | null = null;
+    const begin = () => {
+      const path = workspaceStore.getState().workspace?.path;
+      if (!path || !launchGate.isReady(path) || startedFor === path) return;
+      startedFor = path;
+      // 연결 상태를 먼저 읽는다 (설정 › 동기화를 열지 않았어도)
+      void syncStore
+        .getState()
+        .load()
+        .then(() => autoSync.start());
+    };
+    begin();
+    const offReady = launchGate.onReady(begin);
+    const offWorkspace = workspaceStore.subscribe(begin);
+    // 저장 큐에 들어간 변경만 편집으로 본다 — 본문 읽어 오기(지연 로드)는 빠지고, 동기화가 받아서 바꾼 페이지도 뺀다
+    const offPages = onLocalEdit(() => {
+      const sync = syncStore.getState();
+      if (!sync.syncing && !sync.loading) autoSync.noteEdit();
+    });
+    let active = sessionStore.getState().activeId;
+    const offSession = sessionStore.subscribe((s) => {
+      if (s.activeId === active) return;
+      active = s.activeId;
+      // 떠난 페이지의 남은 편집을 올리고(받기도 함께), 이미 했으면 연 페이지를 위해 받는다
+      void autoSync.noteLeave().then(() => autoSync.noteOpen());
+    });
+    const onFocus = () => {
+      if (document.visibilityState === "visible") void autoSync.noteFocus();
+    };
+    const onBlur = () => void autoSync.noteLeave();
+    const onVisibility = () => (document.visibilityState === "visible" ? onFocus() : onBlur());
+    window.addEventListener("focus", onFocus);
+    window.addEventListener("blur", onBlur);
+    document.addEventListener("visibilitychange", onVisibility);
+    const timer = setInterval(() => {
+      if (document.visibilityState === "visible") void autoSync.notePoll();
+    }, AUTO_POLL_MS);
+    return () => {
+      offReady();
+      offWorkspace();
+      offPages();
+      offSession();
+      window.removeEventListener("focus", onFocus);
+      window.removeEventListener("blur", onBlur);
+      document.removeEventListener("visibilitychange", onVisibility);
+      clearInterval(timer);
+    };
+  }, []);
+}
+
 /** 한 번 확인하고 반영한다. 반영한 내용을 돌려준다(테스트용) */
 export async function checkExternalChanges(storage = getStorage()) {
   const base = pagesStore.getState().pages;
@@ -250,6 +320,9 @@ export function useSaveOnClose() {
       if (!sessionStore.getState().autoBackup) return null;
       return runQuitBackup(getStorage());
     };
+    /** 종료 전 백업(DATA-05)과 남은 동기화 올리기(SYNC-04)를 함께 — 둘 다 같은 5초 상한 안에서, 넘으면 다음 실행 때 */
+    const beforeQuit = () =>
+      Promise.all([backupOnQuit().catch(() => null), autoSync.flushForQuit()]);
     let disposed = false;
     const unlistens: Array<() => void> = [];
     const keep = (p: Promise<() => void>) =>
@@ -259,7 +332,7 @@ export function useSaveOnClose() {
         // 닫기 이벤트 안에서 먼저 막아야 한다. 저장을 기다린 뒤에 막으면 이미 닫히는 중이다 (DATA-02)
         preventClose();
         if (await saveAll()) {
-          await withTimeout(backupOnQuit, QUIT_BACKUP_TIMEOUT_MS);
+          await withTimeout(beforeQuit, QUIT_BACKUP_TIMEOUT_MS);
           await destroyCurrentWindow();
           return;
         }
@@ -277,7 +350,7 @@ export function useSaveOnClose() {
       onQuitRequested(() =>
         runQuitFlow({
           saveAll,
-          backup: backupOnQuit,
+          backup: beforeQuit,
           confirmQuit,
           notify: (message, action) => toast.error(message, action ? { action } : undefined),
         }),

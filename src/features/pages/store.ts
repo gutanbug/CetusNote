@@ -20,6 +20,7 @@ import { currentWorkspaceGeneration } from "@/features/workspace/generation";
 import { createHistoryRecorder, fingerprint, type HistoryRecorder } from "../history/recorder";
 import { isBodyLoaded, sameValue, UNLOADED_BODY } from "./body";
 import { notifyKeptExternal } from "./kept-external";
+import { notifyLocalEdit } from "./local-edit";
 
 /** 본문을 한 번에 읽는 페이지 수 (IPC 한 번의 크기와 화면 갱신 간격) */
 const BODY_BATCH = 200;
@@ -237,6 +238,7 @@ export function createPagesStore(
     const scheduleSave = (page: Page) => {
       if (loadedGen !== generation()) return;
       queue.schedule(page);
+      notifyLocalEdit(page.id);
     };
 
     const put = (page: Page) => {
