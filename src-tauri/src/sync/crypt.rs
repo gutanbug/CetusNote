@@ -536,11 +536,7 @@ pub fn verify_off(key: &Key, root: &Value, key_id: &str) -> bool {
     if root.pointer("/encryptionOff/keyId").and_then(Value::as_str) != Some(key_id) {
         return false;
     }
-    verify_tag(
-        key,
-        canon_off(root),
-        root.pointer("/encryptionOff/mac"),
-    )
+    verify_tag(key, canon_off(root), root.pointer("/encryptionOff/mac"))
 }
 
 // ---------------------------------------------------------------------------

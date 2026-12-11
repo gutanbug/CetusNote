@@ -511,7 +511,13 @@ fn legit_disable_is_accepted_by_device_that_was_offline_during_it() {
     assert!(sync["encryptionOff"]["mac"].is_string());
     assert_no_encrypted(&p.ws_dir);
     assert!(cycle::run(&p.b, 11, SUFFIX).is_ok());
-    assert!(state::read(&p.b.root).unwrap().unwrap().encryption.is_none());
+    assert!(
+        state::read(&p.b.root)
+            .unwrap()
+            .unwrap()
+            .encryption
+            .is_none()
+    );
 }
 
 #[test]

@@ -215,12 +215,19 @@ pub fn ensure_key(ws_dir: &Path, st: &mut LocalState) -> Result<bool> {
     }
     let write = enc.state == State::On;
     let registered = crypt::get(ws_dir).filter(|e| e.key.key_id_hex() == enc.params.key_id);
-    if registered.as_ref().is_none_or(|e| e.write_encrypted != write) {
+    if registered
+        .as_ref()
+        .is_none_or(|e| e.write_encrypted != write)
+    {
         let saved = from_keychain || registered.as_ref().is_some_and(|e| e.keychain_saved);
         crypt::set_key(ws_dir, key, write);
         crypt::set_keychain_saved(ws_dir, saved);
     }
-    if st.encryption.as_ref().is_none_or(|k| k.key_id != enc.params.key_id) {
+    if st
+        .encryption
+        .as_ref()
+        .is_none_or(|k| k.key_id != enc.params.key_id)
+    {
         st.encryption = Some(LocalEncryption {
             key_id: enc.params.key_id.clone(),
         });
