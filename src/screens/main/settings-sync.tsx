@@ -64,6 +64,7 @@ function SyncBody({ status }: { status: SyncStatus }) {
   const [confirming, setConfirming] = React.useState(false);
   /** 목록에서 빼는 중인 기기 (SYNC-08) */
   const [removingId, setRemovingId] = React.useState<string | null>(null);
+  const devicesTitleRef = React.useRef<HTMLHeadingElement>(null);
   /** 「오래 쓰지 않음」을 판단할 시각 (화면을 열 때 한 번) */
   const [now] = React.useState(() => Date.now());
   /** 원격 워크스페이스 선택 (고르지 않으면 첫 번째 워크스페이스에 합류한다) */
@@ -121,8 +122,12 @@ function SyncBody({ status }: { status: SyncStatus }) {
   /** 기기 목록에서 한 대를 뺀다 (SYNC-08). 확인 창은 DeviceRow가 연다 */
   const removeDevice = async (deviceId: string) => {
     setRemovingId(deviceId);
-    if (await act(() => syncStore.getState().removeDevice(deviceId))) toast(t.deviceRemovedToast);
+    const ok = await act(() => syncStore.getState().removeDevice(deviceId));
     setRemovingId(null);
+    if (!ok) return;
+    toast(t.deviceRemovedToast);
+    // 행이 사라지므로 키보드 포커스를 목록 제목으로 옮긴다
+    devicesTitleRef.current?.focus();
   };
 
   const disconnect = async () => {
@@ -248,6 +253,8 @@ function SyncBody({ status }: { status: SyncStatus }) {
       {status.connected ? (
         <section aria-labelledby="sync-devices-title" className="grid gap-2">
           <h3
+            ref={devicesTitleRef}
+            tabIndex={-1}
             id="sync-devices-title"
             className="pb-1 text-label font-semibold tracking-(--tracking-label) text-tertiary"
           >

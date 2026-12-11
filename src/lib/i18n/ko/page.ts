@@ -202,7 +202,8 @@ export const page = {
   deviceRow: {
     inactive: "오래 쓰지 않음",
     remove: "목록에서 제거",
-    removeTitle: (name: string) => `‘${name}’을 목록에서 제거할까요?`,
+    removeLabel: (name: string) => `‘${name}’ 목록에서 제거`,
+    removeTitle: (name: string) => `‘${name}’ 기기를 목록에서 제거할까요?`,
     removeDesc: "이 기기가 올린 내용은 그대로 남아요. 다시 연결하면 내용을 합쳐서 맞춰요.",
     removeSubmit: "제거",
   },

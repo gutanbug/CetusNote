@@ -43,7 +43,7 @@ export const DialogOpenKeyboard: Story = {
   args: { onRemove: fn() },
   play: async ({ canvasElement, args }) => {
     const canvas = within(canvasElement);
-    const remove = canvas.getByRole("button", { name: "목록에서 제거" });
+    const remove = canvas.getByRole("button", { name: /목록에서 제거/ });
     remove.focus();
     await userEvent.keyboard("{Enter}");
     const dialog = within(document.body);

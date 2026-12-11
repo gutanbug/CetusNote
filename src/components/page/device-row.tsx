@@ -57,7 +57,7 @@ function DeviceRow({
         className,
       )}
     >
-      <span className="flex min-w-0 items-baseline gap-2">
+      <span className="flex min-w-16 items-baseline gap-2">
         <span className="min-w-0 truncate text-ui text-primary">{name}</span>
         {current ? (
           <span className="shrink-0 text-caption text-tertiary">{m.settings.sync.thisDevice}</span>
@@ -68,13 +68,22 @@ function DeviceRow({
           </span>
         ) : null}
       </span>
-      <span className="flex shrink-0 items-baseline gap-3">
-        <span className="text-caption text-secondary tabular-nums">{lastSeenLabel}</span>
+      <span className="flex min-w-0 items-baseline gap-3">
+        <span className="min-w-0 truncate text-caption text-secondary tabular-nums">
+          {lastSeenLabel}
+        </span>
         {!current ? (
           <Dialog open={confirming} onOpenChange={setConfirming}>
             {/* 트리거로 열어야 닫을 때 포커스가 이 버튼으로 돌아온다 */}
             <DialogTrigger asChild>
-              <Button variant="ghost" size="sm" loading={removing} disabled={removing}>
+              <Button
+                variant="ghost"
+                size="sm"
+                loading={removing}
+                disabled={removing}
+                aria-label={t.removeLabel(name)}
+                className="shrink-0"
+              >
                 {t.remove}
               </Button>
             </DialogTrigger>

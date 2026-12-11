@@ -206,6 +206,7 @@ export const page: Messages["page"] = {
   deviceRow: {
     inactive: "Not used for a while",
     remove: "Remove from list",
+    removeLabel: (name) => `Remove ‘${name}’ from the list`,
     removeTitle: (name) => `Remove ‘${name}’ from the list?`,
     removeDesc:
       "Changes this device already uploaded stay as they are. When it reconnects, its content is merged in.",
