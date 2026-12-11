@@ -1,4 +1,4 @@
-import type { Editor, JSONContent, Range } from "@tiptap/core";
+import type { AnyExtension, Editor, JSONContent, Range } from "@tiptap/core";
 import { EditorContent, useEditor } from "@tiptap/react";
 import * as React from "react";
 import { cn } from "@/lib/utils";
@@ -83,6 +83,8 @@ export type NoteEditorProps = {
   breadcrumb?: BreadcrumbSource;
   /** 에디터가 만들어지면(또는 사라지면 null) 알린다 — 위 계층의 찾기 막대(ED-FindBar) 등이 쓴다 */
   onEditor?: (editor: Editor | null) => void;
+  /** 페이지 밖에서 더 붙일 확장 (충돌 해결 화면의 충돌 표시). 편집기를 만들 때 한 번만 읽는다 */
+  extraExtensions?: AnyExtension[];
   className?: string;
 };
 
@@ -127,6 +129,7 @@ export function NoteEditor({
   calc = true,
   calcRight = false,
   onEditor,
+  extraExtensions,
   copyAsText,
   subpages,
   createSubpage,
@@ -364,6 +367,7 @@ export function NoteEditor({
   const [linkPasteMenu, setLinkPasteMenu] = React.useState<LinkPasteState | null>(null);
   const editor = useEditor({
     extensions: [
+      ...(extraExtensions ?? []),
       ...createExtensions({
         placeholder,
         onMathClick: (kind, node, pos) =>

@@ -23,6 +23,9 @@ import { formatAgo, formatDate } from "@/lib/format-date";
 import type { Page } from "@/lib/storage";
 import { cn } from "@/lib/utils";
 import { FindBar } from "@/components/editor/find-bar";
+import { useStore } from "zustand";
+import { conflictStore } from "@/features/sync";
+import { ConflictResolve } from "./conflict-resolve";
 import {
   currentHeading,
   getHeadings,
@@ -104,9 +107,22 @@ function useBacklinks(id: string, all: Record<string, Page>): BacklinkItem[] {
 }
 
 /**
- * 본문 — 상단 바(경로·편집 시각) + 페이지 머리 + 속성 + 에디터 (SHELL-09).
+ * 페이지 화면. 충돌을 해결 중인 페이지(SYNC-07)는 본문 에디터 대신 해결 화면을 그린다.
+ * 해결이 끝나면 PageEdit가 새로 마운트되며 스토어의 최신 페이지를 읽는다.
  */
 export function PageView({ page }: { page: Page }) {
+  const resolving = useStore(conflictStore, (s) => s.resolving.has(page.id));
+  React.useEffect(() => {
+    if (resolving) void pagesStore.getState().flushPage(page.id);
+  }, [resolving, page.id]);
+  if (resolving) return <ConflictResolve pageId={page.id} />;
+  return <PageEdit page={page} />;
+}
+
+/**
+ * 본문 — 상단 바(경로·편집 시각) + 페이지 머리 + 속성 + 에디터 (SHELL-09).
+ */
+function PageEdit({ page }: { page: Page }) {
   const m = useMessages();
   const iconProps = usePageIconProps(page);
   useMinuteTick();
