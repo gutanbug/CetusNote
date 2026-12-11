@@ -991,12 +991,14 @@ pub fn run(ws: &Workspace, max_schema: u64, conflict_suffix: &str) -> Result<Cyc
     let result = run_tuned(ws, max_schema, conflict_suffix, &Tuning::default())?;
     // 성공한 주기 뒤 암호화 변환을 한 걸음 한다. 실패해도 주기 결과는 그대로이고 다음 주기에 다시 한다
     if let Ok((st, ws_dir)) = first::connected(&ws.root) {
-        let _ = convert::step(
+        if let Err(e) = convert::step(
             &ws_dir,
             &st.workspace_id,
             &st.device_id,
             convert::STEP_BUDGET,
-        );
+        ) {
+            eprintln!("암호화 변환을 하지 못했어요: {}", e.code);
+        }
     }
     Ok(result)
 }
