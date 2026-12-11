@@ -109,6 +109,20 @@ export const registry = {
     priority: "P0",
   },
   "OV-Dialog": { layer: "L2", name: "모달", status: "audited", priority: "P0" },
+  "SY-EncryptionSection": {
+    layer: "L2",
+    name: "암호화 영역",
+    status: "implemented",
+    sheet: "—",
+    priority: "P1",
+  },
+  "SY-PassphraseDialog": {
+    layer: "L2",
+    name: "암호 대화상자",
+    status: "implemented",
+    sheet: "—",
+    priority: "P1",
+  },
   "OV-CommandPalette": {
     layer: "L2",
     name: "명령 팔레트(⌘K)",
