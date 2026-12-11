@@ -13,11 +13,12 @@
 //! 아직 읽을 수 없는 rev(늦게 도착·해시 불일치·시간 초과)가 있으면 그 페이지를 건너뛰고,
 //! 그 항목을 쓴 기기의 커서를 그 앞에 둬서 다음 번에 다시 읽는다. 같은 항목을 다시 읽어도 결과가 같다.
 
+use super::conflict::{self, Snapshot};
 use super::first::{
     self, AssetTally, CONFLICT_SUFFIX_MAX, DEVICE_PLACEHOLDER, ENTRIES_PER_FRAGMENT, LogEntry,
     ReadErr, RemotePage,
 };
-use super::merge::{Conflict, Side, empty_like, merge_page};
+use super::merge::{Conflict, ConflictKind, Side, empty_like, merge_page};
 use super::pages::{LocalPages, content_hash};
 use super::remote;
 use super::state::{self, LocalState};
@@ -347,6 +348,8 @@ struct Pending {
     conflicts: Vec<Conflict>,
     conflict_rev: Option<String>,
     assets_from: Option<String>,
+    /// 충돌이 남았을 때의 스냅숏 (SYNC-07)
+    snapshot: Option<Snapshot>,
 }
 
 struct Cycle<'a> {
@@ -545,23 +548,30 @@ impl Cycle<'_> {
 
         // 이 기기가 고쳤으면 기준과 3-way 병합, 아니면 원격 접은 내용을 그대로
         let content = match local {
-            Some(l) if local_changed => {
-                let Some(m) = merge_page(
-                    &anc,
-                    Side {
-                        page: l,
-                        device: &self.device_id,
-                    },
-                    Side {
-                        page: &acc_page,
-                        device: &acc_dev,
-                    },
-                ) else {
-                    return Ok(false);
-                };
-                conflicts.extend(m.conflicts);
-                m.page
-            }
+            Some(l) if local_changed => match merge_page(
+                &anc,
+                Side {
+                    page: l,
+                    device: &self.device_id,
+                },
+                Side {
+                    page: &acc_page,
+                    device: &acc_dev,
+                },
+            ) {
+                Some(m) => {
+                    conflicts.extend(m.conflicts);
+                    m.page
+                }
+                // 자동 병합 검사에 걸렸다: 이 기기 페이지를 남기고 원격 내용은 사본으로 둔다 (페이지 전체 충돌)
+                None => {
+                    conflicts = vec![Conflict {
+                        path: "page".to_owned(),
+                        kind: ConflictKind::Page,
+                    }];
+                    l.clone()
+                }
+            },
             _ => acc_page.clone(),
         };
 
@@ -634,12 +644,20 @@ impl Cycle<'_> {
         };
         self.force.insert(id.to_owned(), parents);
         self.chain.insert(id.to_owned(), interim);
+        let snapshot = (!conflicts.is_empty()).then(|| Snapshot {
+            ancestor: anc.clone(),
+            theirs: acc_page.clone(),
+            theirs_rev: live[live.len() - 1].rev.clone(),
+            theirs_device: acc_dev.clone(),
+            picks: BTreeMap::new(),
+        });
         self.pending.insert(
             id.to_owned(),
             Pending {
                 conflicts,
                 conflict_rev,
                 assets_from,
+                snapshot,
             },
         );
         Ok(true)
@@ -931,6 +949,9 @@ pub fn run(ws: &Workspace, max_schema: u64, conflict_suffix: &str) -> Result<Cyc
         builtin_written: false,
     };
 
+    // 충돌이 남은 페이지는 받기·올리기 모두 건너뛴다 (SYNC-07)
+    cy.skip_push.extend(cy.sync.conflicted_ids());
+
     // 1. 받기: 새 일지 항목을 페이지별로 모으고, 보류 중인 rev도 다시 본다
     let mut by_page: BTreeMap<String, Vec<LogEntry>> = BTreeMap::new();
     for e in log.entries {
@@ -949,6 +970,11 @@ pub fn run(ws: &Workspace, max_schema: u64, conflict_suffix: &str) -> Result<Cyc
         }
     }
     for (id, entries) in &by_page {
+        if cy.skip_push.contains(id) {
+            // 충돌이 남은 페이지: 받지 않고 항목은 다음 번에 다시 본다
+            cy.hold(entries);
+            continue;
+        }
         cy.pull_page(id, entries, retry.remove(id).unwrap_or_default())?;
     }
 
@@ -1104,6 +1130,10 @@ pub fn run(ws: &Workspace, max_schema: u64, conflict_suffix: &str) -> Result<Cyc
             cy.result.uploaded += 1;
             if let Some(p) = cy.pending.remove(&up.id) {
                 cy.sync.set_conflicts(&up.id, p.conflicts, p.conflict_rev);
+                match p.snapshot {
+                    Some(s) => conflict::write_snapshot(root, &up.id, &s)?,
+                    None => conflict::clear_snapshot(root, &up.id)?,
+                }
                 if let Some(r) = p.assets_from {
                     cy.sync.set_assets_from(&up.id, Some(&r));
                 }
@@ -1140,18 +1170,24 @@ pub fn run(ws: &Workspace, max_schema: u64, conflict_suffix: &str) -> Result<Cyc
 }
 
 #[cfg(test)]
-mod tests {
+pub(in crate::sync) mod tests {
     use super::*;
     use crate::sync::connect_with;
     use std::path::PathBuf;
 
-    const SUFFIX: &str = " (충돌 사본 · {device})";
+    pub(in crate::sync) const SUFFIX: &str = " (충돌 사본 · {device})";
 
-    fn pid(n: u32) -> String {
+    pub(in crate::sync) fn pid(n: u32) -> String {
         format!("01JD{n:022}")
     }
 
-    fn page(id: &str, title: &str, builtin: Option<&str>, created: &str, updated: &str) -> Value {
+    pub(in crate::sync) fn page(
+        id: &str,
+        title: &str,
+        builtin: Option<&str>,
+        created: &str,
+        updated: &str,
+    ) -> Value {
         json!({
             "id": id,
             "kind": "page",
@@ -1167,7 +1203,7 @@ mod tests {
         })
     }
 
-    fn note(id: &str, title: &str) -> Value {
+    pub(in crate::sync) fn note(id: &str, title: &str) -> Value {
         page(
             id,
             title,
@@ -1177,25 +1213,25 @@ mod tests {
         )
     }
 
-    fn title(root: &Path, id: &str) -> Option<String> {
+    pub(in crate::sync) fn title(root: &Path, id: &str) -> Option<String> {
         read_local(root, id)
             .unwrap()
             .map(|p| p["title"].as_str().unwrap().to_owned())
     }
 
-    fn now(ws: &Workspace) -> CycleResult {
+    pub(in crate::sync) fn now(ws: &Workspace) -> CycleResult {
         run(ws, 11, SUFFIX).unwrap()
     }
 
     /// 같은 원격에 붙은 두 기기 A·B. A가 `pages`를 올리고 B가 받은 상태로 시작한다
-    struct Env {
-        _tmp: tempfile::TempDir,
-        a: Workspace,
-        b: Workspace,
-        ws_dir: PathBuf,
+    pub(in crate::sync) struct Env {
+        pub(in crate::sync) _tmp: tempfile::TempDir,
+        pub(in crate::sync) a: Workspace,
+        pub(in crate::sync) b: Workspace,
+        pub(in crate::sync) ws_dir: PathBuf,
     }
 
-    fn env(pages: &[Value]) -> Env {
+    pub(in crate::sync) fn env(pages: &[Value]) -> Env {
         let tmp = tempfile::tempdir().unwrap();
         let (ra, rb, remote) = (
             tmp.path().join("a"),
@@ -1221,7 +1257,7 @@ mod tests {
         }
     }
 
-    fn edit(ws: &Workspace, id: &str, new_title: &str) {
+    pub(in crate::sync) fn edit(ws: &Workspace, id: &str, new_title: &str) {
         let mut p = read_local(&ws.root, id).unwrap().unwrap();
         p["title"] = json!(new_title);
         p["updatedAt"] = json!("2026-12-09T00:00:00Z");
@@ -1603,7 +1639,7 @@ mod tests {
     }
 
     /// 본문 문단 하나짜리 페이지 (병합 테스트용)
-    fn para_page(id: &str, text: &str) -> Value {
+    pub(in crate::sync) fn para_page(id: &str, text: &str) -> Value {
         let mut p = note(id, "t");
         p["content"] = json!({"type": "doc", "content": [
             {"type": "paragraph", "attrs": {"bid": "p1"}, "content": [{"type": "text", "text": text}]}
@@ -1611,21 +1647,21 @@ mod tests {
         p
     }
 
-    fn set_text(ws: &Workspace, id: &str, text: &str) {
+    pub(in crate::sync) fn set_text(ws: &Workspace, id: &str, text: &str) {
         let mut p = read_local(&ws.root, id).unwrap().unwrap();
         p["content"]["content"][0]["content"][0]["text"] = json!(text);
         p["updatedAt"] = json!("2026-12-09T00:00:00Z");
         ws.write_page(&p).unwrap();
     }
 
-    fn text_of(root: &Path, id: &str) -> String {
+    pub(in crate::sync) fn text_of(root: &Path, id: &str) -> String {
         read_local(root, id).unwrap().unwrap()["content"]["content"][0]["content"][0]["text"]
             .as_str()
             .unwrap()
             .to_owned()
     }
 
-    fn base_of(root: &Path, id: &str) -> String {
+    pub(in crate::sync) fn base_of(root: &Path, id: &str) -> String {
         LocalPages::load(root)
             .unwrap()
             .get(id)

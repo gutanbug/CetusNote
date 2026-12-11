@@ -2,6 +2,9 @@
 //! 처음 맞추기는 `first.rs`(SYNC-02), 페이지 받기·올리기는 `cycle.rs`(SYNC-03)가 한다.
 
 pub mod assets;
+pub mod conflict;
+#[cfg(test)]
+mod conflict_tests;
 #[cfg(test)]
 mod converge_tests;
 pub mod cycle;
@@ -41,6 +44,8 @@ pub struct SyncStatus {
     pub devices: Vec<SyncDevice>,
     /// 보류 중인 페이지 id (§6.5): 이 앱보다 새 스키마 rev가 있어 받지도 올리지도 않은 페이지. 연결하지 않았으면 []
     pub blocked: Vec<String>,
+    /// 충돌이 남은 페이지 id (SYNC-07). 연결하지 않았으면 []
+    pub conflicts: Vec<String>,
 }
 
 /// 고른 폴더 검사 결과 (SyncProbe)
@@ -74,6 +79,7 @@ fn disconnected_status() -> SyncStatus {
         last_sync_at: None,
         devices: Vec::new(),
         blocked: Vec::new(),
+        conflicts: Vec::new(),
     }
 }
 
@@ -94,6 +100,9 @@ pub fn status(root: &Path) -> Result<SyncStatus> {
     let blocked = pages::LocalPages::load(root)
         .map(|p| p.blocked_ids())
         .unwrap_or_default();
+    let conflicts = pages::LocalPages::load(root)
+        .map(|p| p.conflicted_ids())
+        .unwrap_or_default();
     Ok(SyncStatus {
         connected: true,
         remote_path: Some(st.remote_path),
@@ -105,6 +114,7 @@ pub fn status(root: &Path) -> Result<SyncStatus> {
         last_sync_at: st.last_sync_at,
         devices,
         blocked,
+        conflicts,
     })
 }
 
@@ -312,6 +322,39 @@ pub async fn sync_now(
 ) -> Result<cycle::CycleResult> {
     let ws = commands::with_workspace(&state, |ws| Ok(ws.clone()))?;
     blocking(move || cycle::run(&ws, max_schema, &conflict_suffix)).await
+}
+
+/// 충돌 해결 화면을 연다 (SYNC-07). 원격 최신을 따라잡아 다시 병합한다. 충돌이 없으면 null
+#[tauri::command]
+pub async fn sync_conflict_open(
+    state: State<'_, AppState>,
+    page_id: String,
+) -> Result<Option<conflict::ConflictSession>> {
+    let ws = commands::with_workspace(&state, |ws| Ok(ws.clone()))?;
+    blocking(move || conflict::open(&ws, &page_id)).await
+}
+
+/// 고른 값을 저장한다 (SYNC-07). 화면을 닫았다 다시 열어도 경로로 이어진다
+#[tauri::command]
+pub async fn sync_conflict_save_picks(
+    state: State<'_, AppState>,
+    page_id: String,
+    picks: std::collections::BTreeMap<String, conflict::Pick>,
+) -> Result<()> {
+    let ws = commands::with_workspace(&state, |ws| Ok(ws.clone()))?;
+    blocking(move || conflict::save_picks(&ws, &page_id, picks)).await
+}
+
+/// 충돌 해결 저장 (SYNC-07). 결과를 올리고 기록을 지운다. 새 충돌이 남으면 그것만 돌려준다
+#[tauri::command]
+pub async fn sync_conflict_resolve(
+    state: State<'_, AppState>,
+    page_id: String,
+    page: Option<serde_json::Value>,
+    whole_page: Option<conflict::WholePage>,
+) -> Result<conflict::ResolveResult> {
+    let ws = commands::with_workspace(&state, |ws| Ok(ws.clone()))?;
+    blocking(move || conflict::resolve(&ws, &page_id, page, whole_page)).await
 }
 
 async fn blocking<T: Send + 'static>(

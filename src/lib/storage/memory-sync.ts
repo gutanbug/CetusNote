@@ -10,6 +10,8 @@ import {
   type SyncProbeProblem,
   type SyncRemoteWorkspace,
   type SyncStatus,
+  ConflictResolveResult,
+  ConflictSession,
 } from "./types";
 
 /**
@@ -147,6 +149,7 @@ export function createMemorySync(options: MemorySyncOptions = {}) {
     initialized: local?.initialized ?? false,
     lastSyncAt: local?.lastSyncAt ?? null,
     blocked: [],
+    conflicts: [],
   });
 
   const requireName = (name: string) => {
@@ -269,6 +272,14 @@ export function createMemorySync(options: MemorySyncOptions = {}) {
     async syncSetEditing(pageId: string | null): Promise<void> {
       if (!local?.initialized) return;
       local.editing = pageId ? { pageId, at: new Date().toISOString() } : null;
+    },
+    // 메모리 저장소에는 충돌이 생기지 않는다 (원격 쪽 병합은 Rust 사이클만 한다)
+    async syncConflictOpen(): Promise<ConflictSession | null> {
+      return null;
+    },
+    async syncConflictSavePicks(): Promise<void> {},
+    async syncConflictResolve(): Promise<ConflictResolveResult> {
+      return { resolved: true, session: null };
     },
     async syncDisconnect(): Promise<SyncStatus> {
       local = null;

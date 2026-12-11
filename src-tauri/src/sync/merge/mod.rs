@@ -29,6 +29,8 @@ pub enum ConflictKind {
     Block,
     /// 한쪽은 지우고 다른 쪽은 고쳤다 (고친 쪽 내용을 남김)
     DeleteEdit,
+    /// 병합 결과가 페이지 검사에 걸렸다 (이 기기 페이지를 남기고 원격은 사본). path는 "page"
+    Page,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

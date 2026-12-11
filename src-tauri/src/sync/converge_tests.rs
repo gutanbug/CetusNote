@@ -510,6 +510,20 @@ fn assert_converged(ws: &[Workspace; 3]) -> Result<BTreeMap<String, String>, Str
     }
     let mut hashes = BTreeMap::new();
     for id in &ids0 {
+        // 충돌이 남은 페이지는 사용자가 해결할 때까지 받기·올리기를 건너뛴다 (SYNC-07): 기준·내용을 맞추지 않는다
+        if ws.iter().any(|w| {
+            LocalPages::load(&w.root)
+                .ok()
+                .and_then(|p| p.get(id).map(|e| !e.conflicts.is_empty()))
+                .unwrap_or(false)
+        }) {
+            let first = ws[0].read_page(id).map_err(|e| format!("{e:?}"))?;
+            hashes.insert(
+                id.clone(),
+                first.map(|p| content_hash(&p)).unwrap_or_default(),
+            );
+            continue;
+        }
         let mut seen: Option<String> = None;
         let mut bases: Vec<Option<String>> = Vec::new();
         for w in ws {

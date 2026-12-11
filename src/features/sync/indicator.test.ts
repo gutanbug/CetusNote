@@ -13,6 +13,7 @@ const base: SyncStatus = {
   initialized: true,
   lastSyncAt: null,
   blocked: [],
+  conflicts: [],
 };
 
 const on = (

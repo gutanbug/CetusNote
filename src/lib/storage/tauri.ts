@@ -37,6 +37,8 @@ import {
   type SyncNowResult,
   type SyncProbe,
   type SyncStatus,
+  ConflictResolveResult,
+  ConflictSession,
 } from "./types";
 
 /** Rust 커맨드 호출. Rust의 StorageError({ code, message })를 StorageError로 바꾼다. */
@@ -238,6 +240,15 @@ export function createTauriStorage(): Storage {
     syncRenameDevice: (name) => call<SyncStatus>("sync_rename_device", { name }),
     syncDisconnect: () => call<SyncStatus>("sync_disconnect"),
     syncSetEditing: (pageId) => call<void>("sync_set_editing", { pageId }),
+    syncConflictOpen: (pageId) => call<ConflictSession | null>("sync_conflict_open", { pageId }),
+    syncConflictSavePicks: (pageId, picks) =>
+      call<void>("sync_conflict_save_picks", { pageId, picks }),
+    syncConflictResolve: (args) =>
+      call<ConflictResolveResult>("sync_conflict_resolve", {
+        pageId: args.pageId,
+        page: args.page,
+        wholePage: args.wholePage,
+      }),
   };
 }
 

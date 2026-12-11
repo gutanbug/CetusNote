@@ -201,6 +201,15 @@ impl LocalPages {
     }
 
     /// 자산을 다 받지 못한 원격 rev를 적거나(Some) 지운다(None). 기준이 없는 페이지면 아무것도 하지 않는다
+    /// 충돌이 남은 페이지 id들 (SYNC-07, id 순)
+    pub fn conflicted_ids(&self) -> Vec<String> {
+        self.entries
+            .iter()
+            .filter(|(_, e)| !e.conflicts.is_empty())
+            .map(|(id, _)| id.clone())
+            .collect()
+    }
+
     /// 보류 중인 페이지 id들 (blocked 항목이 있는 것, id 순)
     pub fn blocked_ids(&self) -> Vec<String> {
         self.entries

@@ -500,6 +500,21 @@ export interface Storage {
    * 연결하지 않았거나 처음 맞추기 전이면 아무것도 하지 않는다. 원격에 닿지 않으면 sync_unreachable
    */
   syncSetEditing(pageId: string | null): Promise<void>;
+  /**
+   * 충돌 해결 화면 열기 (SYNC-07, §11.2): 원격 최신을 따라잡아 다시 병합한다. 충돌이 없으면 null
+   */
+  syncConflictOpen(pageId: string): Promise<ConflictSession | null>;
+  /** 고른 값을 저장한다 (SYNC-07). 키는 충돌 path */
+  syncConflictSavePicks(pageId: string, picks: Record<string, ConflictPick>): Promise<void>;
+  /**
+   * 충돌 해결 저장 (SYNC-07, §11.3). `page`는 화면에서 고른 값을 반영한 최종 페이지,
+   * 페이지 전체 충돌이면 `wholePage`를 준다(page는 무시). 새 충돌이 남으면 session에 그것만 담긴다
+   */
+  syncConflictResolve(args: {
+    pageId: string;
+    page: Page | null;
+    wholePage?: ConflictWholePage;
+  }): Promise<ConflictResolveResult>;
 }
 
 // ---- 폴더 동기화 (SYNC-01, docs/product/sync.md §9 · §10, ADR-035)
@@ -536,6 +551,63 @@ export interface SyncStatus {
   lastSyncAt: string | null;
   /** 보류(§6.5)된 페이지 id. 이 앱보다 새 스키마 rev가 있어 받지도 올리지도 않은 페이지. 연결하지 않았으면 [] (SYNC-05) */
   blocked: string[];
+  /** 충돌이 남은 페이지 id (SYNC-07). 연결하지 않았으면 [] */
+  conflicts: string[];
+}
+
+// ---- 충돌 해결 (SYNC-07, docs/product/sync.md §11)
+
+/** 충돌 종류. page = 병합 결과가 페이지 검사에 걸림 (path "page") */
+export type ConflictKind = "field" | "block" | "deleteEdit" | "page";
+
+/** 고른 값. 블록은 노드 JSON, 필드는 값 */
+export type ConflictPick =
+  | { choice: "ours" }
+  | { choice: "theirs" }
+  | { choice: "both" }
+  | { choice: "custom"; content: unknown };
+
+/** 페이지 전체 충돌에서 고르는 값 */
+export type ConflictWholePage = "ours" | "theirs" | "both";
+
+/** 충돌 한 개. path 예: "title", "props.status", "block:<bid>", "page" */
+export interface ConflictItem {
+  path: string;
+  kind: ConflictKind;
+  /** 조상 값 (필드 값 / 블록 노드 JSON). 없으면 null. page면 페이지 전체 */
+  ancestor: unknown | null;
+  /** 이 기기 값. null = 이 기기에서 지움 */
+  ours: unknown | null;
+  /** 원격 값. null = 원격에서 지움 */
+  theirs: unknown | null;
+}
+
+export interface ConflictSide {
+  deviceName: string;
+  /** 그 쪽 마지막 수정 시각(ISO). 없으면 null */
+  at: string | null;
+}
+
+/** 해결 화면이 그리는 상태 */
+export interface ConflictSession {
+  pageId: string;
+  /** 충돌 자리는 이 기기 값으로 채운 합친 결과 */
+  merged: Page;
+  /** 현재 로컬 파일 */
+  ours: Page;
+  /** 원격 쪽 페이지 (원격 최신을 반영) */
+  theirs: Page;
+  conflicts: ConflictItem[];
+  picks: Record<string, ConflictPick>;
+  oursSide: ConflictSide;
+  theirsSide: ConflictSide;
+  /** 원격에 닿아 최신을 반영했는가 */
+  remoteRefreshed: boolean;
+}
+
+export interface ConflictResolveResult {
+  resolved: boolean;
+  session: ConflictSession | null;
 }
 
 /** 원격 폴더 안에 있는 워크스페이스 하나 (SYNC-02 검사 결과) */
