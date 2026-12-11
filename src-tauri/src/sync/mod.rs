@@ -2,8 +2,11 @@
 //! 처음 맞추기는 `first.rs`(SYNC-02), 페이지 받기·올리기는 `cycle.rs`(SYNC-03)가 한다.
 
 pub mod assets;
+#[cfg(test)]
+mod converge_tests;
 pub mod cycle;
 pub mod first;
+pub mod merge;
 pub mod pages;
 pub mod remote;
 pub mod state;

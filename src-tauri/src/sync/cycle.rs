@@ -1,13 +1,14 @@
-//! 페이지 받기·올리기 한 번 (SYNC-03, docs/product/sync.md §6.1·§7.1·§10).
-//! 순서: 받기 → 중복 기본 템플릿 정리(§7.3) → 올리기. 1단계라 갈라지면 원격 내용을 「충돌 사본」 페이지로 남긴다
-//! (SYNC-06 자동 병합 · SYNC-07 해결 화면이 바꾼다). 이 기기의 페이지 파일을 덮기 전에는 항상 버전 기록에 남긴다.
+//! 페이지 받기·올리기 한 번 (SYNC-03·SYNC-06, docs/product/sync.md §6.1·§7.1·§10).
+//! 순서: 받기 → 중복 기본 템플릿 정리(§7.3) → 올리기.
 //!
 //! 판단 규칙 (페이지 하나, 기준 rev = B):
-//! - 새 일지 항목 중 다른 항목의 부모가 아닌 rev가 후보다. B이거나 B의 조상이면 뺀다.
-//! - B의 자손이 하나라도 있으면 그중 가장 큰 것이 이긴다. 모두 B와 갈라져 있으면 B도 후보가 된다.
-//!   순서는 (영구 삭제가 아님, rev 이름) — 수정이 삭제를 이기고(§7.1), 나머지는 rev 이름으로 정한다(어느 기기에서나 같은 결과).
-//! - 진 원격 rev는 충돌 사본으로 남긴다(id는 pageId·rev로 정해져 여러 기기가 만들어도 하나다).
-//! - B가 이기면 이 기기 내용을 병합 rev(parents = [B, 원격])로 올려 원격 head를 하나로 모은다.
+//! - 새 일지 항목 중 다른 항목의 부모가 아닌 rev가 머리(head)다. B이거나 B의 조상인 것은 뺀다.
+//! - 머리가 하나이고 이 기기 내용과 같거나 이 기기가 고치지 않았으면 기준만 옮긴다 (올릴 것 없음).
+//! - 머리 내용 해시가 모두 같고 이 기기 내용도 같으면 병합 rev 없이 가장 큰 rev를 기준으로 맞춘다.
+//! - 그 밖에 여럿이 갈라졌으면 rev 이름 순으로 접고 이 기기 내용과 3-way 병합해 병합 rev 하나로 올린다.
+//!   부모는 최대 2개(§4)이므로 머리가 셋 이상이면 중간 병합 rev를 사슬로 이어 올린다.
+//!   자동 병합 검사에 걸리면 이전 방식(진 원격 rev를 충돌 사본으로)을 쓴다.
+//! - 자동 병합 뒤에도 남는 충돌은 이 기기 값을 두고, 원격 내용을 충돌 사본으로 남기며 `pages.json`에 적는다.
 //!
 //! 아직 읽을 수 없는 rev(늦게 도착·해시 불일치·시간 초과)가 있으면 그 페이지를 건너뛰고,
 //! 그 항목을 쓴 기기의 커서를 그 앞에 둬서 다음 번에 다시 읽는다. 같은 항목을 다시 읽어도 결과가 같다.
@@ -16,6 +17,7 @@ use super::first::{
     self, AssetTally, CONFLICT_SUFFIX_MAX, DEVICE_PLACEHOLDER, ENTRIES_PER_FRAGMENT, LogEntry,
     ReadErr, RemotePage,
 };
+use super::merge::{Conflict, Side, empty_like, merge_page};
 use super::pages::{LocalPages, content_hash};
 use super::remote;
 use super::state::{self, LocalState};
@@ -46,6 +48,10 @@ pub struct CycleResult {
     /// 이 기기에서 영구 삭제한 페이지를 원격에 알린 수
     pub tombstones_uploaded: u64,
     pub conflict_copies: u64,
+    /// 자동 병합한 페이지 수 (남은 충돌 없음)
+    pub merged: u64,
+    /// 자동 병합 뒤에도 충돌이 남은 페이지 수 (이 기기 값을 남기고 원격 내용을 충돌 사본으로 뒀다)
+    pub conflicts: u64,
     pub templates_removed: u64,
     /// 이 앱보다 새 스키마라 보류한 페이지 수 (§6.5)
     pub blocked: u64,
@@ -70,6 +76,10 @@ pub struct Upload {
     pub parents: Vec<String>,
     /// 영구 삭제 표시. `page`는 지우기 직전 내용(기준본)이다
     pub tombstone: bool,
+    /// 미리 정한 rev 이름 (병합 사슬의 중간 rev가 다음 rev의 부모로 쓴다). 없으면 올릴 때 정한다
+    pub rev: Option<String>,
+    /// 병합 사슬의 중간 rev. 기준·충돌 표시는 사슬의 마지막 rev에 적는다
+    pub interim: bool,
 }
 
 /// `publish` 결과
@@ -98,14 +108,17 @@ pub fn publish(
         assets_uploaded: 0,
     };
     for up in items {
-        let assets_map = if up.tombstone {
+        let assets_map = if up.tombstone || up.interim {
             Map::new()
         } else {
             let (map, created) = first::upload_assets(ws_dir, root, &up.id)?;
             out.assets_uploaded += created;
             map
         };
-        let rev = first::new_rev(device_id)?;
+        let rev = match &up.rev {
+            Some(r) => r.clone(),
+            None => first::new_rev(device_id)?,
+        };
         let mut envelope = Map::new();
         envelope.insert("parents".to_owned(), json!(up.parents));
         envelope.insert("deviceId".to_owned(), json!(device_id));
@@ -204,6 +217,51 @@ impl Lineage<'_> {
     }
 }
 
+impl Lineage<'_> {
+    /// `rev`와 그 모든 조상. MAX_WALK를 넘으면 None (모른다)
+    fn ancestors(&mut self, rev: &str) -> Option<BTreeSet<String>> {
+        let mut out: BTreeSet<String> = BTreeSet::from([rev.to_owned()]);
+        let mut queue: VecDeque<String> = VecDeque::from([rev.to_owned()]);
+        while let Some(r) = queue.pop_front() {
+            for p in self.parents(&r).unwrap_or_default() {
+                if out.len() >= MAX_WALK {
+                    return None;
+                }
+                if out.insert(p.clone()) {
+                    queue.push_back(p);
+                }
+            }
+        }
+        Some(out)
+    }
+
+    /// 주어진 rev들의 가장 가까운 공통 조상 (다른 공통 조상의 조상이 아닌 것 중 이름이 가장 큰 것).
+    /// 공통 조상이 없으면 Ok(None), 알 수 없으면 Err
+    fn common_ancestor(&mut self, revs: &[String]) -> std::result::Result<Option<String>, ()> {
+        let mut common: Option<BTreeSet<String>> = None;
+        for r in revs {
+            let anc = self.ancestors(r).ok_or(())?;
+            common = Some(match common {
+                None => anc,
+                Some(c) => c.intersection(&anc).cloned().collect(),
+            });
+        }
+        let Some(common) = common else {
+            return Ok(None);
+        };
+        let mut nearest: Option<String> = None;
+        for c in &common {
+            let dominated = common
+                .iter()
+                .any(|d| d != c && self.ancestors(d).is_some_and(|a| a.contains(c)));
+            if !dominated {
+                nearest = Some(c.clone());
+            }
+        }
+        Ok(nearest)
+    }
+}
+
 /// 이 기기의 페이지 파일 읽기. 없으면 None. 링크·깨진 파일·id가 다르면 오류(건드리지 않는다)
 fn read_local(root: &Path, id: &str) -> Result<Option<Value>> {
     let path = root.join(PAGES_DIR).join(format!("{id}.json"));
@@ -283,8 +341,17 @@ fn rank(tombstone: bool, rev: &str) -> (bool, String) {
     (!tombstone, rev.to_owned())
 }
 
+/// 자동 병합 뒤 기준과 함께 적을 것 (올린 뒤에 pages.json에 반영한다)
+#[derive(Default)]
+struct Pending {
+    conflicts: Vec<Conflict>,
+    conflict_rev: Option<String>,
+    assets_from: Option<String>,
+}
+
 struct Cycle<'a> {
     ws: &'a Workspace,
+    device_id: String,
     root: &'a Path,
     ws_dir: &'a Path,
     max_schema: u64,
@@ -301,6 +368,10 @@ struct Cycle<'a> {
     force: BTreeMap<String, Vec<String>>,
     /// 기본 템플릿을 받았는가 (중복 정리 계기)
     builtin_written: bool,
+    /// 병합 rev를 올린 뒤 기준에 함께 적을 것
+    pending: BTreeMap<String, Pending>,
+    /// 머리가 셋 이상일 때 마지막 병합 rev 앞에 올릴 중간 rev들 (부모는 2개 이하, §4)
+    chain: BTreeMap<String, Vec<Upload>>,
 }
 
 impl Cycle<'_> {
@@ -375,6 +446,202 @@ impl Cycle<'_> {
         if first::builtin_key(&rp.page).is_some() {
             self.builtin_written = true;
         }
+        Ok(true)
+    }
+
+    /// 원격의 살아 있는 head들을 rev 이름 순으로 접고(§6.1) 이 기기 내용과 3-way 병합해 쓴다 (SYNC-06, §7).
+    /// 병합 rev의 부모는 원격 head 전부 (+ 기준이 아직 head면 기준). 검사에 걸리면 false를 돌려주고 아무것도 쓰지 않는다
+    #[allow(clippy::too_many_arguments)]
+    fn merge_remote(
+        &mut self,
+        id: &str,
+        entries: &[LogEntry],
+        base_rev: Option<&str>,
+        base_is_head: bool,
+        read: &[(RemotePage, bool)],
+        local: Option<&Value>,
+        local_changed: bool,
+    ) -> Result<bool> {
+        let mut lineage = Lineage {
+            ws_dir: self.ws_dir,
+            page_id: id,
+            known: entries
+                .iter()
+                .map(|e| (e.rev.clone(), e.parents.clone()))
+                .collect(),
+        };
+        let mut revs: Vec<String> = read.iter().map(|(r, _)| r.rev.clone()).collect();
+        revs.extend(base_rev.map(str::to_owned));
+        // 공통 조상 내용: 그 rev를 읽고, 못 읽으면 기준본 사본, 그것도 없으면 빈 페이지
+        let anc_rev = lineage.common_ancestor(&revs).unwrap_or(None);
+        let anc_read = anc_rev
+            .as_deref()
+            .and_then(|r| first::read_head(self.ws_dir, id, r, self.max_schema).ok())
+            .map(|rp| rp.page);
+        // 기준 rev가 아직 head면 그 내용도 접기 입력이다 (이 기기가 쓴 것이 원격에 남아 있다)
+        let base_head = match (base_is_head, base_rev) {
+            (true, Some(b)) => match first::read_head(self.ws_dir, id, b, self.max_schema) {
+                Ok(rp) => Some(rp),
+                Err(_) => return Ok(false),
+            },
+            _ => None,
+        };
+        let mut live: Vec<&RemotePage> = read
+            .iter()
+            .map(|(r, _)| r)
+            .chain(base_head.iter())
+            .filter(|r| !r.tombstone)
+            .collect();
+        live.sort_by(|a, b| a.rev.cmp(&b.rev));
+        let Some(first_live) = live.first() else {
+            return Ok(false);
+        };
+        let anc = anc_read
+            .or_else(|| self.sync.base_page(id))
+            .unwrap_or_else(|| empty_like(&first_live.page));
+
+        // 원격 head 접기 (§6.1): 머리 전부를 rev 이름 순으로 acc = merge(anc, acc, next). 삭제 표시는 내용이 없어 건너뛴다.
+        // folded[j] = 앞쪽 j+1개를 접은 내용 (삭제 표시만 있으면 첫 머리의 내용)
+        let mut seq: Vec<&RemotePage> = read
+            .iter()
+            .map(|(r, _)| r)
+            .chain(base_head.iter())
+            .collect();
+        seq.sort_by(|a, b| a.rev.cmp(&b.rev));
+        let mut conflicts: Vec<Conflict> = Vec::new();
+        let mut folded: Vec<Value> = Vec::with_capacity(seq.len());
+        let mut acc: Option<(Value, String)> = None;
+        for h in &seq {
+            if !h.tombstone {
+                acc = Some(match acc.take() {
+                    None => (h.page.clone(), h.device_id.clone()),
+                    Some((a, dev)) => {
+                        let Some(m) = merge_page(
+                            &anc,
+                            Side {
+                                page: &a,
+                                device: &dev,
+                            },
+                            Side {
+                                page: &h.page,
+                                device: &h.device_id,
+                            },
+                        ) else {
+                            return Ok(false);
+                        };
+                        conflicts.extend(m.conflicts);
+                        (m.page, h.device_id.clone())
+                    }
+                });
+            }
+            folded.push(
+                acc.as_ref()
+                    .map_or_else(|| seq[0].page.clone(), |(p, _)| p.clone()),
+            );
+        }
+        let Some((acc_page, acc_dev)) = acc else {
+            return Ok(false);
+        };
+
+        // 이 기기가 고쳤으면 기준과 3-way 병합, 아니면 원격 접은 내용을 그대로
+        let content = match local {
+            Some(l) if local_changed => {
+                let Some(m) = merge_page(
+                    &anc,
+                    Side {
+                        page: l,
+                        device: &self.device_id,
+                    },
+                    Side {
+                        page: &acc_page,
+                        device: &acc_dev,
+                    },
+                ) else {
+                    return Ok(false);
+                };
+                conflicts.extend(m.conflicts);
+                m.page
+            }
+            _ => acc_page.clone(),
+        };
+
+        // 쓰기 전 다시 읽기 확인: 그사이 바뀌었으면 미룬다
+        if read_local(self.root, id)?.as_ref().map(content_hash) != local.map(content_hash) {
+            self.defer(id, entries);
+            return Ok(true);
+        }
+        let mut assets_from = None;
+        for h in &live {
+            if !first::fetch_assets(self.ws_dir, self.root, &h.assets, id, id, &mut self.tally) {
+                assets_from = Some(h.rev.clone());
+            }
+        }
+        if local.map(content_hash) != Some(content_hash(&content)) {
+            if let Some(l) = local {
+                self.ws.save_version(l)?;
+            }
+            self.ws.write_page(&content)?;
+            self.result.written.push(id.to_owned());
+        }
+
+        // 남은 충돌: 원격 접은 내용을 충돌 사본으로 (id는 마지막 원격 rev로 정해 여러 기기에서도 같다)
+        let conflict_rev = if conflicts.is_empty() {
+            self.result.merged += 1;
+            None
+        } else {
+            let last = live[live.len() - 1];
+            let copy = RemotePage {
+                page_id: id.to_owned(),
+                rev: last.rev.clone(),
+                hash: content_hash(&acc_page),
+                page: acc_page.clone(),
+                assets: last.assets.clone(),
+                device_id: acc_dev.clone(),
+                parents: Vec::new(),
+                tombstone: false,
+            };
+            self.keep_copy(&copy)?;
+            self.result.conflicts += 1;
+            Some(last.rev.clone())
+        };
+
+        // 부모는 최대 2개(§4). 머리가 m개면 rev m-1개를 사슬로 잇는다: R1 = [s0, s1], Rj = [R(j-1), sj], 마지막이 병합 rev.
+        // 중간 rev는 앞쪽 접은 내용을 담고, 미리 정한 이름으로 다음 rev가 부모로 가리킨다
+        let m = seq.len();
+        let mut interim: Vec<Upload> = Vec::new();
+        let mut prev: Option<String> = None;
+        for j in 1..m.saturating_sub(1) {
+            let parents = match &prev {
+                None => vec![seq[0].rev.clone(), seq[1].rev.clone()],
+                Some(p) => vec![p.clone(), seq[j].rev.clone()],
+            };
+            let rev = first::new_rev(&self.device_id)?;
+            let page = folded[j].clone();
+            interim.push(Upload {
+                id: id.to_owned(),
+                hash: content_hash(&page),
+                page,
+                parents,
+                tombstone: false,
+                rev: Some(rev.clone()),
+                interim: true,
+            });
+            prev = Some(rev);
+        }
+        let parents: Vec<String> = match prev {
+            Some(p) => vec![p, seq[m - 1].rev.clone()],
+            None => seq.iter().map(|r| r.rev.clone()).collect(),
+        };
+        self.force.insert(id.to_owned(), parents);
+        self.chain.insert(id.to_owned(), interim);
+        self.pending.insert(
+            id.to_owned(),
+            Pending {
+                conflicts,
+                conflict_rev,
+                assets_from,
+            },
+        );
         Ok(true)
     }
 
@@ -485,6 +752,56 @@ impl Cycle<'_> {
                 .as_deref()
                 .is_some_and(|b| rank(local.is_none(), b) > best_rank);
 
+        // 살아 있는 원격 head가 여럿이거나, 이 기기와 갈라졌으면 병합한다 (SYNC-06). 검사에 걸리면 아래 이전 방식
+        let any_live = read.iter().any(|(r, _)| !r.tombstone);
+        let base_is_head = base_rev.is_some() && !any_desc;
+        let heads_n = read.len() + usize::from(base_is_head);
+        // 머리가 여럿이어도 내용 해시가 모두 같고 이 기기 내용도 같으면 병합 rev 없이 가장 큰 rev로 맞춘다 (올릴 것 없음)
+        let one_content = !read.iter().any(|(r, _)| r.tombstone)
+            && read.iter().all(|(r, _)| r.hash == read[0].0.hash)
+            && (!base_is_head || base.as_ref().is_some_and(|b| b.base_hash == read[0].0.hash));
+        if one_content && local_hash.as_deref() == Some(read[0].0.hash.as_str()) {
+            let top = read
+                .iter()
+                .map(|(r, _)| r)
+                .max_by(|a, b| a.rev.cmp(&b.rev))
+                .expect("heads are non-empty here");
+            // 기준 rev가 가장 크면 바꿀 것이 없다
+            if !base_is_head || base_rev.as_deref().is_none_or(|b| b < top.rev.as_str()) {
+                let assets_ok = first::fetch_assets(
+                    self.ws_dir,
+                    self.root,
+                    &top.assets,
+                    id,
+                    id,
+                    &mut self.tally,
+                );
+                self.sync
+                    .set_base(id, Some(&top.rev), &top.hash, &top.page)?;
+                if !assets_ok {
+                    self.sync.set_assets_from(id, Some(&top.rev));
+                }
+            }
+            return Ok(());
+        }
+        let single_hash = &read[winner_idx].0.hash;
+        let needs_merge = (heads_n > 1 && !one_content)
+            || (local.is_some() && local_changed && local_hash.as_ref() != Some(single_hash));
+        if any_live
+            && needs_merge
+            && self.merge_remote(
+                id,
+                entries,
+                base_rev.as_deref(),
+                base_is_head,
+                &read,
+                local.as_ref(),
+                local_changed,
+            )?
+        {
+            return Ok(());
+        }
+
         // 진 원격 rev(삭제 표시 제외)는 충돌 사본으로
         let winner_hash = read[winner_idx].0.hash.clone();
         let losers: Vec<usize> = (0..read.len())
@@ -594,6 +911,9 @@ pub fn run(ws: &Workspace, max_schema: u64, conflict_suffix: &str) -> Result<Cyc
     let log = first::read_log(&ws_dir, &st.cursors, Some(&st.device_id));
     let mut cy = Cycle {
         ws,
+        device_id: st.device_id.clone(),
+        pending: BTreeMap::new(),
+        chain: BTreeMap::new(),
         root,
         ws_dir: &ws_dir,
         max_schema,
@@ -694,6 +1014,7 @@ pub fn run(ws: &Workspace, max_schema: u64, conflict_suffix: &str) -> Result<Cyc
             ws.remove_page_synced(&id)?;
             changed.remove(&id);
             cy.force.remove(&id);
+            cy.chain.remove(&id);
             cy.result.written.retain(|w| w != &id);
             cy.result.templates_removed += 1;
             cy.result.removed.push(id.clone());
@@ -715,12 +1036,17 @@ pub fn run(ws: &Workspace, max_schema: u64, conflict_suffix: &str) -> Result<Cyc
                 .into_iter()
                 .collect(),
         };
+        if let Some(interim) = cy.chain.remove(&id) {
+            uploads.extend(interim);
+        }
         uploads.push(Upload {
             id,
             hash,
             page,
             parents,
             tombstone: false,
+            rev: None,
+            interim: false,
         });
     }
     let gone: Vec<String> = cy
@@ -753,6 +1079,8 @@ pub fn run(ws: &Workspace, max_schema: u64, conflict_suffix: &str) -> Result<Cyc
                 page,
                 parents: entry.base_rev.into_iter().collect(),
                 tombstone: true,
+                rev: None,
+                interim: false,
             });
         }
     }
@@ -769,9 +1097,17 @@ pub fn run(ws: &Workspace, max_schema: u64, conflict_suffix: &str) -> Result<Cyc
         if up.tombstone {
             cy.sync.remove(&up.id)?;
             cy.result.tombstones_uploaded += 1;
+        } else if up.interim {
+            cy.result.uploaded += 1;
         } else {
             cy.sync.set_base(&up.id, Some(rev), &up.hash, &up.page)?;
             cy.result.uploaded += 1;
+            if let Some(p) = cy.pending.remove(&up.id) {
+                cy.sync.set_conflicts(&up.id, p.conflicts, p.conflict_rev);
+                if let Some(r) = p.assets_from {
+                    cy.sync.set_assets_from(&up.id, Some(&r));
+                }
+            }
         }
     }
 
@@ -1221,25 +1557,280 @@ mod tests {
                 page: pb,
                 parents: base.base_rev.into_iter().collect(),
                 tombstone: false,
+                rev: None,
+                interim: false,
             }],
         )
         .unwrap();
         let b_rev = pushed.revs[0].1.clone();
 
-        // 세 번째 기기 C가 처음 맞추기를 하면 갈라진 head 중 하나는 사본이 된다.
-        // A는 두 head 중 rev 이름이 큰 쪽(나중 것 = B)을 고른다: A 기준(A rev)보다 크므로 B가 이긴다
+        // A는 자기 rev(RA)와 B의 rev가 갈라진 것을 본다. 내용은 B 것(이 기기가 안 고쳤으니 접은 원격 내용)을 쓰고,
+        // 두 head를 부모로 하는 병합 rev를 올려 원격 head를 하나로 모은다
+        let ra_rev = LocalPages::load(&e.a.root)
+            .unwrap()
+            .get(&id)
+            .unwrap()
+            .base_rev
+            .clone()
+            .unwrap();
         let ra = now(&e.a);
-        assert_eq!(ra.downloaded, 1);
-        assert_eq!(ra.conflict_copies, 0, "A 내용은 B 기기가 사본으로 만든다");
-        assert_eq!(title(&e.a.root, &id).as_deref(), Some("B"));
+        // 제목을 A와 B가 각각 고쳤으므로 충돌: 이 기기(A) 값을 남기고 원격(B) 내용을 사본으로 둔다
+        assert_eq!((ra.conflict_copies, ra.conflicts), (1, 1));
+        assert_eq!(ra.uploaded, 2, "병합 rev와 충돌 사본");
+        assert_eq!(title(&e.a.root, &id).as_deref(), Some("A"));
+        let merged = LocalPages::load(&e.a.root)
+            .unwrap()
+            .get(&id)
+            .unwrap()
+            .base_rev
+            .clone()
+            .unwrap();
+        let env = remote::read_rev(&e.ws_dir, &id, &merged).unwrap().unwrap();
+        let mut parents: Vec<&str> = env["parents"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p.as_str().unwrap())
+            .collect();
+        parents.sort();
+        let mut want = vec![b_rev.as_str(), ra_rev.as_str()];
+        want.sort();
+        assert_eq!(parents, want);
+        now(&e.b);
+        assert_eq!(title(&e.b.root, &id).as_deref(), Some("A"));
+        assert_eq!(now(&e.a), CycleResult::default());
+        assert_eq!(now(&e.b), CycleResult::default());
+    }
+
+    /// 본문 문단 하나짜리 페이지 (병합 테스트용)
+    fn para_page(id: &str, text: &str) -> Value {
+        let mut p = note(id, "t");
+        p["content"] = json!({"type": "doc", "content": [
+            {"type": "paragraph", "attrs": {"bid": "p1"}, "content": [{"type": "text", "text": text}]}
+        ]});
+        p
+    }
+
+    fn set_text(ws: &Workspace, id: &str, text: &str) {
+        let mut p = read_local(&ws.root, id).unwrap().unwrap();
+        p["content"]["content"][0]["content"][0]["text"] = json!(text);
+        p["updatedAt"] = json!("2026-12-09T00:00:00Z");
+        ws.write_page(&p).unwrap();
+    }
+
+    fn text_of(root: &Path, id: &str) -> String {
+        read_local(root, id).unwrap().unwrap()["content"]["content"][0]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    }
+
+    fn base_of(root: &Path, id: &str) -> String {
+        LocalPages::load(root)
+            .unwrap()
+            .get(id)
+            .unwrap()
+            .base_rev
+            .clone()
+            .unwrap()
+    }
+
+    #[test]
+    fn disjoint_text_edits_in_one_paragraph_merge_without_copy() {
+        let id = pid(1);
+        let e = env(&[para_page(&id, "abcdef")]);
+        set_text(&e.a, &id, "1abcdef");
+        assert_eq!(now(&e.a).uploaded, 1);
+        set_text(&e.b, &id, "abcdef2");
+        let rb = now(&e.b);
         assert_eq!(
-            LocalPages::load(&e.a.root)
+            (rb.merged, rb.conflicts, rb.conflict_copies, rb.uploaded),
+            (1, 0, 0, 1)
+        );
+        assert_eq!(text_of(&e.b.root, &id), "1abcdef2");
+        now(&e.a);
+        assert_eq!(text_of(&e.a.root, &id), "1abcdef2");
+        assert_eq!(now(&e.a), CycleResult::default());
+        assert_eq!(now(&e.b), CycleResult::default());
+        assert!(
+            LocalPages::load(&e.b.root)
                 .unwrap()
                 .get(&id)
                 .unwrap()
-                .base_rev
-                .as_deref(),
-            Some(b_rev.as_str())
+                .conflicts
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn same_range_text_edit_keeps_ours_and_records_conflict() {
+        let id = pid(1);
+        let e = env(&[para_page(&id, "abcdef")]);
+        set_text(&e.a, &id, "abXYZef");
+        now(&e.a);
+        let ra = base_of(&e.a.root, &id);
+        set_text(&e.b, &id, "abQQQef");
+        let rb = now(&e.b);
+        assert_eq!((rb.merged, rb.conflicts, rb.conflict_copies), (0, 1, 1));
+        assert_eq!(text_of(&e.b.root, &id), "abQQQef", "이 기기 값을 남긴다");
+        let copy = first::copy_id(&id, &ra);
+        assert_eq!(text_of(&e.b.root, &copy), "abXYZef");
+        let entry = LocalPages::load(&e.b.root)
+            .unwrap()
+            .get(&id)
+            .unwrap()
+            .clone();
+        assert_eq!(entry.conflicts.len(), 1);
+        assert_eq!(entry.conflict_rev.as_deref(), Some(ra.as_str()));
+
+        now(&e.a);
+        assert_eq!(text_of(&e.a.root, &id), "abQQQef");
+        assert_eq!(text_of(&e.a.root, &copy), "abXYZef");
+        assert_eq!(now(&e.a), CycleResult::default());
+        assert_eq!(now(&e.b), CycleResult::default());
+    }
+
+    /// 기준 rev를 이 기기 기준으로 적고, 그 rev로 올린 것처럼 일지에 쓴다 (처음 맞춘 뒤 동시에 갈라진 상황을 만든다)
+    fn publish_edit(ws: &Workspace, ws_dir: &Path, base: &str, page: Value) -> String {
+        let st = state::read(&ws.root).unwrap().unwrap();
+        let id = page["id"].as_str().unwrap().to_owned();
+        let hash = content_hash(&page);
+        ws.write_page(&page).unwrap();
+        let pushed = publish(
+            ws_dir,
+            &ws.root,
+            &st,
+            st.cursors[&st.device_id],
+            vec![Upload {
+                id: id.clone(),
+                hash: hash.clone(),
+                page: page.clone(),
+                parents: vec![base.to_owned()],
+                tombstone: false,
+                rev: None,
+                interim: false,
+            }],
+        )
+        .unwrap();
+        let rev = pushed.revs[0].1.clone();
+        // run과 같게 이 기기의 일지 커서를 올려 둔다 (안 그러면 다음 올리기가 같은 조각 번호를 쓴다)
+        let mut st = st;
+        st.cursors.insert(st.device_id.clone(), pushed.own_last);
+        state::write(&ws.root, &st).unwrap();
+        let mut pages = LocalPages::load(&ws.root).unwrap();
+        pages.set_base(&id, Some(&rev), &hash, &page).unwrap();
+        pages.save().unwrap();
+        rev
+    }
+
+    #[test]
+    fn three_devices_diverged_fold_to_one_head() {
+        let id = pid(1);
+        let tmp = tempfile::tempdir().unwrap();
+        let (ra, rb, rc, remote) = (
+            tmp.path().join("a"),
+            tmp.path().join("b"),
+            tmp.path().join("c"),
+            tmp.path().join("remote"),
+        );
+        fs::create_dir_all(&remote).unwrap();
+        let a = Workspace::open(ra.clone()).unwrap();
+        let b = Workspace::open(rb.clone()).unwrap();
+        let c = Workspace::open(rc.clone()).unwrap();
+        let st = connect_with(&ra, &remote, "A", None).unwrap();
+        let wsid = st.workspace_id.as_deref();
+        connect_with(&rb, &remote, "B", wsid).unwrap();
+        connect_with(&rc, &remote, "C", wsid).unwrap();
+        a.write_page(&para_page(&id, "abcdef")).unwrap();
+        first::run(&a, 11, SUFFIX).unwrap();
+        first::run(&b, 11, SUFFIX).unwrap();
+        first::run(&c, 11, SUFFIX).unwrap();
+        let ws_dir = remote::workspace_dir(&remote, wsid.unwrap());
+        let r0 = base_of(&a.root, &id);
+
+        // 세 기기가 같은 기준(r0)에서 서로 다른 곳을 고쳐 동시에 올렸다
+        let mut pa = read_local(&a.root, &id).unwrap().unwrap();
+        pa["title"] = json!("A제목");
+        publish_edit(&a, &ws_dir, &r0, pa);
+        let mut pb = para_page(&id, "1abcdef");
+        pb["updatedAt"] = json!("2026-12-09T00:00:00Z");
+        publish_edit(&b, &ws_dir, &r0, pb);
+        let mut pc = para_page(&id, "abcdef2");
+        pc["updatedAt"] = json!("2026-12-09T00:00:00Z");
+        publish_edit(&c, &ws_dir, &r0, pc);
+
+        // A가 먼저 접는다: 세 head 전부가 부모가 된 병합 rev 하나
+        let r1 = now(&a);
+        assert_eq!((r1.merged, r1.conflicts, r1.conflict_copies), (1, 0, 0));
+        now(&b);
+        now(&c);
+        for _ in 0..2 {
+            now(&a);
+            now(&b);
+            now(&c);
+        }
+        for ws in [&a, &b, &c] {
+            assert_eq!(title(&ws.root, &id).as_deref(), Some("A제목"));
+            assert_eq!(text_of(&ws.root, &id), "1abcdef2");
+        }
+        let head = base_of(&a.root, &id);
+        assert_eq!(base_of(&b.root, &id), head);
+        assert_eq!(base_of(&c.root, &id), head);
+        assert_eq!(now(&a), CycleResult::default());
+        assert_eq!(now(&b), CycleResult::default());
+        assert_eq!(now(&c), CycleResult::default());
+    }
+
+    #[test]
+    fn same_content_heads_adopt_the_max_rev_without_uploading() {
+        // 두 기기가 같은 내용을 따로 적었다: 병합 rev를 또 만들지 않고 큰 rev로 기준을 맞춘다
+        let id = pid(1);
+        let e = env(&[note(&id, "처음")]);
+        edit(&e.a, &id, "같음");
+        edit(&e.b, &id, "같음");
+        let ra = now(&e.a);
+        let rb = now(&e.b);
+        assert_eq!(
+            (ra.uploaded, rb.uploaded),
+            (1, 0),
+            "B는 A의 rev를 받아 맞춘다"
+        );
+        let head = base_of(&e.a.root, &id);
+        assert_eq!(base_of(&e.b.root, &id), head);
+        for ws in [&e.a, &e.b] {
+            assert_eq!(now(ws), CycleResult::default());
+        }
+        assert_eq!(base_of(&e.a.root, &id), head);
+        assert_eq!(base_of(&e.b.root, &id), head);
+    }
+
+    #[test]
+    fn bidless_list_item_merges_and_title_conflict_copies() {
+        // bid 없는 목록 항목도 id를 채워 병합한다. 여기서 남는 충돌은 제목뿐이라 충돌 사본(이 기기 내용 유지)이 생긴다
+        let id = pid(1);
+        let mut base = note(&id, "처음");
+        base["content"] = json!({"type": "doc", "content": [
+            {"type": "bulletList", "attrs": {"bid": "l1"}, "content": [
+                {"type": "listItem", "content": [
+                    {"type": "paragraph", "attrs": {"bid": "p1"}, "content": [{"type": "text", "text": "x"}]}
+                ]}
+            ]}
+        ]});
+        let e = env(&[base]);
+        edit(&e.a, &id, "A가 고침");
+        assert_eq!(now(&e.a).uploaded, 1);
+        edit(&e.b, &id, "B가 고침");
+        let rb = now(&e.b);
+        assert_eq!((rb.merged, rb.conflicts, rb.conflict_copies), (0, 1, 1));
+        assert_eq!(title(&e.b.root, &id).as_deref(), Some("B가 고침"));
+        assert_eq!(rb.uploaded, 2, "병합 rev(이 기기 내용)와 충돌 사본");
+        assert!(
+            !LocalPages::load(&e.b.root)
+                .unwrap()
+                .get(&id)
+                .unwrap()
+                .conflicts
+                .is_empty()
         );
     }
 }

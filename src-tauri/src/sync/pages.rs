@@ -1,6 +1,7 @@
 //! 페이지별 동기화 기준 `.sync/pages.json`과 기준본 `.sync/base/<pageId>.json` (SYNC-02, docs/product/sync.md §5·§6.1).
 //! 원격에 올라간 내용과 같은지 판단하는 데 쓴다. 기준본은 3-way 병합(SYNC-03)에서 쓴다.
 
+use super::merge::Conflict;
 use super::state::SYNC_DIR;
 use crate::storage::{self, PAGES_DIR, Result, StorageError, is_valid_id};
 use serde::{Deserialize, Serialize};
@@ -32,6 +33,12 @@ pub struct PageSync {
     /// 받지 못한 그림·첨부가 있는 원격 rev — 동기화할 때마다 이 rev의 대응표로 빠진 것만 다시 받는다
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub assets_from: Option<String>,
+    /// 마지막 자동 병합에서 남은 충돌 (이 기기 값을 남겼다). 다음에 깨끗이 맞으면 지운다 (SYNC-07이 읽는다)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub conflicts: Vec<Conflict>,
+    /// 충돌 사본을 만든 원격 rev (사본 id = copy_id(페이지, 이 rev))
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conflict_rev: Option<String>,
 }
 
 /// 정규화 내용 해시 (§6.1): `updatedAt`을 뺀 페이지를 키 순서가 정해진 JSON으로 직렬화해 sha256을 구한다.
@@ -124,6 +131,8 @@ impl LocalPages {
                 file_size,
                 blocked: Vec::new(),
                 assets_from: None,
+                conflicts: Vec::new(),
+                conflict_rev: None,
             },
         );
         Ok(())
@@ -181,6 +190,8 @@ impl LocalPages {
                         file_size: 0,
                         blocked: revs.to_vec(),
                         assets_from: None,
+                        conflicts: Vec::new(),
+                        conflict_rev: None,
                     },
                 );
             }
@@ -199,6 +210,13 @@ impl LocalPages {
             .collect()
     }
 
+    /// 자동 병합의 남은 충돌을 적는다 (기준을 쓴 뒤에 부른다). 빈 목록이면 지운다
+    pub fn set_conflicts(&mut self, id: &str, conflicts: Vec<Conflict>, rev: Option<String>) {
+        if let Some(entry) = self.entries.get_mut(id) {
+            entry.conflicts = conflicts;
+            entry.conflict_rev = rev;
+        }
+    }
     pub fn set_assets_from(&mut self, id: &str, rev: Option<&str>) {
         if let Some(entry) = self.entries.get_mut(id) {
             entry.assets_from = rev.map(str::to_owned);

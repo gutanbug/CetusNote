@@ -604,6 +604,10 @@ export interface SyncNowResult {
   /** 이 기기에서 영구 삭제한 페이지를 원격에 알린 수 */
   tombstonesUploaded: number;
   conflictCopies: number;
+  /** 자동 병합한 페이지 수 (남은 충돌 없음) */
+  merged: number;
+  /** 자동 병합 뒤에도 충돌이 남은 페이지 수 */
+  conflicts: number;
   templatesRemoved: number;
   /** 이 앱보다 새 버전이라 보류한 페이지 수 */
   blocked: number;

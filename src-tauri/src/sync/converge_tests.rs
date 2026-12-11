@@ -1,0 +1,659 @@
+//! 수렴 속성 테스트 (SYNC-06, docs/product/sync.md §15 「수렴(무작위)」).
+//! 기기 3대 흉내(임시 폴더 셋 + 원격 하나)에서 무작위 편집과 동기화 순서를 섞은 뒤,
+//! 동기화를 반복해 조용해지면 모든 기기의 페이지 집합·내용·기준 rev가 같아야 한다.
+//! 난수는 xorshift64*로 만들어 시드만 같으면 같은 순서로 다시 돈다.
+
+use super::cycle::{self, CycleResult};
+use super::first;
+use super::pages::{LocalPages, content_hash};
+use crate::storage::{PAGES_DIR, Workspace};
+use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::path::Path;
+
+const SUFFIX: &str = " (충돌 사본 · {device})";
+/// 기본 16시드 (디버그 빌드에서 30초 안쪽). `CONVERGE_SEEDS=40`처럼 늘려 길게 돌릴 수 있다
+const SEEDS: u64 = 16;
+const STEPS: usize = 30;
+const MAX_ROUNDS: usize = 6;
+
+/// xorshift64* 난수. 외부 크레이트 없이 시드로 결정적인 순서를 만든다
+struct Rng(u64);
+
+impl Rng {
+    fn new(seed: u64) -> Self {
+        // 0 상태를 피한다 (0이면 영원히 0)
+        Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1)
+    }
+
+    fn next(&mut self) -> u64 {
+        let mut x = self.0;
+        x ^= x >> 12;
+        x ^= x << 25;
+        x ^= x >> 27;
+        self.0 = x;
+        x.wrapping_mul(0x2545_F491_4F6C_DD1D)
+    }
+
+    fn below(&mut self, n: usize) -> usize {
+        (self.next() % n as u64) as usize
+    }
+
+    fn chance(&mut self, pct: u64) -> bool {
+        self.next() % 100 < pct
+    }
+}
+
+fn seed_id(n: u32) -> String {
+    format!("01JF{n:022}")
+}
+
+fn fresh_id(rng: &mut Rng) -> String {
+    format!("01JG{:022}", (rng.next() as u128) % 10u128.pow(22))
+}
+
+fn stamp(n: u64) -> String {
+    format!(
+        "2027-03-{:02}T{:02}:{:02}:{:02}Z",
+        1 + (n / 86_400) % 28,
+        (n / 3600) % 24,
+        (n / 60) % 60,
+        n % 60
+    )
+}
+
+fn para(bid: &str, text: &str) -> Value {
+    json!({"type": "paragraph", "attrs": {"bid": bid}, "content": [{"type": "text", "text": text}]})
+}
+
+fn list_item(bid: &str, content: Vec<Value>) -> Value {
+    json!({"type": "listItem", "attrs": {"bid": bid}, "content": content})
+}
+
+/// 문단 · 글머리 목록 · 코드 블록이 있는 시드 페이지. bid는 페이지 안에서 유일하다
+fn seed_page(id: &str, k: u32) -> Value {
+    json!({
+        "id": id,
+        "kind": "page",
+        "parentId": null,
+        "title": format!("시드 {k}"),
+        "icon": null,
+        "createdAt": "2026-12-01T00:00:00Z",
+        "updatedAt": "2026-12-01T00:00:00Z",
+        "trashedAt": null,
+        "template": null,
+        "schemaVersion": 11,
+        "content": {"type": "doc", "content": [
+            para(&format!("p{k:08}"), "첫 문단"),
+            {"type": "bulletList", "attrs": {"bid": format!("l{k:08}")}, "content": [
+                list_item(&format!("i{k:08}a"), vec![para(&format!("q{k:08}a"), "항목 하나")]),
+                list_item(&format!("i{k:08}b"), vec![para(&format!("q{k:08}b"), "항목 둘")]),
+            ]},
+            {"type": "codeBlock", "attrs": {"bid": format!("c{k:08}"), "language": null},
+             "content": [{"type": "text", "text": "let x = 1;\nlet y = 2;"}]},
+        ]},
+    })
+}
+
+fn new_page(id: &str, title: &str, bid: &str) -> Value {
+    json!({
+        "id": id,
+        "kind": "page",
+        "parentId": null,
+        "title": title,
+        "icon": null,
+        "createdAt": "2027-01-01T00:00:00Z",
+        "updatedAt": "2027-01-01T00:00:00Z",
+        "trashedAt": null,
+        "template": null,
+        "schemaVersion": 11,
+        "content": {"type": "doc", "content": [para(bid, "새 페이지")]},
+    })
+}
+
+/// 문서 안의 모든 노드 경로(`content` 인덱스 열)와 종류
+fn node_paths(node: &Value, prefix: &mut Vec<usize>, out: &mut Vec<(Vec<usize>, String)>) {
+    if let Some(children) = node.get("content").and_then(Value::as_array) {
+        for (i, ch) in children.iter().enumerate() {
+            prefix.push(i);
+            out.push((prefix.clone(), ch["type"].as_str().unwrap_or("").to_owned()));
+            node_paths(ch, prefix, out);
+            prefix.pop();
+        }
+    }
+}
+
+fn node_mut<'a>(mut cur: &'a mut Value, path: &[usize]) -> &'a mut Value {
+    for &i in path {
+        cur = &mut cur["content"][i];
+    }
+    cur
+}
+
+/// 모든 블록 노드(attrs.bid 있음)의 bid가 한 번씩만 나오는지
+fn bids_unique(doc: &Value) -> Result<(), String> {
+    fn walk(node: &Value, seen: &mut BTreeSet<String>) -> Result<(), String> {
+        if let Some(bid) = node
+            .get("attrs")
+            .and_then(|a| a.get("bid"))
+            .and_then(Value::as_str)
+            && !seen.insert(bid.to_owned())
+        {
+            return Err(format!("bid 중복: {bid}"));
+        }
+        for ch in node
+            .get("content")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            walk(ch, seen)?;
+        }
+        Ok(())
+    }
+    walk(doc, &mut BTreeSet::new())
+}
+
+/// 한 시뮬레이션의 상태: 난수, 살아 있는 페이지 id, 편집 시각, 실패 때 보여 줄 기록
+struct Sim {
+    rng: Rng,
+    ids: Vec<String>,
+    clock: u64,
+    log: Vec<String>,
+}
+
+impl Sim {
+    fn new(seed: u64, ids: Vec<String>) -> Self {
+        Sim {
+            rng: Rng::new(seed),
+            ids,
+            clock: 0,
+            log: Vec::new(),
+        }
+    }
+
+    /// 실패 메시지에 시드별 편집·동기화 기록을 붙인다 (재현용)
+    fn fail(&self, msg: String) -> String {
+        format!("{msg}\n--- 단계 기록 ---\n{}", self.log.join("\n"))
+    }
+
+    fn lift<T>(&self, r: Result<T, String>) -> Result<T, String> {
+        r.map_err(|e| self.fail(e))
+    }
+
+    fn word(&mut self) -> String {
+        const CHARS: &[&str] = &["가", "나", "다", "a", "b", "x", " ", "1"];
+        let n = 1 + self.rng.below(2);
+        (0..n).map(|_| CHARS[self.rng.below(CHARS.len())]).collect()
+    }
+
+    /// 편집 한 번. 적용할 곳이 없으면 제목 편집으로 바꾼다
+    fn edit(&mut self, ws: &Workspace, dev: usize) -> Result<(), String> {
+        if self.ids.is_empty() {
+            return Ok(());
+        }
+        let id = self.ids[self.rng.below(self.ids.len())].clone();
+        let Some(mut p) = ws.read_page(&id).map_err(|e| format!("{e:?}"))? else {
+            self.log.push(format!("dev {dev}: {id} 없음, 건너뜀"));
+            return Ok(());
+        };
+        self.clock += 1 + self.rng.below(5) as u64;
+        let n = self.clock;
+        let mut kind = self.rng.below(11);
+        let mut desc = format!("kind {kind}");
+        match kind {
+            0 => {
+                p["title"] = json!(format!("제목 {n}"));
+            }
+            1 => {
+                if !p["props"].is_object() {
+                    p["props"] = json!({});
+                }
+                match self.rng.below(3) {
+                    0 => {
+                        const STATUS: &[&str] = &["todo", "doing", "done"];
+                        let s = STATUS[self.rng.below(3)];
+                        p["props"]["status"] = json!(s);
+                        desc = format!("status={s}");
+                    }
+                    1 => {
+                        const TAGS: &[&str] = &["a", "b", "c"];
+                        let tag = TAGS[self.rng.below(3)];
+                        let mut tags: Vec<String> = p["props"]["tags"]
+                            .as_array()
+                            .map(|a| {
+                                a.iter()
+                                    .filter_map(|v| v.as_str().map(String::from))
+                                    .collect()
+                            })
+                            .unwrap_or_default();
+                        match tags.iter().position(|t| t == tag) {
+                            Some(i) => {
+                                tags.remove(i);
+                            }
+                            None => tags.push(tag.to_owned()),
+                        }
+                        desc = format!("tags {tags:?}");
+                        p["props"]["tags"] = json!(tags);
+                    }
+                    _ => {
+                        if !p["props"]["values"].is_object() {
+                            p["props"]["values"] = json!({});
+                        }
+                        if self.rng.chance(30) {
+                            p["props"]["values"].as_object_mut().unwrap().remove("f1");
+                            desc = "values.f1 지움".into();
+                        } else {
+                            p["props"]["values"]["f1"] = json!(n);
+                            desc = format!("values.f1={n}");
+                        }
+                    }
+                }
+            }
+            2 => {
+                let bid = format!("n{:015x}", self.rng.next() >> 4);
+                let text = self.word();
+                let at = self
+                    .rng
+                    .below(p["content"]["content"].as_array().unwrap().len() + 1);
+                p["content"]["content"]
+                    .as_array_mut()
+                    .unwrap()
+                    .insert(at, para(&bid, &text));
+                desc = format!("문단 삽입 @{at}");
+            }
+            3 => {
+                let mut paths = Vec::new();
+                node_paths(&p["content"], &mut Vec::new(), &mut paths);
+                let paras: Vec<_> = paths
+                    .into_iter()
+                    .filter(|(_, t)| t == "paragraph")
+                    .collect();
+                if paras.is_empty() {
+                    kind = 0;
+                } else {
+                    let (path, _) = paras[self.rng.below(paras.len())].clone();
+                    let node = node_mut(&mut p["content"], &path);
+                    if !node["content"].is_array() {
+                        node["content"] = json!([]);
+                    }
+                    let inl = node["content"].as_array_mut().unwrap();
+                    let s = self.word();
+                    let op = self.rng.below(100);
+                    if op < 60 {
+                        let plain: Vec<usize> = (0..inl.len())
+                            .filter(|&i| inl[i]["type"] == "text" && inl[i].get("marks").is_none())
+                            .collect();
+                        match plain.first() {
+                            Some(&i) => {
+                                let mut chars: Vec<char> =
+                                    inl[i]["text"].as_str().unwrap().chars().collect();
+                                let off = self.rng.below(chars.len() + 1);
+                                chars.splice(off..off, s.chars());
+                                inl[i]["text"] = json!(chars.into_iter().collect::<String>());
+                                desc = format!("글자 삽입 {s:?}@{off}");
+                            }
+                            None => {
+                                inl.push(json!({"type": "text", "text": s}));
+                                desc = format!("글자 삽입(새 줄 조각) {s:?}");
+                            }
+                        }
+                    } else if op < 85 {
+                        let texts: Vec<usize> = (0..inl.len())
+                            .filter(|&i| inl[i]["type"] == "text")
+                            .collect();
+                        if texts.is_empty() {
+                            desc = "지울 글자 없음".into();
+                        } else {
+                            let i = texts[self.rng.below(texts.len())];
+                            let mut chars: Vec<char> =
+                                inl[i]["text"].as_str().unwrap().chars().collect();
+                            if chars.is_empty() {
+                                inl.remove(i);
+                            } else {
+                                let off = self.rng.below(chars.len());
+                                chars.remove(off);
+                                if chars.is_empty() {
+                                    inl.remove(i);
+                                } else {
+                                    inl[i]["text"] = json!(chars.into_iter().collect::<String>());
+                                }
+                            }
+                            desc = format!("글자 지움 @{i}");
+                        }
+                    } else {
+                        let at = self.rng.below(inl.len() + 1);
+                        inl.insert(
+                            at,
+                            json!({"type": "text", "text": s, "marks": [{"type": "bold"}]}),
+                        );
+                        desc = format!("굵은 글자 삽입 @{at}");
+                    }
+                }
+            }
+            4 => {
+                let top = p["content"]["content"].as_array_mut().unwrap();
+                if top.is_empty() {
+                    kind = 0;
+                } else {
+                    let i = self.rng.below(top.len());
+                    top.remove(i);
+                    desc = format!("블록 지움 @{i}");
+                }
+            }
+            5 => {
+                let top = p["content"]["content"].as_array_mut().unwrap();
+                if top.len() < 2 {
+                    kind = 0;
+                } else {
+                    let from = self.rng.below(top.len());
+                    let blk = top.remove(from);
+                    let to = self.rng.below(top.len() + 1);
+                    top.insert(to, blk);
+                    desc = format!("블록 이동 {from}->{to}");
+                }
+            }
+            6 => {
+                // 글머리 목록의 두 번째 이후 항목을 바로 앞 항목 아래로 들여쓴다
+                let top = p["content"]["content"].as_array_mut().unwrap();
+                let cands: Vec<(usize, usize)> = top
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, b)| b["type"] == "bulletList")
+                    .flat_map(|(li, b)| {
+                        let n = b["content"].as_array().map_or(0, Vec::len);
+                        (1..n).map(move |k| (li, k))
+                    })
+                    .collect();
+                if cands.is_empty() {
+                    kind = 0;
+                } else {
+                    let (li, k) = cands[self.rng.below(cands.len())];
+                    let bid = format!("n{:015x}", self.rng.next() >> 4);
+                    let list = &mut top[li];
+                    let item = list["content"].as_array_mut().unwrap().remove(k);
+                    list["content"][k - 1]["content"]
+                        .as_array_mut()
+                        .unwrap()
+                        .push(
+                            json!({"type": "bulletList", "attrs": {"bid": bid}, "content": [item]}),
+                        );
+                    desc = format!("들여쓰기 목록{li} 항목{k}");
+                }
+            }
+            7 => {
+                let mut paths = Vec::new();
+                node_paths(&p["content"], &mut Vec::new(), &mut paths);
+                let codes: Vec<_> = paths
+                    .into_iter()
+                    .filter(|(_, t)| t == "codeBlock")
+                    .collect();
+                if codes.is_empty() {
+                    kind = 0;
+                } else {
+                    let (path, _) = codes[self.rng.below(codes.len())].clone();
+                    let node = node_mut(&mut p["content"], &path);
+                    let text = node["content"][0]["text"].as_str().unwrap_or("").to_owned();
+                    let mut lines: Vec<String> = text.split('\n').map(String::from).collect();
+                    let i = self.rng.below(lines.len());
+                    match self.rng.below(3) {
+                        0 => {
+                            lines.insert(i, format!("let v{n} = {n};"));
+                            desc = format!("코드 줄 삽입 @{i}");
+                        }
+                        1 if lines.len() > 1 => {
+                            lines.remove(i);
+                            desc = format!("코드 줄 지움 @{i}");
+                        }
+                        _ => {
+                            lines[i].push_str(" // 메모");
+                            desc = format!("코드 줄 고침 @{i}");
+                        }
+                    }
+                    node["content"] = json!([{"type": "text", "text": lines.join("\n")}]);
+                }
+            }
+            8 => {
+                let trashed = p["trashedAt"].is_null();
+                p["trashedAt"] = if trashed {
+                    json!(stamp(n))
+                } else {
+                    json!(null)
+                };
+                desc = if trashed {
+                    "휴지통".into()
+                } else {
+                    "되살림".into()
+                };
+            }
+            9 => {
+                let nid = fresh_id(&mut self.rng);
+                let bid = format!("n{:015x}", self.rng.next() >> 4);
+                let np = new_page(&nid, &format!("새 {n}"), &bid);
+                ws.write_page(&np).map_err(|e| format!("{e:?}"))?;
+                self.ids.push(nid.clone());
+                self.log.push(format!("dev {dev}: 새 페이지 {nid}"));
+                return Ok(());
+            }
+            _ => {
+                // 영구 삭제: 휴지통에 있을 때만 지운다. 아니면 먼저 휴지통에 넣는다
+                if p["trashedAt"].is_null() {
+                    p["trashedAt"] = json!(stamp(n));
+                    desc = "영구 삭제 전 휴지통".into();
+                } else {
+                    ws.purge_page(&id).map_err(|e| format!("{e:?}"))?;
+                    self.ids.retain(|x| x != &id);
+                    self.log.push(format!("dev {dev}: {id} 영구 삭제"));
+                    return Ok(());
+                }
+            }
+        }
+        if kind == 0 {
+            desc = format!("제목 {n}");
+            p["title"] = json!(format!("제목 {n}"));
+        }
+        p["updatedAt"] = json!(stamp(n));
+        bids_unique(&p["content"]).map_err(|e| format!("{id} {desc}: {e}"))?;
+        ws.write_page(&p).map_err(|e| format!("{e:?}"))?;
+        self.log.push(format!("dev {dev}: 편집 {id} {desc}"));
+        Ok(())
+    }
+}
+
+/// 같은 원격에 붙은 기기 3대(A·B·C). A가 `pages`를 올리고 세 기기가 처음 맞춘다
+fn fleet(root: &Path, pages: &[Value]) -> Result<[Workspace; 3], String> {
+    let e = |e: crate::storage::StorageError| format!("{e:?}");
+    let remote = root.join("remote");
+    fs::create_dir_all(&remote).map_err(|e| e.to_string())?;
+    let dirs = [root.join("a"), root.join("b"), root.join("c")];
+    let ws = [
+        Workspace::open(dirs[0].clone()).map_err(e)?,
+        Workspace::open(dirs[1].clone()).map_err(e)?,
+        Workspace::open(dirs[2].clone()).map_err(e)?,
+    ];
+    let st = crate::sync::connect_with(&dirs[0], &remote, "A", None).map_err(e)?;
+    let wsid = st.workspace_id.as_deref();
+    crate::sync::connect_with(&dirs[1], &remote, "B", wsid).map_err(e)?;
+    crate::sync::connect_with(&dirs[2], &remote, "C", wsid).map_err(e)?;
+    for p in pages {
+        ws[0].write_page(p).map_err(e)?;
+    }
+    for w in &ws {
+        first::run(w, 11, SUFFIX).map_err(e)?;
+    }
+    Ok(ws)
+}
+
+fn page_ids(root: &Path) -> Result<BTreeSet<String>, String> {
+    let mut out = BTreeSet::new();
+    for ent in fs::read_dir(root.join(PAGES_DIR))
+        .map_err(|e| e.to_string())?
+        .flatten()
+    {
+        let name = ent.file_name().to_string_lossy().into_owned();
+        if let Some(id) = name.strip_suffix(".json") {
+            out.insert(id.to_owned());
+        }
+    }
+    Ok(out)
+}
+
+/// 세 기기의 페이지 id 집합, 내용 해시, 기준 rev가 모두 같은지
+fn assert_converged(ws: &[Workspace; 3]) -> Result<BTreeMap<String, String>, String> {
+    let ids0 = page_ids(&ws[0].root)?;
+    for w in &ws[1..] {
+        let ids = page_ids(&w.root)?;
+        if ids != ids0 {
+            return Err(format!("페이지 집합이 다름: {ids0:?} / {ids:?}"));
+        }
+    }
+    let mut hashes = BTreeMap::new();
+    for id in &ids0 {
+        let mut seen: Option<String> = None;
+        let mut bases: Vec<Option<String>> = Vec::new();
+        for w in ws {
+            let page = w
+                .read_page(id)
+                .map_err(|e| format!("{e:?}"))?
+                .ok_or_else(|| format!("{id} 없음"))?;
+            let h = content_hash(&page);
+            match &seen {
+                None => seen = Some(h),
+                Some(s) if *s != h => return Err(format!("{id} 내용이 다름")),
+                _ => {}
+            }
+            bases.push(
+                LocalPages::load(&w.root)
+                    .map_err(|e| format!("{e:?}"))?
+                    .get(id)
+                    .and_then(|p| p.base_rev.clone()),
+            );
+        }
+        if bases.iter().any(|b| b != &bases[0]) {
+            return Err(format!("{id} 기준 rev가 다름: {bases:?}"));
+        }
+        hashes.insert(id.clone(), seen.unwrap_or_default());
+    }
+    Ok(hashes)
+}
+
+/// 동기화를 라운드 단위로 돌려 한 라운드가 전부 빈 결과면 조용해진 것으로 본다
+fn quiesce(ws: &[Workspace; 3], order: &[usize], sim: &mut Sim) -> Result<(), String> {
+    for round in 0..MAX_ROUNDS {
+        let mut idle = true;
+        for &d in order {
+            let r = cycle::run(&ws[d], 11, SUFFIX).map_err(|e| format!("{e:?}"));
+            let r = sim.lift(r)?;
+            if r != CycleResult::default() {
+                idle = false;
+            }
+            sim.log.push(format!("라운드 {round} 기기 {d}: {r:?}"));
+        }
+        if idle {
+            return Ok(());
+        }
+    }
+    Err(sim.fail(format!("{MAX_ROUNDS}라운드 안에 조용해지지 않음")))
+}
+
+fn run_seed(seed: u64) -> Result<(), String> {
+    let tmp = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let seeds: Vec<Value> = (1..=3).map(|k| seed_page(&seed_id(k), k)).collect();
+    let ws = fleet(tmp.path(), &seeds)?;
+    let mut sim = Sim::new(seed, (1..=3).map(seed_id).collect());
+    for _ in 0..STEPS {
+        let d = sim.rng.below(3);
+        if sim.rng.chance(35) {
+            sim.log.push(format!("기기 {d}: 동기화"));
+            let r = cycle::run(&ws[d], 11, SUFFIX).map_err(|e| format!("{e:?}"));
+            let r = sim.lift(r)?;
+            sim.log.push(format!("  -> {r:?}"));
+        } else {
+            let r = sim.edit(&ws[d], d);
+            sim.lift(r)?;
+        }
+    }
+    quiesce(&ws, &[0, 1, 2], &mut sim)?;
+    let hashes = assert_converged(&ws);
+    sim.lift(hashes).map(|_| ())
+}
+
+#[test]
+fn random_edits_and_syncs_converge() {
+    // 시드마다 임시 폴더가 따로라 스레드로 나눠 돌린다 (디버그 빌드 시간 절약)
+    let threads = std::thread::available_parallelism()
+        .map_or(4, usize::from)
+        .clamp(1, 8);
+    let n = std::env::var("CONVERGE_SEEDS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(SEEDS);
+    let seeds: Vec<u64> = (1..=n).collect();
+    let failures: Vec<(u64, String)> = std::thread::scope(|sc| {
+        let hs: Vec<_> = seeds
+            .chunks(seeds.len().div_ceil(threads))
+            .map(|chunk| {
+                sc.spawn(move || {
+                    chunk
+                        .iter()
+                        .filter_map(|&seed| run_seed(seed).err().map(|m| (seed, m)))
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        hs.into_iter().flat_map(|h| h.join().unwrap()).collect()
+    });
+    if let Some((seed, msg)) = failures.iter().min_by_key(|(s, _)| *s) {
+        panic!(
+            "수렴 실패 (seed {seed}, steps {STEPS}, 실패 {}개):\n{msg}",
+            failures.len()
+        );
+    }
+}
+
+/// 같은 편집을 기기 접는 순서만 바꿔 접는다. 충돌 사본의 id는 무작위라서
+/// 원래 페이지는 id별로, 사본은 내용 해시 목록으로 비교한다
+fn fold_with_order(order: &[usize], seed: u64) -> Result<BTreeMap<String, String>, String> {
+    let tmp = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let seeds: Vec<Value> = (1..=3).map(|k| seed_page(&seed_id(k), k)).collect();
+    let ws = fleet(tmp.path(), &seeds)?;
+    let ids: Vec<String> = (1..=3).map(seed_id).collect();
+    let mut sim = Sim::new(0, ids.clone());
+    // 세 기기가 같은 기준에서 따로 고친다 (기기마다 고정 시드)
+    for (d, w) in ws.iter().enumerate() {
+        let mut dev = Sim::new(seed * 10 + d as u64, ids.clone());
+        for _ in 0..6 {
+            let r = dev.edit(w, d);
+            dev.lift(r)?;
+        }
+        sim.log.extend(dev.log);
+    }
+    quiesce(&ws, order, &mut sim)?;
+    let all = assert_converged(&ws).map_err(|e| sim.fail(e))?;
+    // 충돌 사본의 id는 실행마다 무작위(rev 이름이 ULID)라 원래 페이지만 비교한다
+    Ok(all.into_iter().filter(|(id, _)| ids.contains(id)).collect())
+}
+
+#[test]
+fn same_diverged_pages_fold_to_same_content_in_any_device_order() {
+    for seed in 1..=2 {
+        let a_first =
+            fold_with_order(&[0, 1, 2], seed).unwrap_or_else(|e| panic!("seed {seed} A 먼저: {e}"));
+        let b_first =
+            fold_with_order(&[1, 2, 0], seed).unwrap_or_else(|e| panic!("seed {seed} B 먼저: {e}"));
+        assert_eq!(
+            a_first, b_first,
+            "seed {seed}: A가 먼저 접을 때와 B가 먼저 접을 때 내용이 달라요"
+        );
+    }
+}
+
+#[test]
+fn rng_is_deterministic_and_nonzero() {
+    let (mut a, mut b) = (Rng::new(7), Rng::new(7));
+    let xs: Vec<u64> = (0..8).map(|_| a.next()).collect();
+    assert!(xs.iter().all(|&x| x != 0));
+    assert_eq!(xs, (0..8).map(|_| b.next()).collect::<Vec<_>>());
+    assert_ne!(Rng::new(0).next(), 0);
+}

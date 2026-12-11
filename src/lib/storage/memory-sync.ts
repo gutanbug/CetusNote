@@ -46,6 +46,8 @@ export const EMPTY_NOW_RESULT: SyncNowResult = {
   deleted: 0,
   tombstonesUploaded: 0,
   conflictCopies: 0,
+  merged: 0,
+  conflicts: 0,
   templatesRemoved: 0,
   blocked: 0,
   held: 0,

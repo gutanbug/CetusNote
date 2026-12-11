@@ -801,6 +801,8 @@ pub fn run(ws: &Workspace, max_schema: u64, conflict_suffix: &str) -> Result<Fir
             page: page.clone(),
             parents,
             tombstone: false,
+            rev: None,
+            interim: false,
         });
     }
 
