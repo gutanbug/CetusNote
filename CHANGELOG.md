@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.15] - 2026-12-17
+
 ### Added
 
 - Tab menu: right-click a tab (or press Shift+F10 on it) to close it, close the other tabs, close the tabs to its right, close all tabs or reopen a closed tab. Tabs closed together come back one by one with ⌘⇧T, at their old positions. "Close other tabs" and "Close all tabs" are also in the command palette. (SHELL-20)
@@ -303,7 +305,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Initial development version. Not released publicly.
 
-[Unreleased]: https://github.com/gutanbug/CetusNote/compare/v0.1.14...HEAD
+[Unreleased]: https://github.com/gutanbug/CetusNote/compare/v0.1.15...HEAD
+[0.1.15]: https://github.com/gutanbug/CetusNote/compare/v0.1.14...v0.1.15
 [0.1.14]: https://github.com/gutanbug/CetusNote/compare/v0.1.13...v0.1.14
 [0.1.13]: https://github.com/gutanbug/CetusNote/compare/v0.1.12...v0.1.13
 [0.1.12]: https://github.com/gutanbug/CetusNote/compare/v0.1.11...v0.1.12
