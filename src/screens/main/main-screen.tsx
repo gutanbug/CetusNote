@@ -20,7 +20,15 @@ import { useMainUi } from "./ui-store";
 import { visibleIds } from "./palette-model";
 import { SidebarPanel } from "./sidebar-panel";
 import { TabsBar } from "./tabs-bar";
-import { closeTabAt, initTabs, installTabSync, newTab, selectTabByNumber, stepTab } from "./tabs";
+import {
+  closeTabAt,
+  initTabs,
+  installTabSync,
+  newTab,
+  reopenClosedTab,
+  selectTabByNumber,
+  stepTab,
+} from "./tabs";
 import { CollectionView } from "./collection-view";
 import { PdfExportDialog } from "./pdf-export-dialog";
 import { PrintView } from "./print-view";
@@ -84,7 +92,7 @@ function zoomBy(dir: -1 | 0 | 1) {
 /**
  * 메인 편집 화면 (Phase 6 1단계) — 사이드바 + 상단 바 + 페이지 머리 + 에디터.
  * ⌘N 새 페이지(지금 폴더 안), ⌘D 복제, ⌘\ 사이드바 접기, ⌘. 집중 모드, ⌘K 명령 팔레트,
- * ⌘T 새 탭 · ⌘W 탭 닫기 · ⌃Tab 다음 탭 · ⌘1~9 탭 고르기, ⌘⇧T 템플릿.
+ * ⌘T 새 탭 · ⌘W 탭 닫기 · ⌃Tab 다음 탭 · ⌘1~9 탭 고르기, ⌘⇧T 닫은 탭 다시 열기.
  * 단축키 목록은 shortcuts.ts(설정 → 단축키)에 같이 적는다.
  */
 export function MainScreen() {
@@ -200,9 +208,9 @@ export function MainScreen() {
         if (useMainUi.getState().focusMode) useMainUi.getState().setFocusMode(false);
         else sessionStore.getState().toggleSidebar();
       } else if (e.key.toLowerCase() === "t") {
-        // ⌘T 새 탭 (SHELL-11) · ⌘⇧T 템플릿 갤러리 (PAGE-07) — 2026-11-19 사용자 결정
+        // ⌘T 새 탭 · ⌘⇧T 닫은 탭 다시 열기 (SHELL-11) — 2026-12-17 사용자 결정(템플릿 갤러리는 ⌘K에서)
         e.preventDefault();
-        if (e.shiftKey) useMainUi.getState().setTemplatesOpen(true);
+        if (e.shiftKey) reopenClosedTab();
         else newTab();
       } else if (e.key.toLowerCase() === "w" && !e.shiftKey) {
         // ⌘W 탭 닫기 — 앱에서는 메뉴가 먼저 받는다. 브라우저 미리보기에서는 브라우저가 가져갈 수 있다

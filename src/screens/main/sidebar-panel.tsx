@@ -526,7 +526,6 @@ function SidebarPanelImpl({ hidden = false }: { hidden?: boolean }) {
           <SidebarItem
             icon={LayoutTemplate}
             label={m.screens.sidebar.templates}
-            shortcut={["⌘", "⇧", "T"]}
             aria-haspopup="dialog"
             onClick={() => useMainUi.getState().setTemplatesOpen(true)}
           />
@@ -576,7 +575,6 @@ function SidebarPanelImpl({ hidden = false }: { hidden?: boolean }) {
                 <DropdownMenuSeparator />
                 <DropdownMenuItem
                   icon={<LayoutTemplate {...ic} />}
-                  shortcut={<Kbd keys={["⌘", "⇧", "T"]} />}
                   onSelect={() => useMainUi.getState().setTemplatesOpen(true)}
                 >
                   {m.screens.sidebar.fromTemplate}

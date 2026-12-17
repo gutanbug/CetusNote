@@ -40,5 +40,5 @@
 | 4    | `@tiptap/extension-drag-handle`이 협업 패키지를 import하지만 협업은 쓰지 않는다. Storybook도 StrictMode로 그린다(에디터 뷰는 `use-editor-dom.ts`로 읽는다)                                                                   |
 | 5    | 검색은 라이브러리 없는 부분 문자열 검색(ADR-003 개정). 저장 형식 변경 기록은 `architecture.md`                                                                                                                               |
 | 6    | 화면 상태는 settings.json(`features/session`). 트리거 없는 대화상자는 `useRestoreFocus`로 포커스를 돌려준다                                                                                                                  |
-| 7    | 오버레이 타이틀바는 Notion 방식(SYS-05). 단축키: ⌘T 새 탭, ⌘⇧T 템플릿, ⌘⇧N 빠른 메모(앱 안에서만), 첨자 ⌘⇧. / ⌘⇧,. 백업은 수동 + 하루 한 번 자동(7개), 복원은 새 폴더로                                                      |
+| 7    | 오버레이 타이틀바는 Notion 방식(SYS-05). 단축키: ⌘T 새 탭, ⌘⇧T 닫은 탭 다시 열기(2026-12-17, 템플릿은 ⌘K·사이드바), ⌘⇧N 빠른 메모(앱 안에서만), 첨자 ⌘⇧. / ⌘⇧,. 백업은 수동 + 하루 한 번 자동(7개), 복원은 새 폴더로         |
 | 8    | 공간(SHELL-12)은 범위 밖. 컬렉션 = kind `collection` 페이지(스키마 3), 보드는 AppFlowy식(스키마 4: 컬렉션별 상태 목록·보드 설정). `canContain`: 컬렉션 아래만 문서 전용. 보드 카드·칸 다크는 프로토타입과 다르게 bg-elevated |

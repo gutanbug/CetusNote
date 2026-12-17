@@ -8,9 +8,12 @@ import {
   navigateTo,
   openNewTab,
   pruneTabs,
+  pushClosed,
+  reopenClosed,
   startTabs,
   tabOpenable,
   tabOfView,
+  type ClosedTab,
   type Tabs,
 } from "./tab-model";
 import { useMainUi } from "./ui-store";
@@ -36,6 +39,9 @@ function applyTab(tab: Tab | undefined) {
   else if (alive(tab.id)) openPage(tab.id);
   else ui.setView({ kind: "home" });
 }
+
+/** 닫은 탭 기록 (⌘⇧T). 이 창·이 워크스페이스에서만, 저장하지 않는다 */
+let closed: ClosedTab[] = [];
 
 /** 같은 화면을 다시 적지 않게 지금 탭을 고르는 동안은 동기화를 멈춘다 */
 let ready = false;
@@ -89,6 +95,8 @@ export function openPageFrom(pageId: string, e?: { metaKey: boolean; ctrlKey: bo
 export function closeTabAt(index = read().active) {
   const before = read();
   const state = closeTab(before, index);
+  if (state !== before && state.tabs !== before.tabs)
+    closed = pushClosed(closed, before.tabs[index], index);
   if (index === before.active) activate(state);
   else write(state);
   // 페이지 탭을 닫아 홈만 남으면(탭 바가 사라진다) 포커스를 홈 제목으로 옮긴다 — 닫힌 탭이 포커스를 가지고 있었다
@@ -99,6 +107,15 @@ export function closeTabAt(index = read().active) {
   ) {
     requestAnimationFrame(() => document.getElementById("home-title")?.focus());
   }
+}
+
+/** ⌘⇧T 닫은 탭 다시 열기. 다시 열 탭이 없으면 false */
+export function reopenClosedTab(): boolean {
+  const r = reopenClosed(read(), closed, alive);
+  if (!r) return false;
+  closed = r.stack;
+  activate(r.state);
+  return true;
 }
 
 /** ⌃Tab / ⌃⇧Tab */
@@ -120,8 +137,10 @@ export function installTabSync(): () => void {
   const onChange = () => {
     const view = useMainUi.getState().view;
     const { activeId, workspace } = sessionStore.getState();
-    if (workspace !== prev.workspace) ready = false;
-    else if (ready && !muted && (view !== prev.view || activeId !== prev.activeId)) {
+    if (workspace !== prev.workspace) {
+      ready = false;
+      closed = [];
+    } else if (ready && !muted && (view !== prev.view || activeId !== prev.activeId)) {
       const tab = tabOfView(view, activeId);
       if (tab) {
         const cur = read();

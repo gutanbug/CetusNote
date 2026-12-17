@@ -43,6 +43,7 @@ import {
   X,
   FolderSync,
   RefreshCw,
+  RotateCcw,
   ScrollText,
 } from "lucide-react";
 import { checkForUpdates } from "@/features/updater";
@@ -65,7 +66,7 @@ import { openImportAppPicker } from "./import-app-picker";
 import { exportWorkspaceMarkdown } from "./export-workspace";
 import { isCommandQuery, matchCommands, paletteItems, visibleIds } from "./palette-model";
 import { jumpToSearchMatch } from "./page-position";
-import { closeTabAt, newTab } from "./tabs";
+import { closeTabAt, newTab, reopenClosedTab } from "./tabs";
 import { useMainUi } from "./ui-store";
 import { PageIcon } from "@/components/ui/page-icon";
 import type { Page } from "@/lib/storage";
@@ -177,11 +178,18 @@ function useCommands(): Command[] {
         run: () => closeTabAt(),
       },
       {
+        id: "reopen-tab",
+        title: m.screens.palette.cmd.reopenTab,
+        keywords: ["tab", "reopen", "closed", "탭", "다시"], // i18n-ignore
+        icon: RotateCcw,
+        keys: ["⌘", "⇧", "T"],
+        run: () => reopenClosedTab(),
+      },
+      {
         id: "templates",
         title: m.screens.palette.cmd.templateNewPage,
         keywords: ["template", "gallery", "템플릿", "회의록", "일일 노트"], // i18n-ignore
         icon: LayoutTemplate,
-        keys: ["⌘", "⇧", "T"],
         run: () => ui.setTemplatesOpen(true),
       },
       {

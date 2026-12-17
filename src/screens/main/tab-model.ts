@@ -118,3 +118,39 @@ export function addBackgroundTab(state: Tabs, tab: Tab): Tabs {
   const added = addTab(state, tab);
   return { tabs: added.tabs, active: before.tabs.length ? before.active : added.active };
 }
+
+/** 닫은 탭 기록 — 다시 열 때 원래 자리에 넣는다. 홈 탭은 적지 않는다 */
+export type ClosedTab = { tab: Tab; index: number };
+export const CLOSED_TABS_MAX = 20;
+
+/** 닫은 탭을 기록 끝에 더한다(오래된 것부터 버린다) */
+export function pushClosed(stack: ClosedTab[], tab: Tab | undefined, index: number): ClosedTab[] {
+  if (!tab || tab.kind === "home") return stack;
+  return [...stack, { tab, index }].slice(-CLOSED_TABS_MAX);
+}
+
+/**
+ * ⌘⇧T 닫은 탭 다시 열기. 가장 최근에 닫은 탭부터, 열 수 없는 페이지(지워짐·휴지통)는 건너뛴다.
+ * 이미 열린 페이지면 그 탭으로 간다. 홈 탭 하나만 남았으면 그 자리를 바꾼다. 다시 열 탭이 없으면 null.
+ */
+export function reopenClosed(
+  state: Tabs,
+  stack: ClosedTab[],
+  alive: (id: string) => boolean,
+): { state: Tabs; stack: ClosedTab[] } | null {
+  const rest = [...stack];
+  while (rest.length) {
+    const { tab, index } = rest.pop()!;
+    if (tab.kind === "page" && !alive(tab.id)) continue;
+    const j = indexOfTab(state, tab);
+    if (j >= 0) return { state: { tabs: state.tabs, active: j }, stack: rest };
+    if (state.tabs.length === 1 && state.tabs[0]!.kind === "home")
+      return { state: { tabs: [tab], active: 0 }, stack: rest };
+    const at = Math.min(Math.max(index, 0), state.tabs.length);
+    return {
+      state: { tabs: [...state.tabs.slice(0, at), tab, ...state.tabs.slice(at)], active: at },
+      stack: rest,
+    };
+  }
+  return null;
+}

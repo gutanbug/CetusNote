@@ -8,6 +8,8 @@ import {
   navigateTo,
   openNewTab,
   pruneTabs,
+  pushClosed,
+  reopenClosed,
   replaceActive,
   startTabs,
   tabOfView,
@@ -157,5 +159,37 @@ describe("페이지 탭이 열 수 있는지 (PAGE-14 템플릿 편집 탭)", ()
     const pages = { t: meta({ id: "t", template: { category: "work" } }) };
     const s = pruneTabs({ tabs: [home, p("t")], active: 0 }, (id) => tabOpenable(pages, id));
     expect(ids(s.tabs)).toEqual(["home", "t"]);
+  });
+
+  it("닫은 탭 다시 열기: 최근 것부터 원래 자리에, 홈은 기록하지 않고 지워진 페이지는 건너뛴다", () => {
+    let stack = pushClosed([], home, 0);
+    expect(stack).toEqual([]);
+    stack = pushClosed(stack, p("a"), 0);
+    stack = pushClosed(stack, p("gone"), 1);
+    stack = pushClosed(stack, p("b"), 2);
+    const alive = (id: string) => id !== "gone";
+    const r1 = reopenClosed({ tabs: [p("x"), p("y")], active: 0 }, stack, alive)!;
+    expect(ids(r1.state.tabs)).toEqual(["x", "y", "b"]);
+    expect(r1.state.active).toBe(2);
+    const r2 = reopenClosed(r1.state, r1.stack, alive)!;
+    expect(ids(r2.state.tabs)).toEqual(["a", "x", "y", "b"]);
+    expect(r2.state.active).toBe(0);
+    expect(r2.stack).toEqual([]);
+    expect(reopenClosed(r2.state, r2.stack, alive)).toBeNull();
+  });
+
+  it("닫은 탭 다시 열기: 이미 열린 페이지면 그 탭으로, 홈 하나만 있으면 그 자리를 바꾼다", () => {
+    const stack = [{ tab: p("a"), index: 3 }];
+    const open = reopenClosed({ tabs: [p("a"), p("b")], active: 1 }, stack, () => true)!;
+    expect(open.state).toEqual({ tabs: [p("a"), p("b")], active: 0 });
+    const lone = reopenClosed({ tabs: [home], active: 0 }, stack, () => true)!;
+    expect(lone.state).toEqual({ tabs: [p("a")], active: 0 });
+  });
+
+  it("닫은 탭 기록은 최근 20개까지", () => {
+    let stack: ReturnType<typeof pushClosed> = [];
+    for (let i = 0; i < 25; i++) stack = pushClosed(stack, p(String(i)), 0);
+    expect(stack).toHaveLength(20);
+    expect(stack[0]!.tab).toEqual(p("5"));
   });
 });
