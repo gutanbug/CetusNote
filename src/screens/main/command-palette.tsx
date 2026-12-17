@@ -22,6 +22,8 @@ import {
   Printer,
   FilePlus2,
   FileText,
+  ArrowLeft,
+  ArrowRight,
   Focus,
   House,
   SquarePlus,
@@ -66,7 +68,14 @@ import { openImportAppPicker } from "./import-app-picker";
 import { exportWorkspaceMarkdown } from "./export-workspace";
 import { isCommandQuery, matchCommands, paletteItems, visibleIds } from "./palette-model";
 import { jumpToSearchMatch } from "./page-position";
-import { closeTabAt, newTab, reopenClosedTab } from "./tabs";
+import {
+  closeAllTabsNow,
+  closeOtherTabsAt,
+  closeTabAt,
+  goHistory,
+  newTab,
+  reopenClosedTab,
+} from "./tabs";
 import { useMainUi } from "./ui-store";
 import { PageIcon } from "@/components/ui/page-icon";
 import type { Page } from "@/lib/storage";
@@ -184,6 +193,36 @@ function useCommands(): Command[] {
         icon: RotateCcw,
         keys: ["⌘", "⇧", "T"],
         run: () => reopenClosedTab(),
+      },
+      {
+        id: "close-other-tabs",
+        title: m.screens.palette.cmd.closeOtherTabs,
+        keywords: ["tab", "close", "others", "탭", "다른"], // i18n-ignore
+        icon: X,
+        run: () => closeOtherTabsAt(),
+      },
+      {
+        id: "close-all-tabs",
+        title: m.screens.palette.cmd.closeAllTabs,
+        keywords: ["tab", "close", "all", "탭", "모든", "전부"], // i18n-ignore
+        icon: X,
+        run: () => closeAllTabsNow(),
+      },
+      {
+        id: "go-back",
+        title: m.screens.palette.cmd.back,
+        keywords: ["back", "history", "뒤로", "이전"], // i18n-ignore
+        icon: ArrowLeft,
+        keys: ["⌘", "["],
+        run: () => void goHistory(-1),
+      },
+      {
+        id: "go-forward",
+        title: m.screens.palette.cmd.forward,
+        keywords: ["forward", "history", "앞으로", "다음"], // i18n-ignore
+        icon: ArrowRight,
+        keys: ["⌘", "]"],
+        run: () => void goHistory(1),
       },
       {
         id: "templates",

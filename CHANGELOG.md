@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Tab menu: right-click a tab (or press Shift+F10 on it) to close it, close the other tabs, close the tabs to its right, close all tabs or reopen a closed tab. Tabs closed together come back one by one with ⌘⇧T, at their old positions. "Close other tabs" and "Close all tabs" are also in the command palette. (SHELL-20)
+- Middle-click anywhere on a tab, including the × button, to close it. (SHELL-20)
+- Back and forward: each tab remembers where it has been. Go back and forward with the mouse back/forward buttons, ⌘[ and ⌘] (Ctrl+[ and Ctrl+]), or "Back" and "Forward" in the command palette. (SHELL-21)
+
 ## [0.1.14] - 2026-12-17
 
 ### Added

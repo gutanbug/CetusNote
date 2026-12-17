@@ -3,7 +3,14 @@ import { sessionStore, type Tab } from "@/features/session";
 import { openPage } from "./actions";
 import {
   addBackgroundTab,
+  closeAllTabs,
+  closeOtherTabs,
   closeTab,
+  closeTabsToRight,
+  emptyHistory,
+  indexOfTab,
+  recordVisit,
+  stepHistory,
   cycleTab,
   navigateTo,
   openNewTab,
@@ -14,6 +21,7 @@ import {
   tabOpenable,
   tabOfView,
   type ClosedTab,
+  type TabHistory,
   type Tabs,
 } from "./tab-model";
 import { useMainUi } from "./ui-store";
@@ -42,6 +50,25 @@ function applyTab(tab: Tab | undefined) {
 
 /** 닫은 탭 기록 (⌘⇧T). 이 창·이 워크스페이스에서만, 저장하지 않는다 */
 let closed: ClosedTab[] = [];
+const closedListeners = new Set<() => void>();
+function setClosed(next: ClosedTab[]) {
+  if (next === closed) return;
+  closed = next;
+  closedListeners.forEach((f) => f());
+}
+/** 닫은 탭 기록이 있는지 (탭 우클릭 메뉴의 "닫은 탭 다시 열기") */
+export const hasClosedTabs = () => closed.length > 0;
+export function subscribeClosedTabs(f: () => void) {
+  closedListeners.add(f);
+  return () => void closedListeners.delete(f);
+}
+
+/**
+ * 탭별 이동 기록 (SHELL-21). 탭 객체를 키로 쓴다 — 탭을 옮기거나 닫았다 다시 열어도(⌘⇧T) 같은 객체라 기록이 따라간다.
+ * 지금 탭의 내용이 바뀌면 새 탭 객체가 생기므로 installTabSync가 옛 기록을 넘겨준다.
+ */
+let histories = new WeakMap<Tab, TabHistory>();
+const historyOf = (tab: Tab) => histories.get(tab) ?? emptyHistory();
 
 /** 같은 화면을 다시 적지 않게 지금 탭을 고르는 동안은 동기화를 멈춘다 */
 let ready = false;
@@ -96,7 +123,7 @@ export function closeTabAt(index = read().active) {
   const before = read();
   const state = closeTab(before, index);
   if (state !== before && state.tabs !== before.tabs)
-    closed = pushClosed(closed, before.tabs[index], index);
+    setClosed(pushClosed(closed, before.tabs[index], index));
   if (index === before.active) activate(state);
   else write(state);
   // 페이지 탭을 닫아 홈만 남으면(탭 바가 사라진다) 포커스를 홈 제목으로 옮긴다 — 닫힌 탭이 포커스를 가지고 있었다
@@ -113,8 +140,54 @@ export function closeTabAt(index = read().active) {
 export function reopenClosedTab(): boolean {
   const r = reopenClosed(read(), closed, alive);
   if (!r) return false;
-  closed = r.stack;
+  setClosed(r.stack);
   activate(r.state);
+  return true;
+}
+
+/** 여러 탭을 닫은 결과를 쓴다. 지금 탭이 바뀌었으면 그 탭을 연다 */
+function applyClose(before: Tabs, r: { state: Tabs; stack: ClosedTab[] }) {
+  if (r.state === before) return;
+  setClosed(r.stack);
+  if (r.state.tabs[r.state.active] !== before.tabs[before.active]) activate(r.state);
+  else write(r.state);
+}
+
+/** 다른 탭 닫기 (SHELL-20). 없으면 지금 탭만 남긴다 */
+export function closeOtherTabsAt(index = read().active) {
+  const before = read();
+  applyClose(before, closeOtherTabs(before, closed, index));
+}
+
+/** 오른쪽 탭 닫기 (SHELL-20) */
+export function closeTabsToRightOf(index = read().active) {
+  const before = read();
+  applyClose(before, closeTabsToRight(before, closed, index));
+}
+
+/** 모든 탭 닫기 (SHELL-20) — 홈 탭 하나가 남고(탭 바가 사라진다) 포커스는 홈 제목으로 */
+export function closeAllTabsNow() {
+  const before = read();
+  applyClose(before, closeAllTabs(before, closed));
+  requestAnimationFrame(() => document.getElementById("home-title")?.focus());
+}
+
+/**
+ * 뒤로(-1) · 앞으로(1) (SHELL-21 — 마우스 뒤로·앞으로 버튼, ⌘[ · ⌘]). 지금 탭의 이동 기록을 따른다.
+ * 지워진 페이지와 다른 탭에 이미 열린 페이지는 건너뛴다. 갈 곳이 없으면 false.
+ */
+export function goHistory(dir: -1 | 1): boolean {
+  const state = read();
+  const current = state.tabs[state.active];
+  if (!current) return false;
+  const ok = (t: Tab) => (t.kind !== "page" || alive(t.id)) && indexOfTab(state, t) < 0;
+  const r = stepHistory(historyOf(current), current, dir, ok);
+  if (!r) return false;
+  const to = { ...r.to };
+  histories.set(to, r.history);
+  const tabs = [...state.tabs];
+  tabs[state.active] = to;
+  activate({ tabs, active: state.active });
   return true;
 }
 
@@ -139,12 +212,18 @@ export function installTabSync(): () => void {
     const { activeId, workspace } = sessionStore.getState();
     if (workspace !== prev.workspace) {
       ready = false;
-      closed = [];
+      setClosed([]);
+      histories = new WeakMap();
     } else if (ready && !muted && (view !== prev.view || activeId !== prev.activeId)) {
       const tab = tabOfView(view, activeId);
       if (tab) {
         const cur = read();
         const next = navigateTo(cur, tab);
+        // 지금 탭의 내용이 바뀌었으면 떠난 곳을 그 탭의 이동 기록에 남긴다 (SHELL-21)
+        const left = cur.tabs[cur.active];
+        const arrived = next.tabs[next.active];
+        if (next.active === cur.active && left && arrived && arrived !== left)
+          histories.set(arrived, recordVisit(historyOf(left), left));
         if (next.tabs !== cur.tabs || next.active !== cur.active) write(next);
       }
     }

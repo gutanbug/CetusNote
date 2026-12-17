@@ -154,3 +154,78 @@ export function reopenClosed(
   }
   return null;
 }
+
+/**
+ * 탭 여러 개 닫기 (SHELL-20 탭 우클릭 메뉴). keep(i)가 false인 탭을 닫는다. 지금 탭이 닫히면 `fallback` 탭으로 간다.
+ * 남는 탭이 없으면 홈 탭 하나. 닫은 탭은 ⌘⇧T가 원래 자리로 되돌리도록 오른쪽부터 기록에 넣는다.
+ */
+function closeWhere(
+  state: Tabs,
+  stack: ClosedTab[],
+  keep: (i: number) => boolean,
+  fallback: number,
+): { state: Tabs; stack: ClosedTab[] } {
+  const { tabs, active } = state;
+  const gone = tabs.map((_, i) => i).filter((i) => !keep(i));
+  if (!gone.length) return { state, stack };
+  let nextStack = stack;
+  for (const i of [...gone].reverse()) nextStack = pushClosed(nextStack, tabs[i], i);
+  const rest = tabs.filter((_, i) => keep(i));
+  if (!rest.length) return { state: { tabs: [{ kind: "home" }], active: 0 }, stack: nextStack };
+  const target = keep(active) ? active : fallback;
+  const nextActive = tabs.slice(0, target).filter((_, i) => keep(i)).length;
+  return { state: { tabs: rest, active: Math.min(nextActive, rest.length - 1) }, stack: nextStack };
+}
+
+/** 다른 탭 닫기 — index 탭만 남기고 그 탭으로 간다 */
+export function closeOtherTabs(state: Tabs, stack: ClosedTab[], index: number) {
+  if (index < 0 || index >= state.tabs.length) return { state, stack };
+  const r = closeWhere(state, stack, (i) => i === index, index);
+  return { state: { ...r.state, active: 0 }, stack: r.stack };
+}
+
+/** 오른쪽 탭 닫기 — 지금 탭이 닫히면 index 탭으로 간다 */
+export const closeTabsToRight = (state: Tabs, stack: ClosedTab[], index: number) =>
+  index < 0 || index >= state.tabs.length
+    ? { state, stack }
+    : closeWhere(state, stack, (i) => i <= index, index);
+
+/** 모든 탭 닫기 — 홈 탭 하나가 남는다 */
+export const closeAllTabs = (state: Tabs, stack: ClosedTab[]) =>
+  closeWhere(state, stack, () => false, 0);
+
+/**
+ * 탭별 이동 기록 (SHELL-21 뒤로 · 앞으로, 브라우저 방식). 지금 탭에서 다른 곳으로 가면 떠난 곳을 back에 쌓고
+ * fwd를 비운다. 저장하지 않는다(앱을 다시 켜면 빈 기록).
+ */
+export type TabHistory = { back: Tab[]; fwd: Tab[] };
+export const TAB_HISTORY_MAX = 50;
+export const emptyHistory = (): TabHistory => ({ back: [], fwd: [] });
+
+/** from에서 다른 곳으로 갔다 */
+export function recordVisit(h: TabHistory, from: Tab): TabHistory {
+  const last = h.back[h.back.length - 1];
+  const back = last && sameTab(last, from) ? h.back : [...h.back, from].slice(-TAB_HISTORY_MAX);
+  return { back, fwd: [] };
+}
+
+/**
+ * 뒤로(-1) · 앞으로(1). 갈 수 없는 곳(지워진 페이지, 다른 탭에 이미 열린 페이지 — 중복 탭을 만들지 않는다)은
+ * 건너뛰고 버린다. 갈 곳이 없으면 null. `to`는 새 탭 내용, `history`는 그 탭의 새 기록.
+ */
+export function stepHistory(
+  h: TabHistory,
+  current: Tab,
+  dir: -1 | 1,
+  ok: (tab: Tab) => boolean,
+): { to: Tab; history: TabHistory } | null {
+  const from = dir === -1 ? [...h.back] : [...h.fwd];
+  while (from.length) {
+    const to = dir === -1 ? from.pop()! : from.shift()!;
+    if (sameTab(to, current) || !ok(to)) continue;
+    return dir === -1
+      ? { to, history: { back: from, fwd: [current, ...h.fwd] } }
+      : { to, history: { back: [...h.back, current].slice(-TAB_HISTORY_MAX), fwd: from } };
+  }
+  return null;
+}

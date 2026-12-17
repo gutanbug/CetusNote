@@ -22,6 +22,7 @@ import { SidebarPanel } from "./sidebar-panel";
 import { TabsBar } from "./tabs-bar";
 import {
   closeTabAt,
+  goHistory,
   initTabs,
   installTabSync,
   newTab,
@@ -181,6 +182,12 @@ export function MainScreen() {
         zoomBy(zoom);
         return;
       }
+      // ⌘[ · ⌘] 뒤로 · 앞으로 (SHELL-21). 자리(code)로 본다 — 자판에 따라 e.key가 다르다
+      if ((e.code === "BracketLeft" || e.code === "BracketRight") && !e.shiftKey) {
+        e.preventDefault();
+        goHistory(e.code === "BracketLeft" ? -1 : 1);
+        return;
+      }
       if (/^[1-9]$/.test(e.key) && !e.shiftKey) {
         // ⌘1~8: n번째 탭, ⌘9: 마지막 탭
         e.preventDefault();
@@ -225,6 +232,25 @@ export function MainScreen() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  // 마우스 뒤로(4번) · 앞으로(5번) 버튼 (SHELL-21). 웹뷰의 기본 이동(history.back)은 막는다
+  React.useEffect(() => {
+    const isNav = (e: MouseEvent) => e.button === 3 || e.button === 4;
+    const block = (e: MouseEvent) => isNav(e) && e.preventDefault();
+    const onUp = (e: MouseEvent) => {
+      if (!isNav(e)) return;
+      e.preventDefault();
+      goHistory(e.button === 3 ? -1 : 1);
+    };
+    window.addEventListener("mousedown", block);
+    window.addEventListener("auxclick", block);
+    window.addEventListener("mouseup", onUp);
+    return () => {
+      window.removeEventListener("mousedown", block);
+      window.removeEventListener("auxclick", block);
+      window.removeEventListener("mouseup", onUp);
+    };
   }, []);
 
   const fileDrop = useFileDrop();

@@ -6,6 +6,13 @@ import { FileText, Hash, House, Plus, X } from "lucide-react";
 import * as React from "react";
 import { insetFocus } from "./parts";
 import { PageIcon } from "@/components/ui/page-icon";
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuSeparator,
+  ContextMenuTrigger,
+} from "@/components/ui/context-menu";
 
 export type PageTabItem = {
   key: string;
@@ -15,6 +22,16 @@ export type PageTabItem = {
   kind: "page" | "home" | "tag";
 };
 
+/** 탭 우클릭 메뉴 (SHELL-20). 주면 탭마다 우클릭 · ⇧F10으로 메뉴가 열린다 */
+export type PageTabsMenu = {
+  onCloseOthers: (index: number) => void;
+  onCloseRight: (index: number) => void;
+  onCloseAll: () => void;
+  onReopenClosed: () => void;
+  /** 다시 열 닫은 탭이 있나 */
+  canReopenClosed: boolean;
+};
+
 type PageTabsProps = {
   items: PageTabItem[];
   activeIndex: number;
@@ -22,6 +39,7 @@ type PageTabsProps = {
   onClose: (index: number) => void;
   /** 새 탭 (⌘T) */
   onAdd: () => void;
+  menu?: PageTabsMenu;
   /** macOS 오버레이 타이틀바 (SYS-05): 빈 곳을 끌면 창이 움직인다. inset이면 신호등 자리를 비운다 */
   titleBar?: "drag" | "inset";
   className?: string;
@@ -33,6 +51,7 @@ const KIND_ICON = { page: FileText, home: House, tag: Hash } as const;
  * SH-PageTabs — 프로토타입 `.tabbar`(§9). 본문 위 한 줄(36px). 선택된 탭은 아래 2px 포인트 밑줄,
  * 닫기 버튼은 hover · 선택에서만 보인다. 키보드: ←→로 옮기고 Enter·Space로 열기, Delete로 닫기.
  * 닫기 버튼은 마우스 전용(탭 목록 안에 다른 버튼을 두지 않는다) — 키보드는 Delete · ⌘W로 닫는다.
+ * 가운데(휠) 버튼으로 누르면 닫는다(× 자리 포함). 우클릭 · ⇧F10 · ContextMenu 키는 탭 정리 메뉴(SHELL-20).
  */
 function PageTabs({
   items,
@@ -40,6 +59,7 @@ function PageTabs({
   onSelect,
   onClose,
   onAdd,
+  menu,
   titleBar,
   className,
 }: PageTabsProps) {
@@ -52,6 +72,15 @@ function PageTabs({
   React.useEffect(() => {
     tabAt(activeIndex)?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }, [activeIndex, items.length]);
+
+  /** 키보드로 메뉴 열기 — 탭 왼쪽 아래에 우클릭을 흉내 낸다(Radix ContextMenu는 contextmenu 이벤트로만 열린다) */
+  const openMenuAt = (el: HTMLElement) => {
+    if (!menu) return;
+    const r = el.getBoundingClientRect();
+    el.dispatchEvent(
+      new MouseEvent("contextmenu", { bubbles: true, clientX: r.left, clientY: r.bottom }),
+    );
+  };
 
   const onKeyDown = (e: React.KeyboardEvent, i: number) => {
     const n = items.length;
@@ -68,6 +97,14 @@ function PageTabs({
         break;
       case "End":
         move(n - 1);
+        break;
+      case "F10":
+        if (!e.shiftKey || !menu) return;
+        openMenuAt(e.currentTarget as HTMLElement);
+        break;
+      case "ContextMenu":
+        if (!menu) return;
+        openMenuAt(e.currentTarget as HTMLElement);
         break;
       case "Delete":
       case "Backspace":
@@ -100,10 +137,18 @@ function PageTabs({
         {items.map((item, i) => {
           const selected = i === activeIndex;
           const Icon = KIND_ICON[item.kind];
-          return (
+          const tab = (
             <div
               key={item.key}
               data-selected={selected || undefined}
+              // 가운데(휠) 버튼으로 닫기 (브라우저와 같다). × 자리에서도 닫히게 탭 전체에서 받는다.
+              // mousedown 기본 동작(자동 스크롤 · 붙여 넣기)은 막는다
+              onMouseDown={(e) => e.button === 1 && e.preventDefault()}
+              onAuxClick={(e) => {
+                if (e.button !== 1) return;
+                e.preventDefault();
+                onClose(i);
+              }}
               className={cn(
                 "group/tab relative flex max-w-45 shrink-0 items-center border-r border-line text-caption text-secondary",
                 "transition-colors duration-(--dur-fast) ease-(--ease) hover:bg-hover hover:text-primary force-hover:bg-hover force-hover:text-primary",
@@ -116,12 +161,10 @@ function PageTabs({
                 type="button"
                 role="tab"
                 aria-selected={selected}
-                aria-keyshortcuts="Delete"
+                aria-keyshortcuts={menu ? "Delete Shift+F10" : "Delete"}
                 tabIndex={selected ? 0 : -1}
                 title={item.title}
                 onClick={() => onSelect(i)}
-                // 가운데 버튼으로 닫기 (브라우저와 같다)
-                onAuxClick={(e) => e.button === 1 && onClose(i)}
                 onKeyDown={(e) => onKeyDown(e, i)}
                 className={cn(
                   "flex h-full min-w-0 flex-1 items-center gap-2 pr-1 pl-3 text-left",
@@ -151,6 +194,38 @@ function PageTabs({
                 <X strokeWidth={1.5} className="size-3.5" />
               </button>
             </div>
+          );
+          if (!menu) return tab;
+          const n = items.length;
+          return (
+            <ContextMenu key={item.key}>
+              <ContextMenuTrigger asChild>{tab}</ContextMenuTrigger>
+              <ContextMenuContent>
+                <ContextMenuItem
+                  shortcut={selected ? <Kbd keys={["⌘", "W"]} /> : undefined}
+                  onSelect={() => onClose(i)}
+                >
+                  {m.shell.tabs.close}
+                </ContextMenuItem>
+                <ContextMenuItem disabled={n < 2} onSelect={() => menu.onCloseOthers(i)}>
+                  {m.shell.tabs.closeOthers}
+                </ContextMenuItem>
+                <ContextMenuItem disabled={i >= n - 1} onSelect={() => menu.onCloseRight(i)}>
+                  {m.shell.tabs.closeRight}
+                </ContextMenuItem>
+                <ContextMenuItem onSelect={menu.onCloseAll}>
+                  {m.shell.tabs.closeAll}
+                </ContextMenuItem>
+                <ContextMenuSeparator />
+                <ContextMenuItem
+                  disabled={!menu.canReopenClosed}
+                  shortcut={<Kbd keys={["⌘", "⇧", "T"]} />}
+                  onSelect={menu.onReopenClosed}
+                >
+                  {m.shell.tabs.reopen}
+                </ContextMenuItem>
+              </ContextMenuContent>
+            </ContextMenu>
           );
         })}
       </div>

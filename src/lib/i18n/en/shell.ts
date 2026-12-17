@@ -7,7 +7,15 @@ export const shell: Messages["shell"] = {
     label: "Breadcrumb",
     hidden: (n) => `Hidden path, ${n} ${n === 1 ? "level" : "levels"}`,
   },
-  tabs: { label: "Open tabs", newTab: "New tab" },
+  tabs: {
+    label: "Open tabs",
+    newTab: "New tab",
+    close: "Close tab",
+    closeOthers: "Close other tabs",
+    closeRight: "Close tabs to the right",
+    closeAll: "Close all tabs",
+    reopen: "Reopen closed tab",
+  },
   tree: {
     label: "Pages",
     more: (name) => `${name} more`,

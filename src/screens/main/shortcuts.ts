@@ -18,6 +18,7 @@ const appShortcuts = (s: ShortcutMessages): Shortcut[] => [
   { name: s.app.newTab, keys: ["⌘", "T"] },
   { name: s.app.closeTab, keys: ["⌘", "W"] },
   { name: s.app.reopenTab, keys: ["⌘", "⇧", "T"] },
+  { name: s.app.backForward, keys: ["⌘", "[ / ]"] },
   { name: s.app.nextTab, keys: ["⌃", "Tab"] },
   { name: s.app.tabN, keys: ["⌘", "1–9"] },
   { name: s.app.duplicate, keys: ["⌘", "D"] },

@@ -3,7 +3,18 @@ import { displayTitle } from "@/features/pages/title";
 import { usePages } from "@/features/pages";
 import { useSession, type Tab } from "@/features/session";
 import { hasOverlayTitleBar } from "@/lib/platform";
-import { closeTabAt, newTab, selectTab } from "./tabs";
+import * as React from "react";
+import {
+  closeAllTabsNow,
+  closeOtherTabsAt,
+  closeTabAt,
+  closeTabsToRightOf,
+  hasClosedTabs,
+  newTab,
+  reopenClosedTab,
+  selectTab,
+  subscribeClosedTabs,
+} from "./tabs";
 import { useTabBarVisible } from "./use-tab-bar";
 import { useMessages } from "@/lib/i18n";
 
@@ -16,6 +27,7 @@ export function TabsBar() {
   const collapsed = useSession((s) => s.sidebarCollapsed);
   // 탭 이름은 구조(제목·종류)만 쓴다 (SYS-10)
   const pages = usePages((s) => s.structure);
+  const canReopen = React.useSyncExternalStore(subscribeClosedTabs, hasClosedTabs);
   if (!visible) return null;
 
   const item = (t: Tab, i: number): PageTabItem => {
@@ -33,6 +45,13 @@ export function TabsBar() {
       onSelect={selectTab}
       onClose={closeTabAt}
       onAdd={() => newTab()}
+      menu={{
+        onCloseOthers: closeOtherTabsAt,
+        onCloseRight: closeTabsToRightOf,
+        onCloseAll: closeAllTabsNow,
+        onReopenClosed: () => void reopenClosedTab(),
+        canReopenClosed: canReopen,
+      }}
       titleBar={hasOverlayTitleBar() ? (collapsed ? "inset" : "drag") : undefined}
     />
   );

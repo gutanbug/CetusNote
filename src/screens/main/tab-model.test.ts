@@ -3,7 +3,13 @@ import { describe, expect, it } from "vitest";
 import {
   addBackgroundTab,
   addTab,
+  closeAllTabs,
+  closeOtherTabs,
   closeTab,
+  closeTabsToRight,
+  emptyHistory,
+  recordVisit,
+  stepHistory,
   cycleTab,
   navigateTo,
   openNewTab,
@@ -191,5 +197,74 @@ describe("페이지 탭이 열 수 있는지 (PAGE-14 템플릿 편집 탭)", ()
     for (let i = 0; i < 25; i++) stack = pushClosed(stack, p(String(i)), 0);
     expect(stack).toHaveLength(20);
     expect(stack[0]!.tab).toEqual(p("5"));
+  });
+});
+
+describe("탭 정리 메뉴 (SHELL-20)", () => {
+  const four = { tabs: [p("a"), p("b"), p("c"), p("d")], active: 1 };
+
+  it("다른 탭 닫기는 그 탭만 남기고 그리로 간다", () => {
+    const r = closeOtherTabs(four, [], 2);
+    expect(ids(r.state.tabs)).toEqual(["c"]);
+    expect(r.state.active).toBe(0);
+  });
+
+  it("오른쪽 탭 닫기 — 지금 탭이 닫히면 누른 탭으로, 아니면 그대로", () => {
+    const right = closeTabsToRight({ ...four, active: 3 }, [], 1);
+    expect(ids(right.state.tabs)).toEqual(["a", "b"]);
+    expect(right.state.active).toBe(1);
+    const keep = closeTabsToRight({ ...four, active: 0 }, [], 1);
+    expect(keep.state.active).toBe(0);
+    expect(closeTabsToRight(four, [], 3).state).toBe(four);
+  });
+
+  it("모든 탭 닫기는 홈 탭 하나를 남긴다", () => {
+    const r = closeAllTabs(four, []);
+    expect(r.state).toEqual({ tabs: [home], active: 0 });
+  });
+
+  it("여러 개 닫은 탭을 ⌘⇧T로 하나씩 원래 자리에 되돌린다", () => {
+    const r = closeOtherTabs(four, [], 2);
+    let state = r.state;
+    let stack = r.stack;
+    for (let k = 0; k < 3; k++) {
+      const back = reopenClosed(state, stack, () => true)!;
+      state = back.state;
+      stack = back.stack;
+    }
+    expect(ids(state.tabs)).toEqual(["a", "b", "c", "d"]);
+    const all = closeAllTabs(four, []);
+    state = all.state;
+    stack = all.stack;
+    while (stack.length) ({ state, stack } = reopenClosed(state, stack, () => true)!);
+    expect(ids(state.tabs)).toEqual(["a", "b", "c", "d"]);
+  });
+});
+
+describe("뒤로 · 앞으로 (SHELL-21)", () => {
+  const ok = () => true;
+
+  it("떠난 곳을 쌓고, 뒤로 갔다 앞으로 돌아온다", () => {
+    let h = recordVisit(emptyHistory(), p("a"));
+    h = recordVisit(h, p("b"));
+    const back = stepHistory(h, p("c"), -1, ok)!;
+    expect(back.to).toEqual(p("b"));
+    expect(ids(back.history.fwd)).toEqual(["c"]);
+    const fwd = stepHistory(back.history, p("b"), 1, ok)!;
+    expect(fwd.to).toEqual(p("c"));
+    expect(ids(fwd.history.back)).toEqual(["a", "b"]);
+    expect(stepHistory(fwd.history, p("c"), 1, ok)).toBeNull();
+  });
+
+  it("새로 이동하면 앞으로 기록을 비운다", () => {
+    const h = recordVisit({ back: [p("a")], fwd: [p("z")] }, p("b"));
+    expect(h.fwd).toEqual([]);
+  });
+
+  it("갈 수 없는 곳(지워짐 · 다른 탭에 열림)은 건너뛴다", () => {
+    const h = { back: [p("a"), p("gone")], fwd: [] };
+    const r = stepHistory(h, p("c"), -1, (t) => t.kind !== "page" || t.id !== "gone")!;
+    expect(r.to).toEqual(p("a"));
+    expect(stepHistory({ back: [p("gone")], fwd: [] }, p("c"), -1, () => false)).toBeNull();
   });
 });

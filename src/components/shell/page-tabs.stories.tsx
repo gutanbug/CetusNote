@@ -18,6 +18,7 @@ function Tabs(props: {
   onSelect: (i: number) => void;
   onClose: (i: number) => void;
   onAdd: () => void;
+  onCloseAll?: () => void;
   initial?: PageTabItem[];
 }) {
   const [items, setItems] = React.useState(props.initial ?? ITEMS);
@@ -41,6 +42,23 @@ function Tabs(props: {
           setItems((xs) => [...xs, { key: String(Date.now()), kind: "home", title: "홈" }]);
           setActive(items.length);
         }}
+        menu={{
+          onCloseOthers: (i) => {
+            setItems((xs) => xs.filter((_, j) => j === i));
+            setActive(0);
+          },
+          onCloseRight: (i) => {
+            setItems((xs) => xs.slice(0, i + 1));
+            setActive((a) => Math.min(a, i));
+          },
+          onCloseAll: () => {
+            props.onCloseAll?.();
+            setItems([{ key: "home", kind: "home", title: "홈" }]);
+            setActive(0);
+          },
+          onReopenClosed: () => {},
+          canReopenClosed: false,
+        }}
       />
       <div className="h-24" />
     </div>
@@ -54,7 +72,7 @@ function Tabs(props: {
 const meta = {
   title: "L3 셸/SH-PageTabs",
   component: Tabs,
-  args: { onSelect: fn(), onClose: fn(), onAdd: fn() },
+  args: { onSelect: fn(), onClose: fn(), onAdd: fn(), onCloseAll: fn() },
 } satisfies Meta<typeof Tabs>;
 export default meta;
 type Story = StoryObj<typeof meta>;
@@ -86,5 +104,50 @@ export const Keyboard: Story = {
     await waitFor(() => expect(c.getByRole("tab", { name: "이번 주 할 일" })).toHaveFocus());
     await userEvent.click(c.getByRole("button", { name: "새 탭" }));
     await expect(args.onAdd).toHaveBeenCalled();
+  },
+};
+
+/**
+ * 탭 정리 메뉴 (SHELL-20): 우클릭 · ⇧F10으로 탭 닫기 · 다른 탭 닫기 · 오른쪽 탭 닫기 · 모든 탭 닫기 · 닫은 탭 다시 열기.
+ * 마지막 탭에서는 "오른쪽 탭 닫기", 기록이 없으면 "닫은 탭 다시 열기"가 꺼진다. 휠 클릭은 그 탭을 닫는다.
+ */
+export const ContextMenu: Story = {
+  play: async ({ canvasElement, args }) => {
+    const c = within(canvasElement);
+    const body = within(canvasElement.ownerDocument.body);
+    // 휠 클릭 — × 자리를 포함해 탭 어디서나 닫는다
+    await userEvent.pointer({
+      keys: "[MouseMiddle]",
+      target: c.getByRole("tab", { name: "제목 없음" }),
+    });
+    await expect(args.onClose).toHaveBeenCalledWith(6);
+    // 키보드 ⇧F10 → 메뉴, "다른 탭 닫기"
+    const second = c.getByRole("tab", { name: "업무 트래커" });
+    second.focus();
+    await userEvent.keyboard("{Shift>}{F10}{/Shift}");
+    const menu = await body.findByRole("menu");
+    await expect(within(menu).getByRole("menuitem", { name: /닫은 탭 다시 열기/ })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
+    await userEvent.click(within(menu).getByRole("menuitem", { name: "다른 탭 닫기" }));
+    await waitFor(() => expect(c.getAllByRole("tab")).toHaveLength(1));
+    await expect(c.getByRole("tab", { name: "업무 트래커" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    // 우클릭 → 마지막 탭이라 "오른쪽 탭 닫기"는 꺼짐, "모든 탭 닫기"
+    await userEvent.pointer({
+      keys: "[MouseRight]",
+      target: c.getByRole("tab", { name: "업무 트래커" }),
+    });
+    const menu2 = await body.findByRole("menu");
+    await expect(within(menu2).getByRole("menuitem", { name: "오른쪽 탭 닫기" })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
+    await userEvent.click(within(menu2).getByRole("menuitem", { name: "모든 탭 닫기" }));
+    await expect(args.onCloseAll).toHaveBeenCalled();
+    await waitFor(() => expect(c.getByRole("tab", { name: "홈" })).toBeInTheDocument());
   },
 };

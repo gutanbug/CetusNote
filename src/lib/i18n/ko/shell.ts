@@ -5,7 +5,15 @@ export const shell = {
     label: "경로",
     hidden: (n: number) => `숨긴 경로 ${n}개`,
   },
-  tabs: { label: "열린 탭", newTab: "새 탭" },
+  tabs: {
+    label: "열린 탭",
+    newTab: "새 탭",
+    close: "탭 닫기",
+    closeOthers: "다른 탭 닫기",
+    closeRight: "오른쪽 탭 닫기",
+    closeAll: "모든 탭 닫기",
+    reopen: "닫은 탭 다시 열기",
+  },
   tree: {
     label: "페이지 목록",
     more: (name: string) => `${name} 더보기`,
