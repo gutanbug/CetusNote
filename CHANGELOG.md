@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.14] - 2026-12-17
+
+### Added
+
+- Folder sync (SYNC-01–09): connect a folder you choose — for example one kept in iCloud Drive, Dropbox or on a network drive — in Settings › Sync, and every device that connects to it shares the same workspace. There is no server or account. Pages, attachments, workspace settings, reminders and quick notes sync.
+  - The first connect uploads, downloads or merges the workspace without overwriting local pages. (SYNC-02)
+  - Sync runs automatically when the app starts, when you pause typing, switch pages, return to the window and before quitting, and on demand with "Sync now" in the command palette. (SYNC-03, SYNC-04)
+  - The sidebar shows the sync state; a page shows a hint when another device edited it recently. (SYNC-05)
+  - Pages edited on two devices are merged automatically, block by block, character by character in text and line by line in code. (SYNC-06)
+  - What cannot be merged opens a conflict screen where you pick this device, the remote, both, or edit it yourself, with a side-by-side compare. (SYNC-07)
+  - Old versions and unused attachments are cleaned out of the sync folder after 30 days, and a device can be removed from the list. (SYNC-08)
+  - The sync folder can be encrypted with a passphrase. The key is kept in the system keychain. A lost passphrase cannot be recovered. (SYNC-09)
+- Reopen closed tab: ⌘⇧T (Ctrl+Shift+T) reopens the last closed tab at its old position, up to the last 20. The template gallery moves to the command palette and the sidebar. (SHELL-11)
+
+### Fixed
+
+- Opening a page no longer adds an empty paragraph at the end of it. (DATA-01)
+
 ## [0.1.13] - 2026-12-10
 
 ### Changed
@@ -279,7 +297,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Initial development version. Not released publicly.
 
-[Unreleased]: https://github.com/gutanbug/CetusNote/compare/v0.1.13...HEAD
+[Unreleased]: https://github.com/gutanbug/CetusNote/compare/v0.1.14...HEAD
+[0.1.14]: https://github.com/gutanbug/CetusNote/compare/v0.1.13...v0.1.14
 [0.1.13]: https://github.com/gutanbug/CetusNote/compare/v0.1.12...v0.1.13
 [0.1.12]: https://github.com/gutanbug/CetusNote/compare/v0.1.11...v0.1.12
 [0.1.11]: https://github.com/gutanbug/CetusNote/compare/v0.1.10...v0.1.11
