@@ -14,8 +14,15 @@ export type Updater = {
   currentVersion(): Promise<string>;
   /** 새 버전이 있으면 정보를, 없으면 null. 내려받지는 않는다 */
   check(): Promise<UpdateInfo | null>;
-  /** 마지막 check()가 찾은 업데이트를 내려받아 설치한다. 진행률은 0–100, 모르면 null */
-  downloadAndInstall(onProgress: (percent: number | null) => void): Promise<void>;
+  /**
+   * 마지막 check()가 찾은 업데이트를 내려받아 설치한다. 진행률은 0–100, 모르면 null.
+   * beforeInstall은 내려받기가 끝나고 설치하기 직전에 부른다 — Windows는 설치를 시작하면서 앱이 바로 끝나므로
+   * 내려받는 동안 쓴 내용을 여기서 저장한다. 던지면 설치하지 않는다
+   */
+  downloadAndInstall(
+    onProgress: (percent: number | null) => void,
+    beforeInstall?: () => Promise<void>,
+  ): Promise<void>;
   /** 설치가 끝난 뒤 앱을 다시 연다 */
   relaunch(): Promise<void>;
 };

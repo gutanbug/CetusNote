@@ -84,6 +84,7 @@ export const screens: Messages["screens"] = {
       newTab: "New tab",
       closeTab: "Close tab",
       reopenTab: "Reopen closed tab",
+      quit: "Quit the app (asks first)",
       backForward: "Back · Forward (mouse back/forward buttons)",
       nextTab: "Next · previous tab",
       tabN: "Tab n (9 is the last)",

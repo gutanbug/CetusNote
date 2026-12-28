@@ -1,5 +1,5 @@
 import { getVersion } from "@tauri-apps/api/app";
-import { relaunch } from "@tauri-apps/plugin-process";
+import { invoke } from "@tauri-apps/api/core";
 import { check, type Update } from "@tauri-apps/plugin-updater";
 import { msg } from "@/lib/i18n";
 import type { UpdateInfo, Updater } from "./types";
@@ -22,12 +22,12 @@ export function createTauriUpdater(): Updater {
       if (prev) await prev.close().catch(() => undefined);
       return next ? toInfo(next) : null;
     },
-    async downloadAndInstall(onProgress) {
+    async downloadAndInstall(onProgress, beforeInstall) {
       const update = pending;
       if (!update) throw new Error(msg().features.updater.noUpdate);
       let total: number | null = null;
       let received = 0;
-      await update.downloadAndInstall((event) => {
+      await update.download((event) => {
         if (event.event === "Started") {
           total = event.data.contentLength ?? null;
           onProgress(total === null ? null : 0);
@@ -38,7 +38,10 @@ export function createTauriUpdater(): Updater {
           onProgress(100);
         }
       });
+      await beforeInstall?.();
+      await update.install();
     },
-    relaunch,
+    // macOS: 옛 프로세스가 끝난 뒤에 번들을 다시 연다(Dock 아이콘이 하나 더 생기지 않게). relaunch.rs
+    relaunch: () => invoke<void>("relaunch_after_update"),
   };
 }

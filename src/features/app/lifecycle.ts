@@ -11,11 +11,16 @@ import { AUTO_POLL_MS } from "@/features/sync/auto";
 import { isLocked } from "@/features/sync/encryption";
 import { getStorage, isTauri } from "@/lib/storage/default";
 import {
+  cancelQuit,
   confirmQuit,
   destroyCurrentWindow,
+  isWindowVisible,
   onQuitRequested,
   onWindowCloseRequested,
+  showMainWindow,
 } from "@/lib/storage/window";
+import { createStore } from "zustand";
+import { createQuitConfirm, type QuitConfirm, type QuitPhase } from "./quit-confirm";
 import { useEffect } from "react";
 import { createLaunchGate, openWorkspaceForLaunch } from "./open-order";
 import { AUTO_BACKUP_DELAY_MS, scheduleAutoBackup } from "./auto-backup";
@@ -257,6 +262,14 @@ export function withTimeout(task: () => Promise<unknown>, ms: number): Promise<v
   });
 }
 
+/** 종료 확인 창의 상태 (SYS-17). 화면(QuitConfirmDialog)이 읽는다 */
+export const quitPhaseStore = createStore<{ phase: QuitPhase }>(() => ({ phase: "idle" }));
+let activeQuitConfirm: QuitConfirm | null = null;
+/** 확인 창에서 「종료」 — 저장하고 종료한다 */
+export const confirmQuitAsked = () => void activeQuitConfirm?.confirm();
+/** 확인 창에서 「취소」 */
+export const cancelQuitAsked = () => activeQuitConfirm?.cancel();
+
 export type QuitFlowDeps = {
   /** 남은 저장을 모두 쓴다. 하나라도 실패하면 false */
   saveAll: () => Promise<boolean>;
@@ -359,16 +372,27 @@ export function useSaveOnClose() {
       }),
     );
     // Cmd+Q 등 종료 요청: Rust가 종료를 막고 알려 준다. 저장이 끝나면 종료를 확인하고, 실패하면 남긴다
-    keep(
-      onQuitRequested(() =>
+    // 바로 끝내지 않고 확인 창을 띄운다 (SYS-17, quit-confirm.ts). 「종료」를 누르면 아래 흐름이 돈다
+    const quitConfirm = createQuitConfirm({
+      isWindowVisible,
+      showWindow: showMainWindow,
+      cancelQuit,
+      run: () =>
         runQuitFlow({
           saveAll,
           backup: beforeQuit,
           confirmQuit,
           notify: (message, action) => toast.error(message, action ? { action } : undefined),
         }),
-      ),
+    });
+    activeQuitConfirm = quitConfirm;
+    unlistens.push(
+      quitConfirm.store.subscribe((s) => quitPhaseStore.setState({ phase: s.phase })),
+      () => {
+        if (activeQuitConfirm === quitConfirm) activeQuitConfirm = null;
+      },
     );
+    keep(onQuitRequested(() => void quitConfirm.request()));
     return () => {
       disposed = true;
       window.removeEventListener("focus", onFocus);

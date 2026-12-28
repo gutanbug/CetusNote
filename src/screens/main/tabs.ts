@@ -1,8 +1,10 @@
+import { launchGate } from "@/features/app/lifecycle";
 import { pagesStore } from "@/features/pages";
-import { sessionStore, type Tab } from "@/features/session";
+import { sessionStore, TAB_LIMIT, type Tab } from "@/features/session";
 import { openPage } from "./actions";
 import {
   addBackgroundTab,
+  capTabs,
   closeAllTabs,
   closeOtherTabs,
   closeTab,
@@ -36,7 +38,13 @@ const read = (): Tabs => {
   const s = sessionStore.getState();
   return { tabs: s.tabs, active: s.activeTab };
 };
-const write = ({ tabs, active }: Tabs) => sessionStore.getState().setTabs(tabs, active);
+/** 탭을 고쳐 적는다. 상한을 넘으면 오래된(왼쪽) 탭부터 닫아 맞춘다. 실제로 적은 상태를 돌려준다 */
+const write = (state: Tabs): Tabs => {
+  const r = capTabs(state, closed, TAB_LIMIT);
+  if (r.stack !== closed) setClosed(r.stack);
+  sessionStore.getState().setTabs(r.state.tabs, r.state.active);
+  return r.state;
+};
 const alive = (id: string) => tabOpenable(pagesStore.getState().pages, id);
 
 /** 탭의 내용을 화면에 연다. 열 수 없는 페이지면 홈 */
@@ -79,8 +87,8 @@ let muted = false;
 function activate(state: Tabs) {
   muted = true;
   try {
-    write(state);
-    applyTab(state.tabs[state.active]);
+    const written = write(state);
+    applyTab(written.tabs[written.active]);
   } finally {
     muted = false;
   }
@@ -89,7 +97,10 @@ function activate(state: Tabs) {
 /** 워크스페이스를 연 뒤 한 번: 저장된 탭을 펴고 시작 화면(SET-02)을 따른다 */
 export function initTabs() {
   const s = sessionStore.getState();
-  const state = startTabs(read(), s.startScreen, s.activeId);
+  let state = startTabs(read(), s.startScreen, s.activeId);
+  // 저장된 탭 가운데 이제 없는 문서(다른 기기에서 지움 · 저장되지 못한 문서)는 뺀다. 「제목 없음」 탭으로 남지 않게.
+  // 페이지 목록을 읽지 못했을 때는 건드리지 않는다(모든 탭을 지우게 된다)
+  if (pagesStore.getState().loaded) state = pruneTabs(state, alive);
   activate(state);
   ready = true;
 }
@@ -233,8 +244,15 @@ export function installTabSync(): () => void {
   const offSession = sessionStore.subscribe(onChange);
   const offPages = pagesStore.subscribe((s, old) => {
     if (!ready || s.pages === old.pages) return;
-    const next = pruneTabs(read(), alive);
-    if (next.tabs !== read().tabs) write(next);
+    // 워크스페이스를 바꾸는 중에는 건드리지 않는다. 새 폴더의 페이지 목록으로 옛 워크스페이스의 탭을 지우게 된다
+    const workspace = sessionStore.getState().workspace;
+    if (!workspace || !launchGate.isReady(workspace)) return;
+    const cur = read();
+    const next = pruneTabs(cur, alive);
+    if (next === cur) return;
+    // 지금 탭의 문서가 사라졌으면 그 탭은 홈이 된다 — 화면도 홈으로 옮긴다
+    if (next.tabs[next.active] !== cur.tabs[cur.active]) activate(next);
+    else write(next);
   });
   return () => {
     offUi();

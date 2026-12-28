@@ -69,7 +69,8 @@ describe("업데이트 상태 전이 (SYS-07)", () => {
     await store.getState().install();
     unsub();
     expect(seen).toEqual([null, 50, 100]);
-    expect(flush).toHaveBeenCalledTimes(2);
+    // 내려받기 전 · 설치 직전 · 설치 뒤
+    expect(flush).toHaveBeenCalledTimes(3);
     expect(updater.relaunched).toBe(true);
   });
 
@@ -203,11 +204,23 @@ describe("설치 전 저장 (SYS-07)", () => {
     });
   });
 
-  it("설치 전과 설치 뒤, 두 번 저장한다", async () => {
+  it("내려받기 전 · 설치 직전 · 설치 뒤, 세 번 저장한다", async () => {
     const flush = vi.fn(async () => true);
     const { store } = make({ latest: NEW }, flush);
     await store.getState().check();
     await store.getState().install();
-    expect(flush).toHaveBeenCalledTimes(2);
+    // 내려받기 전 · 설치 직전 · 설치 뒤
+    expect(flush).toHaveBeenCalledTimes(3);
+  });
+
+  it("설치 직전 저장에 실패하면 설치하지 않는다", async () => {
+    // 첫 저장(내려받기 전)은 되고, 내려받는 동안 쓴 내용의 저장이 실패한다
+    const flush = vi.fn().mockResolvedValueOnce(true).mockResolvedValue(false);
+    const { store, updater } = make({ latest: NEW }, flush);
+    await store.getState().check();
+    await store.getState().install();
+    expect(store.getState().status).toBe("error");
+    expect(store.getState().errorStep).toBe("install");
+    expect(updater.relaunched).toBe(false);
   });
 });

@@ -1,3 +1,4 @@
+import { isLetterKey } from "@/lib/key-letter";
 import {
   CommandDialog,
   CommandEmpty,
@@ -497,7 +498,7 @@ export function CommandPalette() {
 
   React.useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "k") {
+      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && isLetterKey(e, "k")) {
         e.preventDefault();
         setOpen(!useMainUi.getState().paletteOpen);
       }

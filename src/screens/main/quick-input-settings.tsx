@@ -52,11 +52,11 @@ export function QuickInputSettings() {
   return (
     <section aria-labelledby="quick-input-settings-title" className="mt-6">
       <h3 id="quick-input-settings-title" className="text-ui font-medium">
-        {g.quickInputSection}
+        {isMac ? g.quickInputSection : g.quickInputSectionTray}
       </h3>
       <SettingsRow
-        name={g.menuBarResident}
-        description={g.menuBarResidentDesc}
+        name={isMac ? g.menuBarResident : g.trayResident}
+        description={isMac ? g.menuBarResidentDesc : g.trayResidentDesc}
         controlId="menu-bar-resident"
       >
         <Switch

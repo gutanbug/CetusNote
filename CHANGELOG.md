@@ -7,6 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Dropped or opened files are copied into the workspace, and the app now says so: the original file is left unchanged. Opening the same file again goes to the page it was imported into instead of creating a duplicate; "Import as new page" in the notice still makes a new one. (EDIT-51)
+
+### Changed
+
+- Quitting now asks first. ⌘Q, the Dock and the app menu show "Quit Cetus Note?" instead of quitting at once, so a slip of the keys does not close the app. Quit from the tray menu while the window is hidden still quits directly. (SYS-17)
+- Windows and Linux: Ctrl+Q quits the app, with the same confirmation. (SYS-17)
+
+### Fixed
+
+- Tabs for pages that no longer exist are removed when the app starts, and a tab whose page disappears turns into the home tab. Before, they stayed in the tab bar as "Untitled". (SHELL-11)
+- Windows and Linux: opening a file with Cetus Note from the file manager ("Open with") now opens it in a new tab. Before, the app started but the file did not appear. (EDIT-50)
+- Opening a new tab when 20 tabs are open now closes the oldest tab instead of leaving the tab bar out of step with the page shown. The closed tab can be reopened with ⌘⇧T. (SHELL-11)
+- If the settings file cannot be read, the app no longer overwrites it, so the tabs and positions of other workspaces and the app settings are kept. (SYS-09)
+- Shortcuts such as ⌘T, ⌘W, ⌘N, ⌘D and ⌘K now work while a Korean input method is active. (SET-05)
+- Back and forward (mouse buttons, ⌘[ and ⌘]) no longer change the page behind an open dialog. (SHELL-21)
+- Text typed while an update downloads is saved before the update installs. (SYS-07)
+- Dropping files twice in quick succession no longer imports the same file twice. (EDIT-51)
+- Windows and Linux: the setting reads "Keep in system tray" instead of "Keep in menu bar". (SYS-15)
+- Markdown export: a trailing dot is removed from file names, so "Note." and "Note" no longer collide on Windows. (DATA-10)
+- macOS: restarting after an update no longer shows a second Dock icon. The app reopens under the icon you already have. (SYS-07)
+- Opening a file while Cetus Note is already running no longer starts another copy of the app. The running window comes to the front, also when it was hidden in the tray. (EDIT-50)
+
 ## [0.1.15] - 2026-12-17
 
 ### Added

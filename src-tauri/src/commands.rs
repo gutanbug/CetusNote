@@ -1003,6 +1003,24 @@ pub fn queue_open_requests(app: &AppHandle, paths: Vec<PathBuf>) {
     let _ = app.emit(OPENED_FILES_EVENT, ());
 }
 
+/// 실행 인자에서 열 파일 경로를 고른다 (Windows·Linux의 「연결 프로그램」·명령줄, EDIT-50).
+/// 첫 인자(실행 파일)와 `-`로 시작하는 옵션은 버리고, 상대 경로는 cwd 기준으로 푼다. 실제 파일만 남긴다
+pub fn open_paths_from_args(args: &[String], cwd: &std::path::Path) -> Vec<PathBuf> {
+    args.iter()
+        .skip(1)
+        .filter(|a| !a.is_empty() && !a.starts_with('-'))
+        .map(|a| {
+            let path = PathBuf::from(a);
+            if path.is_absolute() {
+                path
+            } else {
+                cwd.join(path)
+            }
+        })
+        .filter(|p| p.is_file())
+        .collect()
+}
+
 fn file_name_of(path: &std::path::Path) -> String {
     path.file_name()
         .map(|n| n.to_string_lossy().into_owned())
@@ -2279,8 +2297,34 @@ mod tests {
 
 #[cfg(test)]
 mod open_request_tests {
-    use super::accept_open_paths;
+    use super::{accept_open_paths, open_paths_from_args};
     use std::path::PathBuf;
+
+    #[test]
+    fn picks_existing_files_from_launch_args() {
+        let dir = std::env::temp_dir().join("cetusnote-open-args-test");
+        std::fs::create_dir_all(&dir).unwrap();
+        let abs = dir.join("abs.md");
+        let rel = dir.join("rel note.txt");
+        std::fs::write(&abs, "a").unwrap();
+        std::fs::write(&rel, "b").unwrap();
+        let args: Vec<String> = [
+            // 첫 인자는 실행 파일이라 실제 파일이어도 열지 않는다
+            abs.to_str().unwrap(),
+            "--flag",
+            abs.to_str().unwrap(),
+            "rel note.txt",
+            "missing.md",
+            "",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        let paths = open_paths_from_args(&args, &dir);
+        std::fs::remove_dir_all(&dir).ok();
+        assert_eq!(paths, vec![abs, rel]);
+        assert!(open_paths_from_args(&[], &dir).is_empty());
+    }
 
     #[test]
     fn keeps_only_regular_files_that_exist() {

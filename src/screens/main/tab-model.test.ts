@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   addBackgroundTab,
   addTab,
+  capTabs,
   closeAllTabs,
   closeOtherTabs,
   closeTab,
@@ -49,13 +50,15 @@ describe("페이지 탭 (SHELL-11)", () => {
     expect(closeTab({ tabs: [p("a")], active: 0 }, 0)).toEqual({ tabs: [home], active: 0 });
   });
 
-  it("열 수 없는 탭을 빼되 지금 탭은 남긴다", () => {
+  it("열 수 없는 탭을 빼고, 지금 탭이 그런 탭이면 그 자리를 홈으로 바꾼다", () => {
     const s = pruneTabs(
       { tabs: [p("x"), p("a"), p("y"), p("b")], active: 2 },
       (id) => id !== "x" && id !== "y",
     );
-    expect(ids(s.tabs)).toEqual(["a", "y", "b"]);
+    expect(ids(s.tabs)).toEqual(["a", "home", "b"]);
     expect(s.active).toBe(1);
+    const same = { tabs: [p("a"), home], active: 0 };
+    expect(pruneTabs(same, () => true)).toBe(same);
   });
 
   it("시작: 저장된 탭이 없으면 마지막 페이지. 홈이면 탭 하나는 홈으로 바꾸고, 여럿이면 홈 탭으로", () => {
@@ -266,5 +269,23 @@ describe("뒤로 · 앞으로 (SHELL-21)", () => {
     const r = stepHistory(h, p("c"), -1, (t) => t.kind !== "page" || t.id !== "gone")!;
     expect(r.to).toEqual(p("a"));
     expect(stepHistory({ back: [p("gone")], fwd: [] }, p("c"), -1, () => false)).toBeNull();
+  });
+});
+
+describe("탭 수 상한 (SHELL-11)", () => {
+  it("넘치면 지금 탭이 아닌 왼쪽 탭부터 닫고, 지금 탭은 그대로 가리킨다", () => {
+    const state = { tabs: [p("a"), p("b"), p("c"), p("d")], active: 3 };
+    const r = capTabs(state, [], 2);
+    expect(ids(r.state.tabs)).toEqual(["c", "d"]);
+    expect(r.state.active).toBe(1);
+    expect(r.stack.map((c) => (c.tab.kind === "page" ? c.tab.id : ""))).toEqual(["a", "b"]);
+    const first = capTabs({ ...state, active: 0 }, [], 2);
+    expect(ids(first.state.tabs)).toEqual(["a", "d"]);
+    expect(first.state.active).toBe(0);
+  });
+
+  it("상한 안이면 그대로 돌려준다", () => {
+    const state = { tabs: [p("a"), p("b")], active: 1 };
+    expect(capTabs(state, [], 2).state).toBe(state);
   });
 });

@@ -66,6 +66,12 @@ impl QuitGate {
         }
     }
 
+    /// 프런트엔드가 종료 확인 창을 띄웠다 (SYS-17). 저장을 기다리는 중이 아니므로 대기 표시를 지운다 —
+    /// 확인 창이 떠 있는 동안 다시 온 종료 요청이 강제 종료가 되지 않는다
+    pub fn cancel(&mut self) {
+        self.pending_since = None;
+    }
+
     /// 프런트엔드가 저장을 마치고 `confirm_quit`을 불렀다
     pub fn confirm(&mut self) {
         self.confirmed = true;
@@ -85,6 +91,18 @@ pub fn with_gate<T>(f: impl FnOnce(&mut QuitGate) -> T) -> T {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cancel_makes_the_next_request_ask_again() {
+        let mut gate = QuitGate::new();
+        let t0 = Instant::now();
+        assert_eq!(gate.on_quit_request(t0), QuitRequest::Ask);
+        gate.cancel();
+        assert_eq!(
+            gate.on_quit_request(t0 + Duration::from_secs(1)),
+            QuitRequest::Ask
+        );
+    }
 
     #[test]
     fn first_request_asks_and_second_within_window_forces() {

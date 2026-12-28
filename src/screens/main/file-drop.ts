@@ -1,5 +1,7 @@
 import * as React from "react";
+import { launchGate } from "@/features/app/lifecycle";
 import type { ImportFailure } from "@/features/import/summary";
+import { sessionStore } from "@/features/session";
 import { msg } from "@/lib/i18n";
 import type { Storage } from "@/lib/storage";
 import { getStorage } from "@/lib/storage/default";
@@ -100,9 +102,19 @@ export function useFileDrop(): boolean {
 
   React.useEffect(() => {
     const storage = getStorage();
-    const take = () => void openPendingFiles(storage);
+    // 워크스페이스를 다 읽은 뒤에만 가져간다. 그 전에 문서를 만들면 뒤이은 페이지·세션 읽기가 덮어써
+    // 문서와 탭이 사라진다(앱이 꺼진 상태에서 파일로 실행한 경우). 준비되면 onReady가 다시 부른다
+    const take = () => {
+      const workspace = sessionStore.getState().workspace;
+      if (workspace && launchGate.isReady(workspace)) void openPendingFiles(storage);
+    };
     take();
-    return storage.onOpenedFiles(take);
+    const offReady = launchGate.onReady(take);
+    const offOpened = storage.onOpenedFiles(take);
+    return () => {
+      offReady();
+      offOpened();
+    };
   }, []);
 
   return over;

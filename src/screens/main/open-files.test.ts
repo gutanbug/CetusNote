@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { toast } from "@/components/ui/toast";
 import type { Storage } from "@/lib/storage";
 import { pagesStore } from "@/features/pages";
+import { sessionStore } from "@/features/session";
 import { openFilesInNewTabs, stemOf } from "./open-files";
 import { isFileDrag } from "./file-drop";
 import { openInNewTab } from "./tabs";
@@ -57,6 +58,7 @@ describe("isFileDrag", () => {
 describe("openFilesInNewTabs", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    sessionStore.setState({ imported: [] });
   });
 
   it("파일마다 새 문서를 만들어 순서대로 새 탭으로 연다", async () => {
@@ -99,5 +101,36 @@ describe("openFilesInNewTabs", () => {
     const [, options] = vi.mocked(toast).mock.calls[0]!;
     expect(String(options?.description)).toContain("bad.md");
     expect(String(options?.description)).toContain("huge.txt");
+  });
+
+  it("가져온 문서 토스트는 복사했고 원본은 그대로라고 알린다 (EDIT-51)", async () => {
+    await openFilesInNewTabs([file("a.md")], [], fakeStorage());
+    const [, options] = vi.mocked(toast).mock.calls[0]!;
+    expect(String(options?.description)).toContain("원본 파일은 그대로");
+  });
+
+  it("이미 가져온 파일은 문서를 또 만들지 않고 그 문서를 연다 (EDIT-51)", async () => {
+    const storage = fakeStorage();
+    const [first] = await openFilesInNewTabs([file("a.md")], [], storage);
+    vi.clearAllMocks();
+    const again = await openFilesInNewTabs([file("a.md")], [], storage);
+    expect(again).toEqual([]);
+    expect(vi.mocked(openInNewTab).mock.calls.map((c) => c[0])).toEqual([first!.id]);
+    const [message, options] = vi.mocked(toast).mock.calls[0]!;
+    expect(String(message)).toContain("이미 가져왔어요");
+    // 「새 문서로 가져오기」는 그래도 새 문서를 만든다
+    const before = Object.keys(pagesStore.getState().pages).length;
+    (options as unknown as { action: { onClick: () => void } }).action.onClick();
+    await vi.waitFor(() =>
+      expect(Object.keys(pagesStore.getState().pages).length).toBe(before + 1),
+    );
+  });
+
+  it("내용이 바뀌었거나 가져온 문서가 휴지통에 있으면 새로 가져온다 (EDIT-51)", async () => {
+    const storage = fakeStorage();
+    const [first] = await openFilesInNewTabs([file("a.md")], [], storage);
+    expect(await openFilesInNewTabs([file("a.md", "", "바뀜")], [], storage)).toHaveLength(1);
+    pagesStore.getState().trash(first!.id);
+    expect(await openFilesInNewTabs([file("a.md")], [], storage)).toHaveLength(1);
   });
 });

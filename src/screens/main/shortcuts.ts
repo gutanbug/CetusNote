@@ -28,6 +28,7 @@ const appShortcuts = (s: ShortcutMessages): Shortcut[] => [
   { name: s.app.toc, keys: ["⌥", "⌘", "O"] },
   { name: s.app.zoom, keys: ["⌘", "+ / −"] },
   { name: s.app.zoomReset, keys: ["⌘", "0"] },
+  { name: s.app.quit, keys: ["⌘", "Q"] },
 ];
 
 const editShortcuts = (s: ShortcutMessages): Shortcut[] => [

@@ -6,6 +6,7 @@ export {
   createSessionStore,
   DEFAULT_APPEARANCE,
   DEFAULT_EDITOR,
+  TAB_LIMIT,
   type EditorPrefs,
   type AccentPref,
   type Appearance,
@@ -30,6 +31,8 @@ export {
   type PagePosition,
   type PageSpot,
 } from "./page-position";
+
+export { hashBytes, type ImportedFile } from "./imported-files";
 
 /** 앱 전체의 화면 상태 */
 export const sessionStore = createSessionStore(getStorage());

@@ -32,6 +32,10 @@ export const settings = {
     quickInputSection: "빠른 입력 · 메뉴 막대",
     menuBarResident: "메뉴 막대에 남기",
     menuBarResidentDesc: "창을 닫아도 메뉴 막대 아이콘으로 앱이 남아요.",
+    // Windows · Linux는 메뉴 막대가 아니라 알림 영역(트레이)이다
+    quickInputSectionTray: "빠른 입력 · 알림 영역",
+    trayResident: "알림 영역에 남기",
+    trayResidentDesc: "창을 닫아도 알림 영역(트레이) 아이콘으로 앱이 남아요.",
     launchAtLogin: "로그인할 때 시작",
     launchAtLoginDesc: "컴퓨터에 로그인하면 CetusNote를 자동으로 열어요.",
     quickShortcut: "빠른 입력 단축키",

@@ -35,12 +35,13 @@ export function createFakeUpdater(options: FakeUpdaterOptions = {}): Updater & {
       if (o.checkError) throw new Error(o.checkError);
       return o.latest;
     },
-    async downloadAndInstall(onProgress) {
+    async downloadAndInstall(onProgress, beforeInstall) {
       if (!o.latest) throw new Error(msg().features.updater.noUpdate);
       for (let i = 1; i <= o.steps; i++) {
         await wait(o.delayMs);
         onProgress(Math.round((i / o.steps) * 100));
       }
+      await beforeInstall?.();
       if (o.installError) throw new Error(o.installError);
     },
     async relaunch() {

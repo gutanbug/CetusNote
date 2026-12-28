@@ -1,3 +1,6 @@
+import { currentPlatform } from "@/lib/platform-labels";
+import { requestQuit } from "@/lib/storage/window";
+import { isLetterKey } from "@/lib/key-letter";
 import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
 import { pagesStore, usePages } from "@/features/pages";
@@ -96,6 +99,12 @@ function zoomBy(dir: -1 | 0 | 1) {
  * ⌘T 새 탭 · ⌘W 탭 닫기 · ⌃Tab 다음 탭 · ⌘1~9 탭 고르기, ⌘⇧T 닫은 탭 다시 열기.
  * 단축키 목록은 shortcuts.ts(설정 → 단축키)에 같이 적는다.
  */
+/** 설정 · 이름 바꾸기 · 명령 팔레트 같은 모달이 열려 있나. 열려 있으면 뒤로 · 앞으로가 뒤의 화면을 바꾸지 않는다 */
+const modalOpen = () =>
+  !!document.querySelector(
+    '[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"]',
+  );
+
 export function MainScreen() {
   const loaded = usePages((s) => s.loaded);
   const activeId = useSession((s) => s.activeId);
@@ -185,7 +194,7 @@ export function MainScreen() {
       // ⌘[ · ⌘] 뒤로 · 앞으로 (SHELL-21). 자리(code)로 본다 — 자판에 따라 e.key가 다르다
       if ((e.code === "BracketLeft" || e.code === "BracketRight") && !e.shiftKey) {
         e.preventDefault();
-        goHistory(e.code === "BracketLeft" ? -1 : 1);
+        if (!modalOpen()) goHistory(e.code === "BracketLeft" ? -1 : 1);
         return;
       }
       if (/^[1-9]$/.test(e.key) && !e.shiftKey) {
@@ -194,12 +203,18 @@ export function MainScreen() {
         selectTabByNumber(Number(e.key));
         return;
       }
-      if (e.key.toLowerCase() === "n") {
+      // Ctrl+Q 종료 (Windows · Linux). macOS는 메뉴의 ⌘Q가 받는다. 바로 끝나지 않고 확인 창이 뜬다 (SYS-17)
+      if (isLetterKey(e, "q") && !e.shiftKey && currentPlatform() !== "mac") {
+        e.preventDefault();
+        void requestQuit();
+        return;
+      }
+      if (isLetterKey(e, "n")) {
         // ⌘N 새 페이지 · ⌘⇧N 빠른 메모 (QN-01, 앱 안에서만 — 2026-11-19 사용자 결정)
         e.preventDefault();
         if (e.shiftKey) openQuickNote();
         else createNearActive();
-      } else if (e.key.toLowerCase() === "d" && !e.shiftKey) {
+      } else if (isLetterKey(e, "d") && !e.shiftKey) {
         // 복제 ⌘D (PAGE-05) — 열린 문서
         const id = openDocId();
         if (id) {
@@ -214,12 +229,12 @@ export function MainScreen() {
         // 집중 모드에서는 먼저 집중 모드를 끈다(사이드바가 돌아온다)
         if (useMainUi.getState().focusMode) useMainUi.getState().setFocusMode(false);
         else sessionStore.getState().toggleSidebar();
-      } else if (e.key.toLowerCase() === "t") {
+      } else if (isLetterKey(e, "t")) {
         // ⌘T 새 탭 · ⌘⇧T 닫은 탭 다시 열기 (SHELL-11) — 2026-12-17 사용자 결정(템플릿 갤러리는 ⌘K에서)
         e.preventDefault();
         if (e.shiftKey) reopenClosedTab();
         else newTab();
-      } else if (e.key.toLowerCase() === "w" && !e.shiftKey) {
+      } else if (isLetterKey(e, "w") && !e.shiftKey) {
         // ⌘W 탭 닫기 — 앱에서는 메뉴가 먼저 받는다. 브라우저 미리보기에서는 브라우저가 가져갈 수 있다
         e.preventDefault();
         closeTabAt();
@@ -241,7 +256,7 @@ export function MainScreen() {
     const onUp = (e: MouseEvent) => {
       if (!isNav(e)) return;
       e.preventDefault();
-      goHistory(e.button === 3 ? -1 : 1);
+      if (!modalOpen()) goHistory(e.button === 3 ? -1 : 1);
     };
     window.addEventListener("mousedown", block);
     window.addEventListener("auxclick", block);

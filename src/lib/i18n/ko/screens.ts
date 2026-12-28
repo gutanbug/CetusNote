@@ -84,6 +84,7 @@ export const screens = {
       newTab: "새 탭",
       closeTab: "탭 닫기",
       reopenTab: "닫은 탭 다시 열기",
+      quit: "앱 종료 (확인 창이 떠요)",
       backForward: "뒤로 · 앞으로 (마우스 뒤로·앞으로 버튼)",
       nextTab: "다음 · 이전 탭",
       tabN: "n번째 탭 (9는 마지막)",

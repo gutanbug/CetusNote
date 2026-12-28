@@ -20,6 +20,10 @@ export const features: Messages["features"] = {
     quitFailed: "Couldn't quit the app. Try again.",
     quitBlockedUnsaved: "Some changes aren't saved. The app didn't quit.",
     quitAnyway: "Quit anyway",
+    quitConfirmTitle: "Quit Cetus Note?",
+    quitConfirmDescription: "Your work is saved before the app quits.",
+    quitConfirmAction: "Quit",
+    quitConfirmSaving: "Saving…",
     closeBlockedUnsaved: "Some changes aren't saved. The window didn't close.",
     closeAnyway: "Close anyway",
   },
@@ -197,6 +201,10 @@ export const features: Messages["features"] = {
       `Imported “${title}”, but ${failed} couldn't be read`,
     partialMany: (n: number, failed: number) =>
       `Imported ${n} pages, but ${failed} couldn't be read`,
+    copiedNote: "Copied into the workspace. The original file is unchanged",
+    alreadyOne: (name: string) => `“${name}” was already imported. Opened the existing page`,
+    alreadyMany: (n: number) => `${n} files were already imported. Opened the existing pages`,
+    importAsNew: "Import as new page",
     attachmentFile: "Attachment",
     skipFormat: "(couldn't read the formatting, so only the text was imported)",
     skipMissingImages: (n: number) =>

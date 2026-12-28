@@ -81,8 +81,14 @@ pub fn sanitize_name(raw: &str) -> String {
         })
         .collect();
     let collapsed = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
-    let trimmed = collapsed.trim_start_matches('.').trim();
-    let cut = take_bytes(trimmed, MAX_NAME_BYTES).trim().to_string();
+    // 끝의 점 · 공백도 뗀다. Windows는 파일 이름 끝의 점을 버려서 「메모.」와 「메모」가 같은 파일이 된다
+    let trimmed = collapsed
+        .trim_start_matches('.')
+        .trim()
+        .trim_end_matches(['.', ' ']);
+    let cut = take_bytes(trimmed, MAX_NAME_BYTES)
+        .trim_end_matches(['.', ' '])
+        .to_string();
     if cut.is_empty() {
         "제목 없음".to_string()
     } else if is_windows_reserved(&cut) {

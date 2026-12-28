@@ -59,12 +59,19 @@ export function tabOpenable(pages: Record<string, PageMeta>, id: string): boolea
   return resolveMention(pages, id) !== null;
 }
 
-/** 열 수 없는 페이지 탭(지워짐·휴지통)을 뺀다. 지금 탭은 화면이 따로 처리하므로 남긴다 */
-export function pruneTabs({ tabs, active }: Tabs, alive: (id: string) => boolean): Tabs {
-  const keep = tabs.map((t, i) => i === active || t.kind !== "page" || alive(t.id));
-  if (keep.every(Boolean)) return { tabs, active };
+/**
+ * 열 수 없는 페이지 탭(지워짐·휴지통)을 뺀다. 지금 탭이 그런 탭이면 자리는 두고 홈 탭으로 바꾼다 —
+ * 남겨 두면 없는 문서를 가리키는 「제목 없음」 탭이 탭 바에 남는다. 바뀐 것이 없으면 받은 값을 그대로 돌려준다
+ */
+export function pruneTabs(state: Tabs, alive: (id: string) => boolean): Tabs {
+  const { tabs, active } = state;
+  const dead = tabs.map((t) => t.kind === "page" && !alive(t.id));
+  if (!dead.some(Boolean)) return state;
+  const keep = dead.map((d, i) => !d || i === active);
   return {
-    tabs: tabs.filter((_, i) => keep[i]),
+    tabs: tabs
+      .map((t, i): Tab => (i === active && dead[i] ? { kind: "home" } : t))
+      .filter((_, i) => keep[i]),
     active: keep.slice(0, active).filter(Boolean).length,
   };
 }
@@ -228,4 +235,24 @@ export function stepHistory(
       : { to, history: { back: [...h.back, current].slice(-TAB_HISTORY_MAX), fwd: from } };
   }
   return null;
+}
+
+/**
+ * 탭 수 상한을 맞춘다 — 세션은 탭을 limit개까지만 저장한다. 넘치면 지금 탭이 아닌 가장 왼쪽 탭부터 닫는다
+ * (새로 연 탭이 잘려 화면과 탭 바가 어긋나지 않게). 닫은 탭은 ⌘⇧T 기록에 넣는다.
+ */
+export function capTabs(
+  state: Tabs,
+  stack: ClosedTab[],
+  limit: number,
+): { state: Tabs; stack: ClosedTab[] } {
+  let { tabs, active } = state;
+  let next = stack;
+  while (tabs.length > limit && tabs.length > 1) {
+    const drop = active === 0 ? 1 : 0;
+    next = pushClosed(next, tabs[drop], drop);
+    tabs = tabs.filter((_, i) => i !== drop);
+    if (drop < active) active -= 1;
+  }
+  return tabs === state.tabs ? { state, stack } : { state: { tabs, active }, stack: next };
 }

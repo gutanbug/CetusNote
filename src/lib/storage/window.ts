@@ -63,6 +63,21 @@ export function onQuitRequested(handler: () => void): Promise<() => void> {
   return listen("app://quit-requested", () => handler());
 }
 
+/** 종료 확인 창을 띄우는 동안 Rust의 「저장 대기」 표시를 지운다 (quit_cancel). 두 번째 종료 요청이 강제 종료가 되지 않게 */
+export async function cancelQuit(): Promise<void> {
+  await invoke("quit_cancel");
+}
+
+/** 종료를 요청한다 (Windows · Linux의 Ctrl+Q). macOS는 메뉴의 ⌘Q가 같은 일을 한다 */
+export async function requestQuit(): Promise<void> {
+  if (isTauri()) await invoke("quit_request");
+}
+
+/** 이 창이 화면에 보이나(트레이에만 남아 숨은 상태가 아닌가) */
+export function isWindowVisible(): Promise<boolean> {
+  return getCurrentWindow().isVisible();
+}
+
 /** 저장을 마쳤으니 종료한다 (Rust의 confirm_quit) */
 export async function confirmQuit(): Promise<void> {
   await invoke("confirm_quit");

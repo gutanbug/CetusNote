@@ -151,15 +151,27 @@ export function createUpdaterStore({ updater, flush, now = Date.now }: UpdaterDe
       } catch {
         // 다시 확인하지 못했다 — 이미 찾은 업데이트로 진행
       }
+      let saveFailed = false;
       try {
-        await updater.downloadAndInstall((progress) => set({ progress }));
+        await updater.downloadAndInstall(
+          (progress) => set({ progress }),
+          // 내려받는 동안 쓴 내용을 설치 직전에 저장한다(Windows는 설치를 시작하면 앱이 바로 끝난다)
+          async () => {
+            if (!(await flush().catch(() => false))) {
+              saveFailed = true;
+              throw new Error("save failed");
+            }
+          },
+        );
       } catch {
         set({
           status: "error",
           errorStep: "install",
           progress: null,
           finishing: false,
-          error: msg().features.updater.installError,
+          error: saveFailed
+            ? msg().features.updater.saveBeforeRestart
+            : msg().features.updater.installError,
         });
         return;
       }

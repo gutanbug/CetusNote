@@ -14,6 +14,7 @@ mod pdf;
 mod prefs;
 mod quick;
 mod quit;
+mod relaunch;
 mod shortcut;
 mod storage;
 mod sync;
@@ -44,7 +45,21 @@ pub fn run() {
     }
     #[allow(unused_mut)]
     i18n::init_from_os();
-    let mut builder = tauri::Builder::default()
+    let mut builder = tauri::Builder::default();
+    // 앱은 하나만 띄운다 (EDIT-50). 탐색기에서 연결 프로그램으로 파일을 열면 두 번째 실행이 인자를 넘기고 끝난다.
+    // 여기서 창을 앞으로 가져오고 그 파일을 새 탭으로 연다. 다른 플러그인보다 먼저 등록해야 한다.
+    // `--mcp`(창 없는 MCP 서버)는 위에서 이미 갈라져 여기 오지 않는다
+    #[cfg(desktop)]
+    {
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
+            let paths = commands::open_paths_from_args(&args, std::path::Path::new(&cwd));
+            tray::show_main(app);
+            if !paths.is_empty() {
+                commands::queue_open_requests(app, paths);
+            }
+        }));
+    }
+    let mut builder = builder
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_process::init())
@@ -58,6 +73,16 @@ pub fn run() {
         .setup(|app| {
             // 메뉴 막대 아이콘 (SYS-15)
             tray::setup(app.handle())?;
+            // 앱이 꺼진 상태에서 파일로 실행한 경우(Windows·Linux 연결 프로그램 · 명령줄): 인자의 파일을 쌓아 둔다.
+            // 프런트엔드가 준비되면 가져가 새 탭으로 연다 (EDIT-50). macOS는 RunEvent::Opened로도 들어온다
+            {
+                let args: Vec<String> = std::env::args().collect();
+                let cwd = std::env::current_dir().unwrap_or_default();
+                let paths = commands::open_paths_from_args(&args, &cwd);
+                if !paths.is_empty() {
+                    commands::queue_open_requests(app.handle(), paths);
+                }
+            }
             // 기본 빠른 입력 단축키 (QN-03). 설정 값이 프런트엔드에서 적용되기 전까지 쓴다. 실패해도 앱은 뜬다
             #[cfg(desktop)]
             if let Err(e) = shortcut::set(app.handle(), shortcut::DEFAULT_SHORTCUT) {
@@ -79,6 +104,9 @@ pub fn run() {
         .manage(commands::AppState::default())
         .invoke_handler(tauri::generate_handler![
             confirm_quit,
+            quit_cancel,
+            quit_request,
+            relaunch::relaunch_after_update,
             commands::workspace_current,
             commands::workspace_pick,
             commands::workspace_use_default,
@@ -279,6 +307,18 @@ pub(crate) fn request_quit<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
             let _ = app.emit(QUIT_REQUESTED_EVENT, ());
         }
     }
+}
+
+/// 종료 확인 창을 띄웠다 (SYS-17). 저장 대기 표시를 지운다 (quit.rs)
+#[tauri::command]
+fn quit_cancel() {
+    quit::with_gate(|gate| gate.cancel());
+}
+
+/// 종료를 요청한다 (Windows · Linux의 Ctrl+Q). 메뉴의 종료와 같은 흐름
+#[tauri::command]
+fn quit_request(app: tauri::AppHandle) {
+    request_quit(&app);
 }
 
 /// 저장을 마친 뒤 종료한다 (프론트엔드 → Rust). 이 뒤의 ExitRequested는 막지 않는다

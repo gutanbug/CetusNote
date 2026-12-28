@@ -1,3 +1,4 @@
+import { QuitConfirmDialog } from "@/screens/quit-confirm-dialog";
 import { applyAppearance } from "@/lib/appearance";
 import { pinShellScroll } from "@/lib/shell-scroll";
 import { motionTokens } from "@/lib/motion";
@@ -156,6 +157,7 @@ export default function App() {
           </motion.div>
         )}
       </AnimatePresence>
+      <QuitConfirmDialog />
     </>
   );
 }

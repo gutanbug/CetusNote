@@ -1,3 +1,4 @@
+import { findImported, readImported, rememberImported, type ImportedFile } from "./imported-files";
 import { parseLanguagePref, type LanguagePref } from "@/lib/i18n";
 import { normalizeZoom } from "@/lib/zoom";
 import { currentWorkspaceGeneration } from "@/features/workspace/generation";
@@ -76,7 +77,8 @@ function readEditor(raw: unknown): EditorPrefs {
 /** 탭 하나가 보이는 곳 (SHELL-11) — 페이지 · 홈 · 태그별 페이지 */
 export type Tab = { kind: "page"; id: string } | { kind: "home" } | { kind: "tag"; tag: string };
 
-const TAB_LIMIT = 20;
+/** 저장하는 탭 수 상한 */
+export const TAB_LIMIT = 20;
 
 function readTabs(raw: unknown): Tab[] {
   if (!Array.isArray(raw)) return [];
@@ -171,6 +173,12 @@ export type SessionState = {
   recentIcons: string[];
   /** 페이지마다 읽던 위치(가장 최근이 뒤, 최대 200개) — 워크스페이스마다 (PAGE-15) */
   positions: PageSpot[];
+  /** 끌어 놓거나 열기 요청으로 가져온 파일(가장 최근이 뒤, 최대 200개) — 워크스페이스마다 (EDIT-51) */
+  imported: ImportedFile[];
+  /** 이 파일(내용 해시 · 이름)을 이 문서로 가져왔다고 적는다 */
+  rememberImported(entry: ImportedFile): void;
+  /** 같은 파일을 가져온 문서 id */
+  importedPageOf(hash: string, name: string): string | undefined;
   /** 읽던 위치를 기억한다 */
   remember(id: string, pos: PagePosition): void;
   /** 영구 삭제한 페이지의 위치를 지운다 */
@@ -240,6 +248,7 @@ type Remembered = {
   activeTab?: number;
   recentIcons?: unknown;
   positions?: unknown;
+  imported?: unknown;
 };
 type Settings = Record<string, unknown> & {
   appearance?: unknown;
@@ -273,6 +282,8 @@ export function createSessionStore(
 ) {
   /** 읽은 settings 전체 — 다른 기능의 키(테마 등)를 지우지 않게 합쳐서 쓴다 */
   let settings: Settings = {};
+  /** settings.json을 읽지 못했다. 읽기에 성공하기 전에는 쓰지 않는다 — 빈 값으로 덮으면 다른 워크스페이스의 화면 상태와 전역 설정이 사라진다 */
+  let readFailed = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
 
   return createStore<SessionState>()((set, get) => {
@@ -281,6 +292,16 @@ export function createSessionStore(
       timer = undefined;
       const s = get();
       if (!s.loaded) return;
+      if (readFailed) {
+        // 다시 읽어 본다. 읽히면 그 내용 위에 지금 상태를 합쳐 쓴다
+        try {
+          const raw = await storage.readSettings();
+          settings = isObj(raw) ? (raw as Settings) : {};
+          readFailed = false;
+        } catch {
+          return;
+        }
+      }
       const workspaces = { ...(settings.workspaces ?? {}) };
       if (s.workspace)
         workspaces[s.workspace] = {
@@ -291,6 +312,7 @@ export function createSessionStore(
           activeTab: s.activeTab,
           recentIcons: s.recentIcons,
           positions: s.positions,
+          imported: s.imported,
         };
       settings = {
         ...settings,
@@ -344,13 +366,16 @@ export function createSessionStore(
       activeTab: 0,
       recentIcons: [],
       positions: [],
+      imported: [],
       async load(workspacePath) {
         const gen = generation();
         let raw: unknown;
         try {
           raw = await storage.readSettings();
+          readFailed = false;
         } catch {
           raw = null;
+          readFailed = true;
         }
         // 읽는 사이 워크스페이스가 바뀌었으면 이전 워크스페이스의 화면 상태로 덮지 않는다 (SYS-09)
         if (gen !== generation()) return;
@@ -381,6 +406,7 @@ export function createSessionStore(
             ? mine.recent.filter((x): x is string => typeof x === "string").slice(0, RECENT_LIMIT)
             : [],
           positions: readPositions(mine?.positions),
+          imported: readImported(mine?.imported),
           recentIcons: Array.isArray(mine?.recentIcons)
             ? mine.recentIcons
                 .filter((x): x is string => typeof x === "string" && x.length > 0)
@@ -423,6 +449,12 @@ export function createSessionStore(
           tabs: list,
           activeTab: Math.min(Math.max(0, activeTab), Math.max(0, list.length - 1)),
         });
+      },
+      rememberImported(entry) {
+        change({ imported: rememberImported(get().imported, entry) });
+      },
+      importedPageOf(hash, name) {
+        return findImported(get().imported, hash, name);
       },
       remember(id, pos) {
         change({ positions: rememberPosition(get().positions, id, pos) });
